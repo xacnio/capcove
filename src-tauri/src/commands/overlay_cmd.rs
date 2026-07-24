@@ -304,10 +304,14 @@ pub fn set_native_highlight(window: WebviewWindow, rect: Option<overlay::Highlig
     let _ = (window, rect);
 }
 
+/// Called once the frontend is mounted (deferred window visibility). Returns
+/// whether to open straight into Settings — set when cold-started from the tray's
+/// "Settings", where `navigate-settings` would fire before any listener exists.
 #[tauri::command]
-pub fn main_ready(app: AppHandle) {
+pub fn main_ready(app: AppHandle) -> bool {
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.show();
         let _ = win.set_focus();
     }
+    crate::tray::take_pending_settings()
 }

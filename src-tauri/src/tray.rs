@@ -322,20 +322,33 @@ pub fn sync_main_window_icon(app: &AppHandle) {
     }
 }
 
+/// Settings requested while the gallery was still cold: the `navigate-settings`
+/// event below is lost with no listener yet, so the loaded frontend reads this
+/// via `main_ready` instead. Cleared by any plain gallery open (no stale intent).
+static PENDING_SETTINGS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Read-and-clear the pending "open settings on load" intent — for `main_ready`.
+pub fn take_pending_settings() -> bool {
+    PENDING_SETTINGS.swap(false, std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Settings lives inside the gallery window as an embedded view, so "opening
 /// settings" means showing the gallery and telling its frontend to switch views.
 pub fn show_settings(app: &AppHandle) {
-    show_main(app);
+    PENDING_SETTINGS.store(true, std::sync::atomic::Ordering::Relaxed);
+    show_main_impl(app, false);
     let _ = app.emit("navigate-settings", ());
 }
 
 /// Overlay variant of `show_settings` — see `show_main_overlay`.
 pub fn show_settings_overlay(app: &AppHandle) {
-    show_main_overlay(app);
+    PENDING_SETTINGS.store(true, std::sync::atomic::Ordering::Relaxed);
+    show_main_impl(app, true);
     let _ = app.emit("navigate-settings", ());
 }
 
 pub fn show_main(app: &AppHandle) {
+    PENDING_SETTINGS.store(false, std::sync::atomic::Ordering::Relaxed);
     show_main_impl(app, false);
 }
 
@@ -343,6 +356,7 @@ pub fn show_main(app: &AppHandle) {
 /// on the cursor's monitor, for summoning over a running game. Doesn't help
 /// with exclusive-fullscreen games, which Windows minimizes on focus loss.
 pub fn show_main_overlay(app: &AppHandle) {
+    PENDING_SETTINGS.store(false, std::sync::atomic::Ordering::Relaxed);
     show_main_impl(app, true);
 }
 

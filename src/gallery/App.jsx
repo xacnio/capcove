@@ -423,7 +423,12 @@ export default function App() {
     }
   }, []);
 
-  useEffect(() => { invoke("main_ready").catch(() => {}); }, []);
+  // Signals the backend we're mounted (it defers window visibility to this);
+  // the return says whether we were cold-started via the tray's "Settings", in
+  // which case the `navigate-settings` event fired before our listener existed.
+  useEffect(() => {
+    invoke("main_ready").then((openSettings) => { if (openSettings) setView("settings"); }).catch(() => {});
+  }, []);
 
   // Warns (and reflects the backend's auto-paused uploads) when the connected
   // Drive is ≥90% full. Runs on mount and on every gallery reopen, so it shows
