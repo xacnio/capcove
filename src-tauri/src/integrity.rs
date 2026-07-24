@@ -83,8 +83,8 @@ mod win {
 
     // Loose resource-pack files; a mismatch degrades to "pack unavailable".
     const RESOURCE_HASHES: &[(&str, &str)] = &[
-        ("resources/game_icons.pack", "b06f7115463f7e6a142c1480523cf72d2e864bc88c30232c2dd1f59bcff8a72a"),
-        ("resources/game_covers.pack", "ff6e750f1602ff42560bb974c0814bba2a1fa9b204b2062570e980b3610233bc"),
+        ("resources/game_icons.pack", "2a89913b3b59c2144f99aac5b12b147ddb303284304168c2acb5e474608c4e9d"),
+        ("resources/game_covers.pack", "137f5252d68d888700daf84607f22e3ff15a24cfe82a6cdbb4b3d54d8adf9cfa"),
     ];
 
     /// `true` only when `resource_rel_path` resolves and matches its pinned
