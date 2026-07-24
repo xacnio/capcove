@@ -25,6 +25,31 @@ pub fn set_game_enabled(db: State<'_, Arc<GamesDb>>, exes: Vec<String>, enabled:
     db.set_enabled(&exes, enabled);
 }
 
+#[derive(serde::Deserialize)]
+pub struct SkuRef {
+    pub distributor: String,
+    pub id: String,
+}
+
+/// The SKU counterpart of `set_game_enabled` — toggles store-SKU detection for
+/// a game (per-id from the expanded row, or all of them from the master toggle).
+#[tauri::command]
+pub fn set_skus_enabled(db: State<'_, Arc<GamesDb>>, skus: Vec<SkuRef>, enabled: bool) {
+    let pairs: Vec<(String, String)> = skus.into_iter().map(|s| (s.distributor, s.id)).collect();
+    db.set_skus_enabled(&pairs, enabled);
+}
+
+/// Global per-store detection master switches (Games page, bottom).
+#[tauri::command]
+pub fn get_store_detection(db: State<'_, Arc<GamesDb>>) -> games_db::StoreDetection {
+    db.store_detection()
+}
+
+#[tauri::command]
+pub fn set_store_detection(db: State<'_, Arc<GamesDb>>, steam: bool, epic: bool, xbox: bool) {
+    db.set_store_detection(games_db::StoreDetection { steam, epic, xbox });
+}
+
 /// Per-game capture overrides (all-default clears the entry).
 #[tauri::command]
 pub fn set_game_overrides(db: State<'_, Arc<GamesDb>>, name: String, overrides: crate::config::GameOverrides) {

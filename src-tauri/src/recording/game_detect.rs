@@ -15,6 +15,8 @@ use super::RecordingManager;
 
 /// Processes that can legitimately run fullscreen but are never a game.
 const EXCLUDED_EXES: &[&str] = &[
+    // Safety net when the UWP-app-behind-the-host resolution fails.
+    "applicationframehost",
     "capcove", "explorer", "searchhost", "lockapp", "dwm",
     "chrome", "msedge", "firefox", "opera", "opera_gx", "brave", "vivaldi",
     "vlc", "mpc-hc64", "mpc-hc", "wmplayer",
@@ -127,12 +129,9 @@ pub fn refresh_current_now(app: &AppHandle) {
     }
 }
 
-/// Foreground window if it currently looks like a game — catalog/custom
-/// exe-name match only (see `GamesDb::lookup`), no fullscreen fallback.
-/// Games the user disabled on the settings Games page never match.
+/// The foreground window if it looks like a game — drives auto-recording.
 fn detect_game(games: &GamesDb) -> Option<Detected> {
     use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
-
     let hwnd = unsafe {
         let hwnd = GetForegroundWindow();
         if hwnd.is_invalid() {
@@ -140,21 +139,54 @@ fn detect_game(games: &GamesDb) -> Option<Detected> {
         }
         hwnd.0 as usize as u32
     };
+    detect_game_hwnd(hwnd, games, true)
+}
 
-    let (title, exe) = crate::capture::window_info(hwnd);
-    let exe = exe?;
+/// The first background window that looks like a game — activity tracking only,
+/// never recording. `require_capturable = false` so a minimized (alt-tabbed
+/// fullscreen) game, whose rect the size filter would reject, still counts.
+fn detect_background_game(games: &GamesDb) -> Option<Detected> {
+    crate::capture::list_windows()
+        .into_iter()
+        .find_map(|w| detect_game_hwnd(w.id, games, false))
+}
+
+/// Whether `hwnd` looks like a game — catalog exe-name match, else a store-SKU
+/// read off its install; disabled games never match. `require_capturable` adds
+/// the min-size check (foreground/recording path; skipped for background).
+fn detect_game_hwnd(hwnd: u32, games: &GamesDb, require_capturable: bool) -> Option<Detected> {
+    let (title, _) = crate::capture::window_info(hwnd);
+    // The real app behind an ApplicationFrameHost-hosted UWP window, so a Game
+    // Pass title resolves to its own exe/store id, not "ApplicationFrameHost".
+    let app_pid = crate::capture::app_pid_for_hwnd(hwnd)?;
+    let exe = crate::capture::exe_for_pid(app_pid)?;
     if EXCLUDED_EXES.iter().any(|e| exe.eq_ignore_ascii_case(e)) {
         return None;
     }
-    if !is_reasonable_game_window(hwnd) {
+    if require_capturable && !is_reasonable_game_window(hwnd) {
         return None;
     }
 
-    // Known game by exe name — windowed or fullscreen, doesn't matter.
-    // The exe path rides along for the catalog's path-qualified entries.
-    let exe_path = crate::capture::window_exe_path(hwnd);
+    let exe_path = crate::capture::exe_path_for_pid(app_pid);
+    // The visible window is the host's, so hwnd liveness keys off its owner pid.
     let pid = crate::capture::pid_for_hwnd(hwnd)?;
-    games.lookup(&exe, exe_path.as_deref()).map(|entry| Detected {
+    // Catalog miss → match a genuine on-disk store id (Steam AppID / Epic
+    // namespace / Xbox StoreId) via `lookup_by_sku`; a disabled exe doesn't
+    // block this (disabling one detection vector shouldn't kill the other).
+    let entry = games.lookup(&exe, exe_path.as_deref()).or_else(|| {
+        let path = exe_path.as_deref()?;
+        let mut candidates: Vec<(String, String)> = crate::store_detect::sku_for_exe_path(path)
+            .into_iter()
+            .filter(|(dist, _)| games.store_detection_enabled(dist))
+            .collect();
+        if candidates.is_empty() && games.store_detection_enabled("xbox") {
+            if let Some(store_id) = crate::store_detect::xbox_store_id(path) {
+                candidates.push(("xbox".to_string(), store_id));
+            }
+        }
+        candidates.into_iter().find_map(|(dist, id)| games.lookup_by_sku(&dist, &id))
+    });
+    entry.map(|entry| Detected {
         hwnd,
         pid,
         title: title.unwrap_or_else(|| entry.name.clone()),
@@ -224,6 +256,9 @@ pub fn spawn_detection_loop(app: &AppHandle) {
         // Last fullscreen candidate we logged, to log transitions once
         // instead of every 3s tick.
         let mut last_logged: Option<u32> = None;
+        // The game currently considered "running" (name, hwnd, pid) — tracked by
+        // window liveness so it survives alt-tabbing, independent of recording.
+        let mut last_game: Option<(String, u32, u32)> = None;
 
         loop {
             tokio::time::sleep(Duration::from_secs(3)).await;
@@ -235,6 +270,7 @@ pub fn spawn_detection_loop(app: &AppHandle) {
                 let (hwnd, pid) = (what.hwnd(), what.pid());
                 if !is_window_alive(hwnd, pid) {
                     started = None;
+                    last_game = None;
                     last_logged = None;
                     app.state::<Arc<GamesDb>>().set_current_game(None);
                     app.state::<Arc<GamesDb>>().set_current_target(None);
@@ -285,10 +321,29 @@ pub fn spawn_detection_loop(app: &AppHandle) {
 
             let games = app.state::<Arc<GamesDb>>();
             let Some(found) = detect_game(&games) else {
-                // Our own overlay taking OS focus isn't the user leaving the
-                // game (detect_game already excludes our exe) — only clear
-                // state for an actual switch away.
-                if !crate::capture::is_foreground_own_process() {
+                // A game we saw stays "running" while its window lives (alt-tab).
+                let alive_name = last_game.as_ref()
+                    .filter(|(_, h, p)| is_window_alive(*h, *p))
+                    .map(|(n, _, _)| n.clone());
+                if let Some(name) = alive_name {
+                    games.set_current_game(Some(name));
+                } else if let Some(bg) = detect_background_game(&games) {
+                    // A backgrounded game that never took focus — activity only.
+                    if last_game.as_ref().map(|(n, _, _)| n.as_str()) != Some(bg.name.as_str()) {
+                        log::info!("game detect: '{}' running in the background", bg.name);
+                        games.touch_played(&bg.exe, &bg.name);
+                        spawn_icon_fetch(&app, bg.name.clone(), bg.icon_url.clone(), bg.cover_url.clone());
+                    }
+                    games.set_current_game(Some(bg.name.clone()));
+                    games.set_current_target(Some(crate::games_db::CurrentGameTarget {
+                        hwnd: bg.hwnd,
+                        title: bg.title.clone(),
+                        app: bg.name.clone(),
+                    }));
+                    last_game = Some((bg.name, bg.hwnd, bg.pid));
+                } else if !crate::capture::is_foreground_own_process() {
+                    // A real switch away (not our own overlay) — drop the badge.
+                    last_game = None;
                     last_logged = None;
                     games.set_current_game(None);
                     games.set_current_target(None);
@@ -304,6 +359,12 @@ pub fn spawn_detection_loop(app: &AppHandle) {
                 title: title.clone(),
                 app: game_app.clone(),
             }));
+            // "Played"/art on change (not every tick) — independent of recording.
+            if last_game.as_ref().map(|(n, _, _)| n.as_str()) != Some(game_app.as_str()) {
+                games.touch_played(&exe, &game_app);
+                spawn_icon_fetch(&app, game_app.clone(), icon_url.clone(), cover_url.clone());
+            }
+            last_game = Some((game_app.clone(), hwnd, pid));
             // A per-game override (settings -> Games) beats the global mode,
             // so a game set to Clips must still work under global Off.
             let mode = games
@@ -328,8 +389,6 @@ pub fn spawn_detection_loop(app: &AppHandle) {
                     match replay_buffer::start_replay_buffer_with_target(&app, Some(target)).await {
                         Ok(()) => {
                             started = Some(Started::Buffer(hwnd, pid));
-                            games.touch_played(&exe);
-                            spawn_icon_fetch(&app, game_app.clone(), icon_url.clone(), cover_url.clone());
                             crate::notify(&app, "Capcove", &format!("Auto clipping started: {game_app}"));
                             crate::tray::refresh_tray_menu(&app);
                         }
@@ -349,8 +408,6 @@ pub fn spawn_detection_loop(app: &AppHandle) {
                     match super::start_window_recording_live(&app, hwnd, title, game_app.clone(), live, None, true, false).await {
                         Ok(_) => {
                             started = Some(Started::Recording(hwnd, pid));
-                            games.touch_played(&exe);
-                            spawn_icon_fetch(&app, game_app.clone(), icon_url.clone(), cover_url.clone());
                             crate::tray::refresh_tray_menu(&app);
                         }
                         Err(e) => {

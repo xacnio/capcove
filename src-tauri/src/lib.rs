@@ -25,6 +25,7 @@ mod video_thumb;
 // "never used" warnings under `cargo check --release`/`build`).
 #[cfg(all(windows, debug_assertions))]
 mod store_screenshots;
+mod store_detect;
 mod sound;
 mod sync;
 mod tag;
@@ -211,6 +212,9 @@ pub fn run() {
             recorder::recorder_close,
             commands::games::list_games,
             commands::games::set_game_enabled,
+            commands::games::set_skus_enabled,
+            commands::games::get_store_detection,
+            commands::games::set_store_detection,
             commands::games::set_game_overrides,
             commands::games::get_game_overrides,
             commands::games::get_current_game,

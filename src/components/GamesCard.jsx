@@ -41,22 +41,25 @@ function useLazyGameImage(cacheKey, shouldFetch, fetcher) {
 }
 
 function useGameIcon(exe, hasIconUrl, name, isCustom) {
-  // Custom games aren't in the catalog; their icon is cached to disk under
-  // the game's display *name*, the same key `get_app_icon` reads by.
+  // Custom games (and store-only catalog games, which have no exe) aren't
+  // fetched by exe; their icon is read by display *name* via get_app_icon,
+  // the same key detection caches art under.
+  const byName = isCustom || !exe;
   return useLazyGameImage(
-    `icon:${exe.toLowerCase()}`,
-    isCustom || hasIconUrl,
-    () => (isCustom ? invoke("get_app_icon", { appName: name }) : invoke("fetch_game_icon", { exe }))
+    `icon:${(exe || name).toLowerCase()}`,
+    byName || hasIconUrl,
+    () => (byName ? invoke("get_app_icon", { appName: name }) : invoke("fetch_game_icon", { exe }))
   );
 }
 
 // Wide catalog cover art, used as the row's fading backdrop — cached
 // backend-side under `<name>__cover`, so a cover fetched here is reused everywhere.
-function useGameCover(exe, hasCoverUrl) {
+function useGameCover(exe, hasCoverUrl, name) {
+  const byName = !exe;
   return useLazyGameImage(
-    `cover:${exe.toLowerCase()}`,
-    hasCoverUrl,
-    () => invoke("fetch_game_cover", { exe })
+    `cover:${(exe || name).toLowerCase()}`,
+    byName || hasCoverUrl,
+    () => (byName ? invoke("get_app_icon", { appName: `${name}__cover` }) : invoke("fetch_game_cover", { exe }))
   );
 }
 
@@ -249,8 +252,9 @@ function PlayingDot() {
 // List-mode row: just identity + the enable toggle. Everything else
 // (overrides, exe list, removal) lives in the detail modal `onOpen` opens.
 function GameRow({ game, playing, lang, t, onOpen, onToggle }) {
-  const icon = useGameIcon(game.exes[0].exe, game.has_icon_url, game.name, game.custom);
-  const cover = useGameCover(game.exes[0].exe, game.has_cover_url);
+  const exe0 = game.exes[0]?.exe;
+  const icon = useGameIcon(exe0, game.has_icon_url, game.name, game.custom);
+  const cover = useGameCover(exe0, game.has_cover_url, game.name);
   return (
     <div className="flex cursor-pointer items-center gap-3 border-b border-stone-800/50 px-3 transition hover:bg-stone-900/60"
       style={{ height: ROW_H }} onClick={onOpen}>
@@ -292,8 +296,9 @@ function GameRow({ game, playing, lang, t, onOpen, onToggle }) {
 // Grid-mode tile: poster (or icon on a dark slab) + name + toggle. Same
 // click-to-open-modal behavior as the list row.
 function GameTile({ game, playing, t, onOpen, onToggle }) {
-  const icon = useGameIcon(game.exes[0].exe, game.has_icon_url, game.name, game.custom);
-  const cover = useGameCover(game.exes[0].exe, game.has_cover_url);
+  const exe0 = game.exes[0]?.exe;
+  const icon = useGameIcon(exe0, game.has_icon_url, game.name, game.custom);
+  const cover = useGameCover(exe0, game.has_cover_url, game.name);
   return (
     <div className="group cursor-pointer" onClick={onOpen}>
       <div className={`relative h-[150px] w-full overflow-hidden rounded-lg border border-stone-800 bg-stone-900 transition group-hover:border-stone-600 ${game.enabled ? "" : "opacity-50"}`}>
@@ -327,9 +332,10 @@ function GameTile({ game, playing, t, onOpen, onToggle }) {
 
 // Everything the old inline expansion held (overrides, exe list, removal),
 // as a centered modal — same overlay/panel pattern as TagManageModal.
-function GameDetailModal({ game, playing, lang, t, onClose, onToggle, onToggleExe, onRemove, onRemoveExe, onAddExe, addingExe, onSetOverride, onResetOverrides, folders, encoderAvailability }) {
-  const icon = useGameIcon(game.exes[0].exe, game.has_icon_url, game.name, game.custom);
-  const cover = useGameCover(game.exes[0].exe, game.has_cover_url);
+function GameDetailModal({ game, playing, lang, t, onClose, onToggle, onToggleExe, onToggleSku, onRemove, onRemoveExe, onAddExe, addingExe, onSetOverride, onResetOverrides, folders, encoderAvailability }) {
+  const exe0 = game.exes[0]?.exe;
+  const icon = useGameIcon(exe0, game.has_icon_url, game.name, game.custom);
+  const cover = useGameCover(exe0, game.has_cover_url, game.name);
   // The per-game default-folder override can point at any global folder or
   // one of this game's own, never another game's.
   const availableFolders = folders.filter((f) => !f.game || f.game === game.name);
@@ -372,32 +378,50 @@ function GameDetailModal({ game, playing, lang, t, onClose, onToggle, onToggleEx
           <OverridesPanel game={game} t={t} onSet={onSetOverride} onReset={onResetOverrides} folders={availableFolders}
             encoderAvailability={encoderAvailability} />
 
-          <div className="mt-3 border-t border-stone-800/50 pt-2">
-            <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-stone-500">
-              {t("settings.games.exeLabel")}
-            </div>
-            {game.exes.map((e) => (
-              <div key={e.exe} className="flex items-center justify-between gap-3" style={{ height: SUB_H }}>
-                <span className={`truncate font-mono text-[11px] ${e.enabled ? "text-stone-400" : "text-stone-600"}`}>{e.exe}.exe</span>
-                <div className="flex items-center gap-2">
-                  <Toggle checked={e.enabled} onChange={() => onToggleExe(e.exe)} />
-                  {game.custom && game.exes.length > 1 && (
-                    <button onClick={() => onRemoveExe(e.exe)} title={t("common.delete")}
-                      className="shrink-0 rounded p-0.5 text-stone-600 transition hover:bg-stone-800 hover:text-red-400">
-                      <MdClose size={13} />
-                    </button>
-                  )}
-                </div>
+          {(game.exes.length > 0 || game.custom) && (
+            <div className="mt-3 border-t border-stone-800/50 pt-2">
+              <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-stone-500">
+                {t("settings.games.exeLabel")}
               </div>
-            ))}
-            {game.custom && (
-              <button onClick={onAddExe} disabled={addingExe}
-                style={{ height: SUB_H }}
-                className="flex w-full items-center gap-1.5 text-[11px] font-medium text-accent-400 transition hover:text-accent-300 disabled:opacity-60">
-                <MdAdd size={13} /> {addingExe ? t("common.loading") : t("settings.games.addExe")}
-              </button>
-            )}
-          </div>
+              {game.exes.map((e) => (
+                <div key={e.exe} className="flex items-center justify-between gap-3" style={{ height: SUB_H }}>
+                  <span className={`truncate font-mono text-[11px] ${e.enabled ? "text-stone-400" : "text-stone-600"}`}>{e.exe}.exe</span>
+                  <div className="flex items-center gap-2">
+                    <Toggle checked={e.enabled} onChange={() => onToggleExe(e.exe)} />
+                    {game.custom && game.exes.length > 1 && (
+                      <button onClick={() => onRemoveExe(e.exe)} title={t("common.delete")}
+                        className="shrink-0 rounded p-0.5 text-stone-600 transition hover:bg-stone-800 hover:text-red-400">
+                        <MdClose size={13} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+              {game.custom && (
+                <button onClick={onAddExe} disabled={addingExe}
+                  style={{ height: SUB_H }}
+                  className="flex w-full items-center gap-1.5 text-[11px] font-medium text-accent-400 transition hover:text-accent-300 disabled:opacity-60">
+                  <MdAdd size={13} /> {addingExe ? t("common.loading") : t("settings.games.addExe")}
+                </button>
+              )}
+            </div>
+          )}
+
+          {game.skus.length > 0 && (
+            <div className="mt-3 border-t border-stone-800/50 pt-2">
+              <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-stone-500">
+                {t("settings.games.skuLabel")}
+              </div>
+              {game.skus.map((s) => (
+                <div key={`${s.distributor}:${s.id}`} className="flex items-center justify-between gap-3" style={{ height: SUB_H }}>
+                  <span className={`truncate font-mono text-[11px] ${s.enabled ? "text-stone-400" : "text-stone-600"}`}>
+                    <span className="uppercase">{s.distributor}</span> · {s.id}
+                  </span>
+                  <Toggle checked={s.enabled} onChange={() => onToggleSku(s)} />
+                </div>
+              ))}
+            </div>
+          )}
 
           {game.custom && (
             <div className="mt-3 border-t border-stone-800/50 pt-3">
@@ -413,7 +437,7 @@ function GameDetailModal({ game, playing, lang, t, onClose, onToggle, onToggleEx
   );
 }
 
-const rowKey = (g) => `${g.custom ? "c:" : ""}${g.name}:${g.exes[0].exe}`;
+const rowKey = (g) => `${g.custom ? "c:" : ""}${g.name}:${g.exes[0]?.exe ?? (g.skus[0] ? `${g.skus[0].distributor}:${g.skus[0].id}` : "")}`;
 
 export function GamesCard({ t, lang, folders = [] }) {
   const [games, setGames] = useState(null); // null = loading
@@ -423,6 +447,17 @@ export function GamesCard({ t, lang, folders = [] }) {
   const [cols, setCols] = useState(4); // grid-mode column count, from container width
   const [currentGame, setCurrentGame] = useState(null); // display name from detection
   const [encoders, setEncoders] = useState(null); // null = loading, [] = fetch failed
+  const [stores, setStores] = useState(null); // { steam, epic, xbox } global detection switches
+
+  useEffect(() => {
+    invoke("get_store_detection").then(setStores).catch(() => {});
+  }, []);
+  const toggleStore = (key) => {
+    if (!stores) return;
+    const next = { ...stores, [key]: !stores[key] };
+    setStores(next);
+    invoke("set_store_detection", next).catch(() => {});
+  };
 
   const setViewMode = (v) => { setView(v); localStorage.setItem("capcove.gamesView", v); };
 
@@ -496,9 +531,11 @@ export function GamesCard({ t, lang, folders = [] }) {
     // Optimistic flip — 7k rows re-fetch would be wasteful per click.
     const enabled = !game.enabled;
     setGames((gs) => gs.map((g) =>
-      g === game ? { ...g, enabled, exes: g.exes.map((e) => ({ ...e, enabled })) } : g
+      g === game ? { ...g, enabled, exes: g.exes.map((e) => ({ ...e, enabled })), skus: g.skus.map((s) => ({ ...s, enabled })) } : g
     ));
-    await invoke("set_game_enabled", { exes: game.exes.map((e) => e.exe), enabled }).catch(() => {});
+    // A game can be detected by exe and/or store SKU — flip whichever it has.
+    if (game.exes.length) await invoke("set_game_enabled", { exes: game.exes.map((e) => e.exe), enabled }).catch(() => {});
+    if (game.skus.length) await invoke("set_skus_enabled", { skus: game.skus.map((s) => ({ distributor: s.distributor, id: s.id })), enabled }).catch(() => {});
   };
 
   const toggleExe = async (game, exe) => {
@@ -506,9 +543,19 @@ export function GamesCard({ t, lang, folders = [] }) {
     setGames((gs) => gs.map((g) => {
       if (g !== game) return g;
       const exes = g.exes.map((e) => (e.exe === exe ? { ...e, enabled } : e));
-      return { ...g, exes, enabled: exes.some((e) => e.enabled) };
+      return { ...g, exes, enabled: exes.some((e) => e.enabled) || g.skus.some((s) => s.enabled) };
     }));
     await invoke("set_game_enabled", { exes: [exe], enabled }).catch(() => {});
+  };
+
+  const toggleSku = async (game, sku) => {
+    const enabled = !game.skus.find((s) => s.distributor === sku.distributor && s.id === sku.id)?.enabled;
+    setGames((gs) => gs.map((g) => {
+      if (g !== game) return g;
+      const skus = g.skus.map((s) => (s.distributor === sku.distributor && s.id === sku.id ? { ...s, enabled } : s));
+      return { ...g, skus, enabled: skus.some((s) => s.enabled) || g.exes.some((e) => e.enabled) };
+    }));
+    await invoke("set_skus_enabled", { skus: [{ distributor: sku.distributor, id: sku.id }], enabled }).catch(() => {});
   };
 
   // Deletes the whole custom game (every exe registered under its name) —
@@ -556,7 +603,7 @@ export function GamesCard({ t, lang, folders = [] }) {
   const filtered = useMemo(() => {
     if (!games) return [];
     let list = needle
-      ? games.filter((g) => g.name.toLowerCase().includes(needle) || g.exes.some((e) => e.exe.toLowerCase().includes(needle)))
+      ? games.filter((g) => g.name.toLowerCase().includes(needle) || g.exes.some((e) => e.exe.toLowerCase().includes(needle)) || g.skus.some((s) => s.id.toLowerCase().includes(needle)))
       : games;
     // The game being played right now pins to the very top.
     if (currentGame) {
@@ -749,6 +796,23 @@ export function GamesCard({ t, lang, folders = [] }) {
         <div className="mt-2 text-[11px] text-stone-600">
           {games !== null && t("settings.games.countHint")(filtered.length)}
         </div>
+
+        {stores && (
+          <div className="mt-4 border-t border-stone-800/60 pt-3">
+            <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-stone-500">
+              {t("settings.games.storeDetection")}
+            </div>
+            <p className="mb-2 text-[11px] text-stone-500">{t("settings.games.storeDetectionHint")}</p>
+            {[["steam", "Steam"], ["epic", "Epic Games"], ["xbox", "Xbox / Game Pass"]].map(([key, label]) => (
+              <div key={key} className="flex items-center justify-between py-1.5">
+                <span className={`text-sm ${stores[key] ? "text-stone-200" : "text-stone-500"}`}>{label}</span>
+                <span onClick={(e) => e.stopPropagation()}>
+                  <Toggle checked={stores[key]} onChange={() => toggleStore(key)} />
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {detailGame && (
@@ -757,6 +821,7 @@ export function GamesCard({ t, lang, folders = [] }) {
           onClose={() => setDetailKey(null)}
           onToggle={() => toggle(detailGame)}
           onToggleExe={(exe) => toggleExe(detailGame, exe)}
+          onToggleSku={(sku) => toggleSku(detailGame, sku)}
           onRemove={() => { setDetailKey(null); removeCustom(detailGame); }}
           onRemoveExe={(exe) => removeExe(detailGame, exe)}
           onAddExe={() => addExeToGame(detailGame)}

@@ -345,18 +345,33 @@ pub fn get_app_icon(app: AppHandle, app_name: String) -> Result<String, String> 
     let ic = app.state::<Arc<icon_cache::IconCache>>();
     // `<name>__cover` requests (gallery status block, games list) fall back
     // to the bundled cover pack; plain names to the embedded icon pack.
-    let embedded = if let Some(base) = app_name.strip_suffix("__cover") {
-        crate::games_db::packed_cover_data_url(&app, base)
-    } else {
-        crate::games_db::embedded_icon_data_url(&app, &app_name)
+    let (base, is_cover) = match app_name.strip_suffix("__cover") {
+        Some(b) => (b, true),
+        None => (app_name.as_str(), false),
     };
-    if let Some(data_url) = embedded {
+    let embedded_for = |name: &str| if is_cover {
+        crate::games_db::packed_cover_data_url(&app, name)
+    } else {
+        crate::games_db::embedded_icon_data_url(&app, name)
+    };
+    // Tiles pass the on-disk (sanitized) folder name; art is keyed by the real
+    // display name (which may hold ':' etc.). Try as-is, else map back.
+    if let Some(data_url) = embedded_for(base) {
         return Ok(data_url);
     }
-    if let Some(b64) = ic.get_base64(&app_name) {
+    let real = app.state::<Arc<crate::games_db::GamesDb>>().catalog_name_for_folder(base);
+    if let Some(real) = &real {
+        if let Some(data_url) = embedded_for(real) {
+            return Ok(data_url);
+        }
+    }
+    // Disk-cached art: the cache's own sanitization converges for either name.
+    let key_base = real.as_deref().unwrap_or(base);
+    let cache_key = if is_cover { format!("{key_base}__cover") } else { key_base.to_string() };
+    if let Some(b64) = ic.get_base64(&cache_key) {
         return Ok(format!("data:image/png;base64,{b64}"));
     }
-    ic.get_catalog_base64(&app_name)
+    ic.get_catalog_base64(&cache_key)
         .map(|b64| format!("data:image/png;base64,{b64}"))
         .ok_or_else(|| "not cached".to_string())
 }

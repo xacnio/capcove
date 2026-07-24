@@ -127,16 +127,12 @@ pub fn pid_for_hwnd(hwnd_u32: u32) -> Option<u32> {
     }
 }
 
-/// The process id that actually produces audio for `hwnd_u32`, for per-process
-/// capture. Prefers `pid_for_hwnd`'s direct answer, but for a window hosted by
-/// `ApplicationFrameHost.exe` (every UWP/MSIX-packaged app — the host owns the
-/// visible top-level window, but runs the app itself as a *separate*, unrelated
-/// process, not a child of the host, so `INCLUDE_TARGET_PROCESS_TREE` loopback
-/// capture on the host's pid never sees the app's real audio) it instead
-/// resolves the inner `Windows.UI.Core.CoreWindow` child, which belongs to the
-/// actual app process.
+/// The process that actually *is* the app behind `hwnd_u32` — its owner, except
+/// for an `ApplicationFrameHost.exe`-hosted UWP window, where the app runs as a
+/// separate process reached via the inner `Windows.UI.Core.CoreWindow` child.
+/// So audio capture and game detection see the app, not the host.
 #[cfg(windows)]
-pub fn audio_pid_for_hwnd(hwnd_u32: u32) -> Option<u32> {
+pub fn app_pid_for_hwnd(hwnd_u32: u32) -> Option<u32> {
     let direct_pid = pid_for_hwnd(hwnd_u32)?;
     if exe_for_pid(direct_pid).as_deref() != Some("ApplicationFrameHost") {
         return Some(direct_pid);
@@ -151,8 +147,13 @@ pub fn audio_pid_for_hwnd(hwnd_u32: u32) -> Option<u32> {
 }
 
 #[cfg(not(windows))]
-pub fn audio_pid_for_hwnd(hwnd_u32: u32) -> Option<u32> {
+pub fn app_pid_for_hwnd(hwnd_u32: u32) -> Option<u32> {
     pid_for_hwnd(hwnd_u32)
+}
+
+/// Alias kept for the per-process audio-capture call sites — see `app_pid_for_hwnd`.
+pub fn audio_pid_for_hwnd(hwnd_u32: u32) -> Option<u32> {
+    app_pid_for_hwnd(hwnd_u32)
 }
 
 /// Returns the executable name (without extension) of a window.

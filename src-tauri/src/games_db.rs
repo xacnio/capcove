@@ -139,12 +139,23 @@ fn snowflake_ms(id: &str) -> Option<i64> {
     id.parse::<u64>().ok().map(|id| ((id >> 22) + 1_420_070_400_000) as i64)
 }
 
+/// Canonical key for a store SKU: `distributor:id`, distributor lowercased and
+/// id uppercased — matches the `by_sku` index and lets Steam numeric / Epic hex
+/// ids compare case-insensitively.
+fn sku_key(distributor: &str, id: &str) -> String {
+    format!("{}:{}", distributor.to_ascii_lowercase(), id.to_ascii_uppercase())
+}
+
 /// User-managed per-game preferences, persisted to `games_prefs.json`.
 #[derive(Default, Serialize, Deserialize)]
 struct GamePrefs {
     /// Exe stems (lowercase) the user turned OFF — detection ignores them.
     #[serde(default)]
     disabled: HashSet<String>,
+    /// Store SKUs (`sku_key`) the user turned OFF — the SKU-fallback detection
+    /// ignores them, so a store-only game can be disabled per distributor id.
+    #[serde(default)]
+    disabled_skus: HashSet<String>,
     /// Manually added games (exes the catalog doesn't know).
     #[serde(default)]
     custom: Vec<CustomGame>,
@@ -154,6 +165,25 @@ struct GamePrefs {
     /// display name (lowercase) → per-game capture overrides.
     #[serde(default)]
     overrides: HashMap<String, crate::config::GameOverrides>,
+    /// Global on/off per store for the store-SKU detection fallback (see
+    /// `detect_game`). All on by default.
+    #[serde(default)]
+    store_detection: StoreDetection,
+}
+
+/// Master switches for each store's SKU detection — the Games page's bottom
+/// toggles. Off skips that store's whole detection vector.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct StoreDetection {
+    pub steam: bool,
+    pub epic: bool,
+    pub xbox: bool,
+}
+
+impl Default for StoreDetection {
+    fn default() -> Self {
+        Self { steam: true, epic: true, xbox: true }
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -170,12 +200,24 @@ pub struct ExeStatus {
     pub enabled: bool,
 }
 
+/// One store SKU of a game row, individually toggleable — the SKU counterpart
+/// of `ExeStatus` (also the only vector for a store-only entry, no `executables`).
+#[derive(Clone, Serialize)]
+pub struct SkuStatus {
+    pub distributor: String,
+    pub id: String,
+    pub enabled: bool,
+}
+
 /// One row of the settings "Games" page — one game, possibly known under
 /// several executables (launcher variants, anti-cheat wrappers, …).
 #[derive(Clone, Serialize)]
 pub struct GameRow {
     /// Every exe stem the catalog maps to this game.
     pub exes: Vec<ExeStatus>,
+    /// Store SKUs mapped to this game (may be the only detection vector for a
+    /// store-only catalog entry, whose `exes` is then empty).
+    pub skus: Vec<SkuStatus>,
     pub name: String,
     /// ON while at least one of the exes isn't disabled; toggling flips all.
     pub enabled: bool,
@@ -207,6 +249,9 @@ pub struct GamesDb {
     /// exe stem (lowercase, no path, no ".exe") -> every catalog entry sharing
     /// that stem (see `CatalogHit` for how several games can share one stem).
     by_exe: RwLock<HashMap<String, Vec<CatalogHit>>>,
+    /// (distributor lowercase, sku id) -> catalog entry — the store-SKU
+    /// fallback index (see `lookup_by_sku` / `crate::store_detect`).
+    by_sku: RwLock<HashMap<(String, String), GameEntry>>,
     cache_path: PathBuf,
     prefs: RwLock<GamePrefs>,
     prefs_path: PathBuf,
@@ -229,6 +274,19 @@ struct DetectableApp {
     cover_image_hash: Option<String>,
     #[serde(default)]
     executables: Vec<Executable>,
+    /// Store SKUs (Steam AppID / Epic CatalogItemId) — the fallback detection
+    /// signal when a running game's exe name isn't in `executables` but its
+    /// install folder resolves to one of these (see `crate::store_detect`).
+    #[serde(default)]
+    third_party_skus: Vec<Sku>,
+}
+
+#[derive(Deserialize)]
+struct Sku {
+    #[serde(default)]
+    distributor: Option<String>,
+    #[serde(default)]
+    id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -258,7 +316,7 @@ impl GamesDb {
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
-        let db = Self { by_exe: RwLock::new(HashMap::new()), cache_path, prefs: RwLock::new(prefs), prefs_path, current: RwLock::new(None), current_target: RwLock::new(None) };
+        let db = Self { by_exe: RwLock::new(HashMap::new()), by_sku: RwLock::new(HashMap::new()), cache_path, prefs: RwLock::new(prefs), prefs_path, current: RwLock::new(None), current_target: RwLock::new(None) };
         let from_cache = std::fs::read(&db.cache_path).map(|bytes| db.ingest(&bytes)).unwrap_or(0);
         if from_cache > 0 {
             log::info!("games db: loaded {from_cache} known game executables from cache");
@@ -280,6 +338,49 @@ impl GamesDb {
 
     pub fn is_disabled(&self, exe: &str) -> bool {
         self.prefs.read().unwrap().disabled.contains(&exe.to_ascii_lowercase())
+    }
+
+    pub fn is_sku_disabled(&self, distributor: &str, id: &str) -> bool {
+        self.prefs.read().unwrap().disabled_skus.contains(&sku_key(distributor, id))
+    }
+
+    /// Whether store-SKU detection is globally on for `distributor` (the Games
+    /// page's master switches). Unknown distributors are off.
+    pub fn store_detection_enabled(&self, distributor: &str) -> bool {
+        let sd = &self.prefs.read().unwrap().store_detection;
+        match distributor {
+            "steam" => sd.steam,
+            "epic" => sd.epic,
+            "xbox" => sd.xbox,
+            _ => false,
+        }
+    }
+
+    pub fn store_detection(&self) -> StoreDetection {
+        self.prefs.read().unwrap().store_detection.clone()
+    }
+
+    pub fn set_store_detection(&self, sd: StoreDetection) {
+        self.prefs.write().unwrap().store_detection = sd;
+        self.save_prefs();
+    }
+
+    /// Flips the enabled state of store SKUs (`(distributor, id)` pairs) — the
+    /// SKU counterpart of `set_enabled`, used by the settings row's per-SKU and
+    /// master toggles.
+    pub fn set_skus_enabled(&self, skus: &[(String, String)], enabled: bool) {
+        {
+            let mut prefs = self.prefs.write().unwrap();
+            for (dist, id) in skus {
+                let key = sku_key(dist, id);
+                if enabled {
+                    prefs.disabled_skus.remove(&key);
+                } else {
+                    prefs.disabled_skus.insert(key);
+                }
+            }
+        }
+        self.save_prefs();
     }
 
     /// Flips every exe of a game row in one go (rows group a game's exes).
@@ -382,10 +483,14 @@ impl GamesDb {
     }
 
     /// Stamps "played now" — feeds the Games page's recently-played sort.
-    pub fn touch_played(&self, exe: &str) {
+    /// Records under the exe stem (how exe-detected rows read it) and the game
+    /// display name (how store-only rows, which have no catalog exe, read it).
+    pub fn touch_played(&self, exe: &str, name: &str) {
         {
+            let now = chrono::Utc::now().timestamp();
             let mut prefs = self.prefs.write().unwrap();
-            prefs.last_played.insert(exe.to_ascii_lowercase(), chrono::Utc::now().timestamp());
+            prefs.last_played.insert(exe.to_ascii_lowercase(), now);
+            prefs.last_played.insert(name.to_ascii_lowercase(), now);
         }
         self.save_prefs();
     }
@@ -407,6 +512,7 @@ impl GamesDb {
             let name_key = c.name.to_lowercase();
             let row = custom_groups.entry(name_key.clone()).or_insert_with(|| GameRow {
                 exes: Vec::new(),
+                skus: Vec::new(),
                 name: c.name.clone(),
                 enabled: false,
                 custom: true,
@@ -425,7 +531,19 @@ impl GamesDb {
             rows.push(row);
         }
 
-        let mut groups: HashMap<&str, GameRow> = HashMap::new();
+        let mut groups: HashMap<String, GameRow> = HashMap::new();
+        let new_row = |entry: &GameEntry, prefs: &GamePrefs| GameRow {
+            exes: Vec::new(),
+            skus: Vec::new(),
+            name: entry.name.clone(),
+            enabled: false,
+            custom: false,
+            last_played: None,
+            created: entry.created_ms,
+            has_icon_url: entry.icon_url.is_some(),
+            has_cover_url: entry.cover_url.is_some(),
+            overrides: prefs.overrides.get(&entry.name.to_lowercase()).cloned(),
+        };
         for (exe, hits) in catalog.iter() {
             if prefs.custom.iter().any(|c| c.exe.eq_ignore_ascii_case(exe)) {
                 continue; // custom entry overrides the catalog one
@@ -437,17 +555,7 @@ impl GamesDb {
             // stem gets listed under each of them.
             for hit in hits {
                 let entry = &hit.entry;
-                let row = groups.entry(entry.name.as_str()).or_insert_with(|| GameRow {
-                    exes: Vec::new(),
-                    name: entry.name.clone(),
-                    enabled: false,
-                    custom: false,
-                    last_played: None,
-                    created: None,
-                    has_icon_url: entry.icon_url.is_some(),
-                    has_cover_url: entry.cover_url.is_some(),
-                    overrides: prefs.overrides.get(&entry.name.to_lowercase()).cloned(),
-                });
+                let row = groups.entry(entry.name.clone()).or_insert_with(|| new_row(entry, &prefs));
                 // A game often lists the same binary both bare and
                 // path-qualified — identical stem, one UI row entry.
                 if !row.exes.iter().any(|e| e.exe == *exe) {
@@ -460,8 +568,31 @@ impl GamesDb {
                 row.has_cover_url |= entry.cover_url.is_some();
             }
         }
+        drop(catalog);
+
+        // Store SKUs attach to the matching game's row, or spin up a store-only
+        // row (a catalog entry with `third_party_skus` but no `executables` —
+        // e.g. an unreleased title, only detectable via its Steam/Epic id).
+        for ((dist, id), entry) in self.by_sku.read().unwrap().iter() {
+            if prefs.custom.iter().any(|c| c.name.eq_ignore_ascii_case(&entry.name)) {
+                continue;
+            }
+            let enabled = !prefs.disabled_skus.contains(&sku_key(dist, id));
+            let row = groups.entry(entry.name.clone()).or_insert_with(|| new_row(entry, &prefs));
+            if !row.skus.iter().any(|s| s.distributor == *dist && s.id == *id) {
+                row.skus.push(SkuStatus { distributor: dist.clone(), id: id.clone(), enabled });
+            }
+            row.enabled |= enabled;
+            row.created = row.created.max(entry.created_ms);
+            row.has_icon_url |= entry.icon_url.is_some();
+            row.has_cover_url |= entry.cover_url.is_some();
+            // Store-only rows have no catalog exe, so their "played" stamp is
+            // recorded under the display name (see `touch_played`).
+            row.last_played = row.last_played.max(prefs.last_played.get(&entry.name.to_lowercase()).copied());
+        }
         for mut row in groups.into_values() {
             row.exes.sort_by(|a, b| a.exe.cmp(&b.exe));
+            row.skus.sort_by(|a, b| (&a.distributor, &a.id).cmp(&(&b.distributor, &b.id)));
             rows.push(row);
         }
 
@@ -502,6 +633,7 @@ impl GamesDb {
     fn ingest(&self, bytes: &[u8]) -> usize {
         let Ok(apps) = serde_json::from_slice::<Vec<DetectableApp>>(bytes) else { return 0 };
         let mut map = HashMap::new();
+        let mut sku_map = HashMap::new();
         for app in apps {
             let icon_url = match (&app.id, &app.icon_hash) {
                 (Some(id), Some(hash)) => Some(format!("https://cdn.discordapp.com/app-icons/{id}/{hash}.png?size=64")),
@@ -513,6 +645,22 @@ impl GamesDb {
                 (Some(id), Some(hash)) => Some(format!("https://cdn.discordapp.com/app-icons/{id}/{hash}.png?size=512")),
                 _ => None,
             };
+            let entry = GameEntry {
+                name: app.name.clone(),
+                icon_url: icon_url.clone(),
+                cover_url: cover_url.clone(),
+                created_ms: app.id.as_deref().and_then(snowflake_ms),
+            };
+            for sku in &app.third_party_skus {
+                if let (Some(dist), Some(id)) = (&sku.distributor, &sku.id) {
+                    if !dist.is_empty() && !id.is_empty() {
+                        // Ids match case-insensitively (Epic namespaces come
+                        // uppercase here but lowercase from the launcher
+                        // manifest); Steam/other numeric ids are unaffected.
+                        sku_map.insert((dist.to_ascii_lowercase(), id.to_ascii_uppercase()), entry.clone());
+                    }
+                }
+            }
             for exe in &app.executables {
                 if exe.is_launcher {
                     continue;
@@ -532,18 +680,14 @@ impl GamesDb {
                 let path_suffix = normalized.contains('/').then_some(normalized);
                 map.entry(stem).or_insert_with(Vec::new).push(CatalogHit {
                     path_suffix,
-                    entry: GameEntry {
-                        name: app.name.clone(),
-                        icon_url: icon_url.clone(),
-                        cover_url: cover_url.clone(),
-                        created_ms: app.id.as_deref().and_then(snowflake_ms),
-                    },
+                    entry: entry.clone(),
                 });
             }
         }
         let n = map.len();
         if n > 0 {
             *self.by_exe.write().unwrap() = map;
+            *self.by_sku.write().unwrap() = sku_map;
         }
         n
     }
@@ -582,15 +726,39 @@ impl GamesDb {
         hits.iter().find(|h| h.path_suffix.is_none()).map(|h| h.entry.clone())
     }
 
+    /// The catalog entry for a store SKU (see `crate::store_detect`) — the
+    /// fallback when the running exe's name isn't in the catalog but its
+    /// install folder resolves to a known Steam/Epic SKU. A SKU the user
+    /// disabled on the Games page matches nothing.
+    pub fn lookup_by_sku(&self, distributor: &str, id: &str) -> Option<GameEntry> {
+        if self.is_sku_disabled(distributor, id) {
+            return None;
+        }
+        self.by_sku.read().unwrap().get(&(distributor.to_ascii_lowercase(), id.to_ascii_uppercase())).cloned()
+    }
+
     /// Whether `folder_segment` matches some known game's sanitized display name (catalog or
     /// custom), so a game's own recording directory isn't misread as an arbitrary `RecordingFolder`.
     /// Case-insensitive — Windows folder names are, so "grand theft auto v" is that game's folder
     /// just as much as "Grand Theft Auto V" is.
     pub fn is_known_game_folder(&self, folder_segment: &str) -> bool {
-        if self.prefs.read().unwrap().custom.iter().any(|c| crate::drive::sanitize_filename(&c.name).eq_ignore_ascii_case(folder_segment)) {
-            return true;
+        self.catalog_name_for_folder(folder_segment).is_some()
+    }
+
+    /// The real display name whose sanitized form is `folder_segment` (reverse
+    /// of `drive::sanitize_filename`), so a tile keyed by the on-disk folder name
+    /// resolves the game's real-name-keyed art, e.g. "Uncharted_ Legacy…" ->
+    /// "Uncharted: Legacy…". Consults the SKU index too, so a store-only entry
+    /// (no `executables`) is recognized. Case-insensitive.
+    pub fn catalog_name_for_folder(&self, folder_segment: &str) -> Option<String> {
+        let matches = |name: &str| crate::drive::sanitize_filename(name).eq_ignore_ascii_case(folder_segment);
+        if let Some(c) = self.prefs.read().unwrap().custom.iter().find(|c| matches(&c.name)) {
+            return Some(c.name.clone());
         }
-        self.by_exe.read().unwrap().values().flatten().any(|h| crate::drive::sanitize_filename(&h.entry.name).eq_ignore_ascii_case(folder_segment))
+        if let Some(h) = self.by_exe.read().unwrap().values().flatten().find(|h| matches(&h.entry.name)) {
+            return Some(h.entry.name.clone());
+        }
+        self.by_sku.read().unwrap().values().find(|e| matches(&e.name)).map(|e| e.name.clone())
     }
 
     pub fn is_empty(&self) -> bool {
