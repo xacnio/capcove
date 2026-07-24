@@ -490,7 +490,6 @@ pub fn run() {
                 // recording / off). Known-game catalog refreshes alongside.
                 games_db::spawn_refresh(app.handle());
                 recording::game_detect::spawn_detection_loop(app.handle());
-                recorder::spawn_window_thumb_cache_loop(app.handle().clone());
                 // Accumulates every app seen playing audio since launch —
                 // feeds the settings page's per-app track list.
                 recording::audio_capture::spawn_session_watcher();

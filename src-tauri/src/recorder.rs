@@ -589,63 +589,30 @@ pub struct WindowThumb {
     pub thumbnail: Option<String>,
 }
 
-/// Background-refreshed so opening the picker doesn't have to screenshot
-/// every window on demand (that took long enough to show a loading state).
-/// Empty until the first tick of `spawn_window_thumb_cache_loop`.
-static WINDOW_THUMB_CACHE: Mutex<Vec<WindowThumb>> = Mutex::new(Vec::new());
+/// Backs the picker grid. Returns the window list *without* previews so it opens
+/// instantly, then a single off-thread pass captures each thumbnail once and
+/// emits `recorder-window-thumb` ({hwnd, thumbnail}) as each lands, so previews
+/// fill in gradually. Screenshotting happens only here (on open), never on a
+/// background loop — re-grabbing a rendering window can flicker its swap chain.
+#[tauri::command]
+pub async fn recorder_list_window_thumbs(app: AppHandle) -> Vec<WindowThumb> {
+    let windows = crate::capture::list_windows();
+    let list: Vec<WindowThumb> = windows
+        .iter()
+        .map(|w| WindowThumb { hwnd: w.id, title: w.title.clone(), app: w.app.clone(), thumbnail: None })
+        .collect();
 
-/// `only_new`: re-capturing an actively-rendering window disrupts its
-/// DirectX swap chain with a visible flicker, so background ticks
-/// (`only_new = true`) only capture hwnds not already in the cache; only the
-/// first cold-start scan captures everything.
-fn scan_window_thumbs(only_new: bool) -> Vec<WindowThumb> {
-    let previous = WINDOW_THUMB_CACHE.lock().unwrap().clone();
-    crate::capture::list_windows()
-        .into_iter()
-        .map(|w| {
-            let cached = previous.iter().find(|p| p.hwnd == w.id).and_then(|p| p.thumbnail.clone());
-            let thumbnail = if only_new && cached.is_some() {
-                cached
-            } else {
-                crate::capture::capture_window_thumbnail(w.id).and_then(|img| thumbnail_data_uri(&img))
-            };
-            WindowThumb { hwnd: w.id, title: w.title, app: w.app, thumbnail }
-        })
-        .collect()
-}
-
-/// Keeps `WINDOW_THUMB_CACHE` warm so the picker opens instantly. Ticks every
-/// few seconds — often enough to feel live, rare enough (and skipped
-/// entirely while a recording is running, or while neither the gallery nor
-/// the recorder bar is open) to avoid the screenshot pass competing with a
-/// game for frame time while the user isn't even near the picker.
-pub fn spawn_window_thumb_cache_loop(app: AppHandle) {
-    tauri::async_runtime::spawn(async move {
-        loop {
-            let recording = app.state::<std::sync::Arc<crate::recording::RecordingManager>>().is_recording();
-            let picker_relevant = app.get_webview_window("main").is_some() || app.get_webview_window(LABEL).is_some();
-            if !recording && picker_relevant {
-                let fresh = tauri::async_runtime::spawn_blocking(|| scan_window_thumbs(true)).await.unwrap_or_default();
-                *WINDOW_THUMB_CACHE.lock().unwrap() = fresh;
+    let hwnds: Vec<u32> = windows.iter().map(|w| w.id).collect();
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Emitter;
+        for hwnd in hwnds {
+            if let Some(uri) = crate::capture::capture_window_thumbnail(hwnd).and_then(|img| thumbnail_data_uri(&img)) {
+                let _ = app.emit("recorder-window-thumb", serde_json::json!({ "hwnd": hwnd, "thumbnail": uri }));
             }
-            tokio::time::sleep(std::time::Duration::from_secs(4)).await;
         }
     });
-}
 
-/// Lists capturable windows with a small preview image each — backs the
-/// picker grid (`recorder-picker` window). Serves the background-refreshed
-/// cache when available; falls back to a synchronous scan on cold start
-/// (before the loop's first tick) or if it's momentarily empty.
-#[tauri::command]
-pub async fn recorder_list_window_thumbs() -> Vec<WindowThumb> {
-    let cached = WINDOW_THUMB_CACHE.lock().unwrap().clone();
-    if !cached.is_empty() {
-        return cached;
-    }
-    let fresh = tauri::async_runtime::spawn_blocking(|| scan_window_thumbs(false)).await.unwrap_or_default();
-    *WINDOW_THUMB_CACHE.lock().unwrap() = fresh.clone();
-    fresh
+    list
 }
 
 /// Switches to Window mode and opens the thumbnail picker — the recorder's

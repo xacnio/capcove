@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { invoke } from "../lib/tauri.js";
+import { invoke, listen } from "../lib/tauri.js";
 import { createT } from "../lib/i18n.js";
 import { MdClose } from "react-icons/md";
 
@@ -11,7 +11,15 @@ export default function App() {
   useEffect(() => {
     invoke("recorder_picker_ready").catch(() => {});
     invoke("get_settings").then((s) => setLang(s.language ?? "en")).catch(() => {});
+    // The list arrives instantly without previews; the backend then captures
+    // every window's thumbnail once and streams them in via `recorder-window-thumb`.
+    let unlisten;
+    listen("recorder-window-thumb", (e) => {
+      const { hwnd, thumbnail } = e.payload || {};
+      setWindows((ws) => (ws ? ws.map((w) => (w.hwnd === hwnd ? { ...w, thumbnail } : w)) : ws));
+    }).then((fn) => { unlisten = fn; }).catch(() => {});
     invoke("recorder_list_window_thumbs").then(setWindows).catch(() => setWindows([]));
+    return () => { if (unlisten) unlisten(); };
   }, []);
 
   const cancel = () => invoke("recorder_cancel_picker").catch(() => {});

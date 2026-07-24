@@ -263,12 +263,8 @@ pub fn window_frame_rect(hwnd: u32) -> Option<(i32, i32, u32, u32)> {
 /// apps don't repaint their off-screen surface for a `WM_PRINT` request the
 /// way `PrintWindow` needs. There's no way to tell success from this failure
 /// mode from the API's own return value, so a near-solid-black result is
-/// treated as "capture failed" here. That matters beyond just not showing a
-/// black square: the picker's background cache only re-captures a window
-/// once (see `scan_window_thumbs`'s `only_new`) *unless* the previous
-/// attempt came back empty — so discarding a black result is what lets a
-/// later, unoccluded tick actually get a real thumbnail instead of being
-/// stuck with the black one forever.
+/// treated as "capture failed" here, so the picker shows its "no preview"
+/// placeholder rather than a black square for an app that didn't repaint.
 pub fn capture_window_thumbnail(hwnd_u32: u32) -> Option<RgbaImage> {
     let windows = xcap::Window::all().ok()?;
     let win = windows.into_iter().find(|w| w.id().ok() == Some(hwnd_u32))?;
