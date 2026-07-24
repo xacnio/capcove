@@ -514,7 +514,9 @@ pub struct AudioStreamSpec {
 }
 
 /// The weighted `amix` filter string for the given (1-based-input) indices.
-fn amix_filter(audio: &[AudioStreamSpec], indices: &[usize], out: &str) -> String {
+/// `rebase` appends `asetpts=PTS-STARTPTS` (0-based output) — see
+/// `push_audio_track_maps`.
+fn amix_filter(audio: &[AudioStreamSpec], indices: &[usize], out: &str, rebase: bool) -> String {
     let inputs: String = indices.iter().map(|i| format!("[{}:a]", i + 1)).collect();
     let weighted = indices.iter().any(|&i| (audio[i].weight - 1.0).abs() > f32::EPSILON);
     let weights = if weighted {
@@ -525,26 +527,42 @@ fn amix_filter(audio: &[AudioStreamSpec], indices: &[usize], out: &str) -> Strin
     } else {
         String::new()
     };
-    format!("{inputs}amix=inputs={}:duration=longest:normalize=0{weights}[{out}]", indices.len())
+    let rebase = if rebase { ",asetpts=PTS-STARTPTS" } else { "" };
+    format!("{inputs}amix=inputs={}:duration=longest:normalize=0{weights}{rebase}[{out}]", indices.len())
 }
 
 /// Maps audio inputs onto output tracks, main-mix-first: with 2+ sources
 /// marked for the mix, track 1 is an `amix` of them followed by each source
 /// verbatim. Returns the track count mapped.
-fn push_audio_track_maps(args: &mut Vec<String>, audio: &[AudioStreamSpec]) -> usize {
+///
+/// `rebase` 0-bases every output audio track (`asetpts=PTS-STARTPTS`): the
+/// buffer paths wallclock-stamp their audio (see `push_wallclock_audio_inputs`),
+/// and those huge epoch values overflow MPEG-TS's 33-bit timestamps and break
+/// the save-time concat unless brought back to zero. Video is already 0-based
+/// from its `fps` filter. Directly mapped tracks get a per-output `-filter:a:N`;
+/// the `amix` track is rebased in its filtergraph. Recording/live pass `false`.
+fn push_audio_track_maps(args: &mut Vec<String>, audio: &[AudioStreamSpec], rebase: bool) -> usize {
     if audio.is_empty() {
         return 0;
     }
+    // Per-output-stream 0-basing for a directly mapped (non-`amix`) track.
+    let push_rebase = |args: &mut Vec<String>, out_a_idx: usize| {
+        if rebase {
+            args.push(format!("-filter:a:{out_a_idx}"));
+            args.push("asetpts=PTS-STARTPTS".into());
+        }
+    };
 
     // Single-track mode: one weighted mixdown of everything, nothing else.
     if audio.iter().any(|a| a.mix_only) {
         if audio.len() == 1 {
             args.push("-map".into());
             args.push("1:a".into());
+            push_rebase(args, 0);
         } else {
             let all: Vec<usize> = (0..audio.len()).collect();
             args.push("-filter_complex".into());
-            args.push(amix_filter(audio, &all, "amain"));
+            args.push(amix_filter(audio, &all, "amain", rebase));
             args.push("-map".into());
             args.push("[amain]".into());
         }
@@ -557,7 +575,7 @@ fn push_audio_track_maps(args: &mut Vec<String>, audio: &[AudioStreamSpec]) -> u
 
     if audio.len() >= 2 && mains.len() >= 2 {
         args.push("-filter_complex".into());
-        args.push(amix_filter(audio, &mains, "amain"));
+        args.push(amix_filter(audio, &mains, "amain", rebase));
         args.push("-map".into());
         args.push("[amain]".into());
         args.push("-metadata:s:a:0".into());
@@ -565,6 +583,8 @@ fn push_audio_track_maps(args: &mut Vec<String>, audio: &[AudioStreamSpec]) -> u
         for (i, a) in audio.iter().enumerate() {
             args.push("-map".into());
             args.push(format!("{}:a", i + 1));
+            // Output audio index i+1: the `amix` Mix track sits at a:0.
+            push_rebase(args, i + 1);
             args.push(format!("-metadata:s:a:{}", i + 1));
             args.push(format!("title={}", a.label));
         }
@@ -580,6 +600,7 @@ fn push_audio_track_maps(args: &mut Vec<String>, audio: &[AudioStreamSpec]) -> u
     for (t, i) in order.iter().enumerate() {
         args.push("-map".into());
         args.push(format!("{}:a", i + 1));
+        push_rebase(args, t);
         args.push(format!("-metadata:s:a:{t}"));
         args.push(format!("title={}", audio[*i].label));
     }
@@ -639,6 +660,27 @@ fn raw_input_args(even_w: u32, even_h: u32, fps: u32, audio: &[AudioStreamSpec])
     args
 }
 
+/// Per-source TCP-relay audio `-i` args for the replay-buffer encoders, each
+/// wallclock-timestamped so audio shares the video's real-time clock. Without
+/// it, a capture stall shortens the (sample-counted) audio while video
+/// self-heals, so a segment's A/V durations diverge and the save-time `-c copy`
+/// concat bakes that in as a freeze/silence. The recording/live paths keep
+/// sample-counted audio — they don't segment or concat, so they never hit this.
+fn push_wallclock_audio_inputs(args: &mut Vec<String>, audio: &[AudioStreamSpec]) {
+    for a in audio {
+        args.push("-use_wallclock_as_timestamps".into());
+        args.push("1".into());
+        args.push("-f".into());
+        args.push(a.sample_fmt.into());
+        args.push("-ar".into());
+        args.push(a.sample_rate.to_string());
+        args.push("-ac".into());
+        args.push(a.channels.to_string());
+        args.push("-i".into());
+        args.push(format!("tcp://127.0.0.1:{}", a.port));
+    }
+}
+
 fn spawn_ffmpeg(app: &AppHandle, args: Vec<String>) -> Result<(EncodeJob, tauri::async_runtime::Receiver<CommandEvent>), String> {
     let cmd = crate::integrity::ffmpeg_sidecar(app).map_err(|e| e.to_string())?;
     let (rx, child) = cmd.args(args).spawn().map_err(|e| e.to_string())?;
@@ -685,7 +727,7 @@ pub fn spawn_local(
     args.push("-flush_packets".into());
     args.push("1".into());
 
-    let track_count = push_audio_track_maps(&mut args, audio);
+    let track_count = push_audio_track_maps(&mut args, audio, false);
     push_audio_codec_args(&mut args, track_count, audio_codec);
 
     if let Some(flags) = container.movflags() {
@@ -728,7 +770,7 @@ pub fn spawn_live(
     }
     if mix.len() > 1 {
         args.push("-filter_complex".into());
-        args.push(amix_filter(audio, &mix, "aout"));
+        args.push(amix_filter(audio, &mix, "aout", false));
         args.push("-map".into());
         args.push("[aout]".into());
     } else if mix.len() == 1 {
@@ -806,16 +848,7 @@ pub fn spawn_fmp4_stream(
         "-use_wallclock_as_timestamps".into(), "1".into(),
         "-i".into(), "-".into(),
     ];
-    for a in audio {
-        args.push("-f".into());
-        args.push(a.sample_fmt.into());
-        args.push("-ar".into());
-        args.push(a.sample_rate.to_string());
-        args.push("-ac".into());
-        args.push(a.channels.to_string());
-        args.push("-i".into());
-        args.push(format!("tcp://127.0.0.1:{}", a.port));
-    }
+    push_wallclock_audio_inputs(&mut args, audio);
 
     args.push("-map".into());
     args.push("0:v".into());
@@ -831,7 +864,7 @@ pub fn spawn_fmp4_stream(
     args.push("-g".into());
     args.push((fps * 2).to_string());
 
-    let track_count = push_audio_track_maps(&mut args, audio);
+    let track_count = push_audio_track_maps(&mut args, audio, true);
     push_audio_codec_args(&mut args, track_count, audio_codec);
 
     // Fragmented MP4 to stdout: `empty_moov` emits the init segment up front,
@@ -882,16 +915,7 @@ pub fn spawn_segmented(
         "-use_wallclock_as_timestamps".into(), "1".into(),
         "-i".into(), "-".into(),
     ];
-    for a in audio {
-        args.push("-f".into());
-        args.push(a.sample_fmt.into());
-        args.push("-ar".into());
-        args.push(a.sample_rate.to_string());
-        args.push("-ac".into());
-        args.push(a.channels.to_string());
-        args.push("-i".into());
-        args.push(format!("tcp://127.0.0.1:{}", a.port));
-    }
+    push_wallclock_audio_inputs(&mut args, audio);
 
     args.push("-map".into());
     args.push("0:v".into());
@@ -908,7 +932,7 @@ pub fn spawn_segmented(
     args.push("-g".into());
     args.push((fps * 2).to_string());
 
-    let track_count = push_audio_track_maps(&mut args, audio);
+    let track_count = push_audio_track_maps(&mut args, audio, true);
     push_audio_codec_args(&mut args, track_count, audio_codec);
 
     args.push("-f".into());
