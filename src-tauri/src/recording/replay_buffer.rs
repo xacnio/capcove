@@ -1005,9 +1005,7 @@ pub async fn confirm_pending_clip(app: &AppHandle) -> Result<PathBuf, String> {
     let sidecar = crate::integrity::ffmpeg_sidecar(app).map_err(|e| e.to_string())?;
     let output = sidecar.args(args).output().await.map_err(|e| e.to_string())?;
     let _ = std::fs::remove_dir_all(&staging);
-    if !output.status.success() {
-        return Err(format!("ffmpeg concat failed: {}", String::from_utf8_lossy(&output.stderr)));
-    }
+    check_clip_output(output.status.success(), &output.stderr, "concat", &output_path)?;
 
     let file_name = output_path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
     let _ = filetime::set_file_mtime(&output_path, filetime::FileTime::now());
@@ -1143,6 +1141,22 @@ fn segments_are_av1(segments: &[PathBuf]) -> bool {
         .and_then(|p| p.extension())
         .and_then(|x| x.to_str())
         == Some("mp4")
+}
+
+/// Verdict on a save's ffmpeg run. `-y` creates the output up front, so a
+/// failure — or a run that exits fine having written nothing — leaves a 0-byte
+/// file the gallery lists as a real clip. Delete it either way.
+fn check_clip_output(success: bool, stderr: &[u8], step: &str, output_path: &std::path::Path) -> Result<(), String> {
+    let empty = std::fs::metadata(output_path).map(|m| m.len() == 0).unwrap_or(true);
+    if success && !empty {
+        return Ok(());
+    }
+    let _ = std::fs::remove_file(output_path);
+    if !success {
+        return Err(format!("ffmpeg {step} failed: {}", String::from_utf8_lossy(stderr)));
+    }
+    log::error!("ffmpeg {step} reported success but wrote an empty clip");
+    Err("Saving the clip produced an empty file".into())
 }
 
 /// Disk-mode segment files currently on disk, oldest first — includes the
@@ -1291,9 +1305,7 @@ pub fn save_replay(app: &AppHandle) -> Result<PathBuf, String> {
             let _ = std::fs::remove_file(path);
         }
         let _ = std::fs::remove_file(&list_path);
-        if !output.status.success() {
-            return Err(format!("ffmpeg remux failed: {}", String::from_utf8_lossy(&output.stderr)));
-        }
+        check_clip_output(output.status.success(), &output.stderr, "remux", &output_path)?;
     } else {
         // Disk mode
         let mut entries = list_segment_files(&segment_dir)?;
@@ -1358,9 +1370,7 @@ pub fn save_replay(app: &AppHandle) -> Result<PathBuf, String> {
         let output = tauri::async_runtime::block_on(sidecar.args(disk_args).output())
             .map_err(|e| e.to_string())?;
         let _ = std::fs::remove_file(&list_path);
-        if !output.status.success() {
-            return Err(format!("ffmpeg concat failed: {}", String::from_utf8_lossy(&output.stderr)));
-        }
+        check_clip_output(output.status.success(), &output.stderr, "concat", &output_path)?;
     }
 
     let file_name = output_path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
@@ -1505,9 +1515,7 @@ pub async fn recover_replay_buffer_crash(app: &AppHandle) -> Result<PathBuf, Str
     let sidecar = crate::integrity::ffmpeg_sidecar(app).map_err(|e| e.to_string())?;
     let output = sidecar.args(args).output().await.map_err(|e| e.to_string())?;
     let _ = std::fs::remove_dir_all(&staging);
-    if !output.status.success() {
-        return Err(format!("ffmpeg concat failed: {}", String::from_utf8_lossy(&output.stderr)));
-    }
+    check_clip_output(output.status.success(), &output.stderr, "concat", &output_path)?;
 
     let file_name = output_path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
     let _ = filetime::set_file_mtime(&output_path, filetime::FileTime::now());
