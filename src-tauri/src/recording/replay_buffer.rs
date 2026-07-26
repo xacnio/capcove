@@ -3,7 +3,7 @@
 //! concatenates the closed segments in the window with no re-encode.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime};
@@ -30,6 +30,14 @@ const MAX_BOX_SIZE: usize = 256 * 1024 * 1024;
 /// cleanup — guards against deleting a segment that's still partially within
 /// the requested window due to the coarse 15s granularity.
 const CLEANUP_MARGIN_SECONDS: u64 = SEGMENT_SECONDS as u64 * 2;
+/// How long a `MinimizedBehavior::Pause` stretch must last before the encoder
+/// is torn down (it restarts on the next real frame). The buffer's encoders
+/// timestamp their input from the wall clock (see `encoder::spawn_segmented`),
+/// so one left running stamps the first frame after the pause at the time it
+/// arrived, leaving the paused span in the segment as empty timeline — a
+/// frozen picture over running audio once saved. Kept short: whatever precedes
+/// the teardown is exactly the hole that survives.
+const PAUSE_TEARDOWN_AFTER: Duration = Duration::from_millis(800);
 
 /// Recreates the window capture (same mailbox) to restart a stale WGC session
 /// after the window returns from minimize (see `spawn_segment_writer`).
@@ -47,6 +55,12 @@ struct ActiveReplayBuffer {
     segment_dir: PathBuf,
     buffer_minutes: u32,
     started_at: SystemTime,
+    /// False while a `Pause` stretch has the encoder torn down — then every
+    /// segment on disk is closed, so the save path must not discard the
+    /// newest one as "still being written".
+    encoder_open: Arc<AtomicBool>,
+    /// Time spent paused, which buffers nothing and so doesn't count as footage.
+    paused_ms: Arc<AtomicU64>,
     /// The target this buffer instance is actually capturing (post-override).
     target: ReplayBufferTarget,
     /// Present in memory storage mode — the in-RAM ring holding the encoded
@@ -68,11 +82,10 @@ struct ActiveReplayBuffer {
 /// remuxes cleanly from its first (keyframe) fragment. This is what lets AV1,
 /// HEVC and FLAC work in memory mode where the old MPEG-TS ring couldn't.
 pub struct MemRing {
-    init: Vec<u8>,
-    // `Arc`, not a bare `Vec<u8>`: lets a save snapshot the in-window fragments
-    // by cloning cheap pointer/refcount pairs (see `snapshot_refs`) instead of
-    // copying every buffered byte a second time while writing them out.
-    fragments: std::collections::VecDeque<(std::time::Instant, Arc<Vec<u8>>)>,
+    /// Oldest first; the last is the one being fed. Each encoder run emits its
+    /// own `ftyp`+`moov` on a fresh timeline, so a pause's restart (see
+    /// `PAUSE_TEARDOWN_AFTER`) starts a new one instead of appending.
+    generations: std::collections::VecDeque<MemGeneration>,
     total_bytes: usize,
     max_age: Duration,
     // Streaming top-level-box splitter state (ffmpeg stdout arrives in
@@ -82,17 +95,47 @@ pub struct MemRing {
     init_done: bool,
 }
 
+/// Per generation: its init segment plus the in-window fragments.
+type MemSnapshot = Vec<(Vec<u8>, Vec<Arc<Vec<u8>>>)>;
+
+/// One encoder run's output.
+struct MemGeneration {
+    init: Vec<u8>,
+    // `Arc`, not a bare `Vec<u8>`: lets a save snapshot the in-window fragments
+    // by cloning cheap pointer/refcount pairs (see `snapshot_refs`) instead of
+    // copying every buffered byte a second time while writing them out.
+    fragments: std::collections::VecDeque<(std::time::Instant, Arc<Vec<u8>>)>,
+}
+
 impl MemRing {
     fn new(max_age: Duration) -> Self {
         Self {
-            init: Vec::new(),
-            fragments: std::collections::VecDeque::new(),
+            generations: std::collections::VecDeque::from([MemGeneration {
+                init: Vec::new(),
+                fragments: std::collections::VecDeque::new(),
+            }]),
             total_bytes: 0,
             max_age,
             parse_buf: Vec::new(),
             pending_moof: None,
             init_done: false,
         }
+    }
+
+    /// Opens a generation for the encoder replacing the one just torn down,
+    /// dropping any half-parsed box left over from it.
+    fn start_generation(&mut self) {
+        self.parse_buf.clear();
+        self.pending_moof = None;
+        self.init_done = false;
+        // Torn down before its first fragment — reuse it instead of stacking empties.
+        if self.generations.back().is_some_and(|g| g.fragments.is_empty()) {
+            self.generations.pop_back();
+        }
+        self.generations.push_back(MemGeneration {
+            init: Vec::new(),
+            fragments: std::collections::VecDeque::new(),
+        });
     }
 
     /// Feeds raw ffmpeg-stdout bytes through a minimal MP4 box splitter:
@@ -136,10 +179,12 @@ impl MemRing {
             };
             let box_bytes = self.parse_buf[off..off + size].to_vec();
             off += size;
+            let init_done = self.init_done;
+            let Some(current) = self.generations.back_mut() else { continue };
             match &typ {
                 b"ftyp" | b"moov" => {
-                    if !self.init_done {
-                        self.init.extend_from_slice(&box_bytes);
+                    if !init_done {
+                        current.init.extend_from_slice(&box_bytes);
                     }
                     if &typ == b"moov" {
                         self.init_done = true;
@@ -150,7 +195,7 @@ impl MemRing {
                     if let Some(mut frag) = self.pending_moof.take() {
                         frag.extend_from_slice(&box_bytes);
                         self.total_bytes += frag.len();
-                        self.fragments.push_back((std::time::Instant::now(), Arc::new(frag)));
+                        current.fragments.push_back((std::time::Instant::now(), Arc::new(frag)));
                     }
                 }
                 // styp/sidx/mfra/free etc. — not needed to reconstruct the ring.
@@ -160,36 +205,70 @@ impl MemRing {
         if off > 0 {
             self.parse_buf.drain(..off);
         }
-        while let Some((t, f)) = self.fragments.front() {
-            if t.elapsed() > self.max_age {
-                self.total_bytes -= f.len();
-                self.fragments.pop_front();
+        // Oldest-first across generations; a fully expired one is dropped whole
+        // (the generation being fed always stays).
+        while let Some(gen) = self.generations.front_mut() {
+            while let Some((t, f)) = gen.fragments.front() {
+                if t.elapsed() > self.max_age {
+                    self.total_bytes -= f.len();
+                    gen.fragments.pop_front();
+                } else {
+                    break;
+                }
+            }
+            if gen.fragments.is_empty() && self.generations.len() > 1 {
+                self.generations.pop_front();
             } else {
                 break;
             }
         }
     }
 
-    /// A cheap snapshot of everything within `window`: the (small) init
-    /// segment is copied once, and each in-window fragment is a bumped `Arc`
-    /// refcount rather than a byte copy. Safe to call while holding the
-    /// ring's lock only briefly — the caller then writes each `Arc<Vec<u8>>`
-    /// to disk (e.g. via `write_all`) *after* releasing the lock, so a save
-    /// never holds a second full copy of the buffered window in RAM on top
-    /// of the ring's own steady-state footprint, and never blocks the
-    /// encoder's stdout reader for the duration of the disk write either.
-    fn snapshot_refs(&self, window: Duration) -> (Vec<u8>, Vec<Arc<Vec<u8>>>) {
-        let frags = self.fragments.iter()
-            .filter(|(t, _)| t.elapsed() <= window)
-            .map(|(_, f)| f.clone())
-            .collect();
-        (self.init.clone(), frags)
+    /// A cheap snapshot of everything within `window`, one entry per
+    /// generation that still has footage in it, in play order — each a
+    /// self-contained fMP4 (its own init + fragments) the save path writes out
+    /// and concatenates. The (small) init segments are copied once, and each
+    /// in-window fragment is a bumped `Arc` refcount rather than a byte copy.
+    /// Safe to call while holding the ring's lock only briefly — the caller
+    /// then writes each `Arc<Vec<u8>>` to disk (e.g. via `write_all`) *after*
+    /// releasing the lock, so a save never holds a second full copy of the
+    /// buffered window in RAM on top of the ring's own steady-state footprint,
+    /// and never blocks the encoder's stdout reader for the duration of the
+    /// disk write either.
+    fn snapshot_refs(&self, window: Duration) -> MemSnapshot {
+        self.generations
+            .iter()
+            .filter_map(|gen| {
+                let frags: Vec<Arc<Vec<u8>>> = gen.fragments.iter()
+                    .filter(|(t, _)| t.elapsed() <= window)
+                    .map(|(_, f)| f.clone())
+                    .collect();
+                // A lone fragment is one GOP with nothing to cut to; one with no
+                // init (a trailing flush past its generation) can't be read at all.
+                (frags.len() >= 2 && !gen.init.is_empty()).then(|| (gen.init.clone(), frags))
+            })
+            .collect()
+    }
+
+    /// Ages every fragment forward by a paused stretch's length — it buffered
+    /// nothing, so it must not push real footage out of the window either.
+    fn shift_ages(&mut self, by: Duration) {
+        for gen in &mut self.generations {
+            for (t, _) in gen.fragments.iter_mut() {
+                if let Some(shifted) = t.checked_add(by) {
+                    *t = shifted;
+                }
+            }
+        }
     }
 
     /// How many fragments fall within `window` — lets the save path tell
     /// "enough footage buffered" from "the buffer only just started".
     fn fragment_count(&self, window: Duration) -> usize {
-        self.fragments.iter().filter(|(t, _)| t.elapsed() <= window).count()
+        self.generations
+            .iter()
+            .map(|gen| gen.fragments.iter().filter(|(t, _)| t.elapsed() <= window).count())
+            .sum()
     }
 }
 
@@ -253,7 +332,10 @@ impl ReplayBufferManager {
     pub fn status(&self) -> ReplayBufferStatus {
         match self.active.lock().unwrap().as_ref() {
             Some(a) => {
-                let elapsed = a.started_at.elapsed().unwrap_or_default().as_secs();
+                // Paused stretches buffer nothing, so the counter mustn't promise
+                // 5 minutes of clip after 5 minutes spent minimized.
+                let paused = Duration::from_millis(a.paused_ms.load(Ordering::Relaxed));
+                let elapsed = a.started_at.elapsed().unwrap_or_default().saturating_sub(paused).as_secs();
                 let app = match &a.target {
                     ReplayBufferTarget::SpecificWindow { app, .. } => Some(app.clone()),
                     ReplayBufferTarget::PrimaryMonitor => None,
@@ -302,6 +384,9 @@ fn spawn_segment_writer(
     minimized_behavior: crate::config::MinimizedBehavior,
     // Flipped while paused so the audio callbacks drop their bytes in step.
     capture_paused: Arc<AtomicBool>,
+    // Cleared while a pause has the encoder torn down; running total of paused time.
+    encoder_open: Arc<AtomicBool>,
+    paused_ms: Arc<AtomicU64>,
     // Memory storage mode: the ring collecting the encoder's TS stdout.
     // None = disk segments.
     mem_ring: Option<Arc<Mutex<MemRing>>>,
@@ -325,6 +410,8 @@ fn spawn_segment_writer(
         // Freeze mode: swallows post-restore black frames.
         let mut was_minimized = false;
         let mut restore_grace: Option<std::time::Instant> = None;
+        // When the current paused stretch started; `None` while running.
+        let mut paused_since: Option<std::time::Instant> = None;
         let mut cards: std::collections::HashMap<&'static str, Arc<[u8]>> = std::collections::HashMap::new();
         loop {
             // Capture only delivers frames on content change, so a timeout
@@ -335,7 +422,8 @@ fn spawn_segment_writer(
                     // Don't lock encoder dimensions onto a launcher-splash-sized frame —
                     // but after a grace period, accept a legitimately small stable
                     // window rather than waiting forever (see `spawn_writer_thread`).
-                    if job.is_none()
+                    // Only for the first encoder — a restart already knows the size.
+                    if job.is_none() && dims.is_none()
                         && (msg.width < crate::recording::MIN_CAPTURE_W || msg.height < crate::recording::MIN_CAPTURE_H)
                     {
                         let past_grace = tiny_since.is_some_and(|t| t.elapsed() >= crate::recording::TINY_FRAME_GRACE);
@@ -350,17 +438,33 @@ fn spawn_segment_writer(
                         }
                         log::info!("buffer capture frames stayed {}x{} after the grace period — starting the encoder at that size", msg.width, msg.height);
                     }
-                    if job.is_none() {
+                    // Never spawn while still paused: a minimized window can push the
+                    // odd stale frame, which would just churn encoders against the
+                    // teardown below. Clears on the first unpaused tick.
+                    if job.is_none() && paused_since.is_none() {
+                        // A restart keeps the size the buffer started with — the
+                        // segments either side are joined with `-c copy` at save time,
+                        // which needs one resolution throughout.
+                        let (w, h) = dims.unwrap_or_else(|| encoder::even_dims(msg.width, msg.height));
+                        // Restarting: open a new ring generation for the fresh `moov`.
+                        // Here rather than at teardown, so the outgoing encoder's final
+                        // flush still lands in its own generation.
+                        if dims.is_some() {
+                            if let Some(ring) = &mem_ring {
+                                ring.lock().unwrap().start_generation();
+                            }
+                        }
                         let spawned = match &mem_ring {
-                            Some(_) => encoder::spawn_fmp4_stream(&app, msg.width, msg.height, fps, &encoder, bitrate_kbps, rate_control, quality, &audio_specs, &audio_codec, &resolution),
-                            None => encoder::spawn_segmented(&app, msg.width, msg.height, fps, &encoder, bitrate_kbps, rate_control, quality, &audio_specs, &audio_codec, &resolution, SEGMENT_SECONDS, &segment_dir),
+                            Some(_) => encoder::spawn_fmp4_stream(&app, w, h, fps, &encoder, bitrate_kbps, rate_control, quality, &audio_specs, &audio_codec, &resolution),
+                            None => encoder::spawn_segmented(&app, w, h, fps, &encoder, bitrate_kbps, rate_control, quality, &audio_specs, &audio_codec, &resolution, SEGMENT_SECONDS, &segment_dir),
                         };
                         match spawned {
                             Ok((new_job, rx)) => {
                                 spawn_buffer_ffmpeg_watcher(app.clone(), rx, mem_ring.clone());
                                 job = Some(encoder::JobFeeder::spawn(new_job, "replay buffer"));
+                                encoder_open.store(true, Ordering::Relaxed);
                                 // Even size ffmpeg was told via `-s` — see `encoder::fit_frame_to_dims`.
-                                dims = Some(encoder::even_dims(msg.width, msg.height));
+                                dims = Some((w, h));
                             }
                             Err(e) => {
                                 log::error!("failed to start replay buffer encoder: {e}");
@@ -374,13 +478,12 @@ fn spawn_segment_writer(
                         && (was_minimized || restore_grace.map(|u| std::time::Instant::now() < u).unwrap_or(false));
                     if in_grace && placeholder::is_mostly_black(&msg.bgra) {
                         // swallow it — last_frame stays frozen
-                    } else {
+                    } else if let Some((dw, dh)) = dims {
                         restore_grace = None;
                         // Scaled/cropped to the size the encoder started with
                         // — `msg.width/height` can differ from `dims` if the
                         // recorded window's been resized since (see
                         // `encoder::fit_frame_to_dims`).
-                        let (dw, dh) = dims.unwrap();
                         last_frame = Some(Arc::from(encoder::fit_frame_to_dims(&msg.bgra, msg.width, msg.height, dw, dh).into_owned()));
                     }
                 }
@@ -411,15 +514,44 @@ fn spawn_segment_writer(
                 }
             }
             was_minimized = occlusion == placeholder::Occlusion::Minimized;
-            if occlusion == placeholder::Occlusion::Minimized
-                && minimized_behavior == crate::config::MinimizedBehavior::Pause
-            {
-                // Paused: skip video and signal the audio callbacks to drop
-                // their bytes so all tracks stay in lockstep.
-                capture_paused.store(true, Ordering::Relaxed);
+            let paused = occlusion == placeholder::Occlusion::Minimized
+                && minimized_behavior == crate::config::MinimizedBehavior::Pause;
+            capture_paused.store(paused, Ordering::Relaxed);
+            if paused {
+                // Skip video; the audio callbacks drop their bytes off the same
+                // flag, so all tracks stay in lockstep.
+                let since = *paused_since.get_or_insert_with(std::time::Instant::now);
+                paused_ms.fetch_add(frame_interval.as_millis() as u64, Ordering::Relaxed);
+                if job.is_some() && since.elapsed() >= PAUSE_TEARDOWN_AFTER {
+                    if let Some(j) = job.take() {
+                        log::info!("replay buffer: paused (window minimized) — closing the current segment");
+                        // Off-thread: `stop()` waits for ffmpeg to flush and exit. The
+                        // flag clears only once it has, so a save landing in between
+                        // still treats the last segment as open.
+                        let open = encoder_open.clone();
+                        std::thread::spawn(move || {
+                            j.stop();
+                            open.store(false, Ordering::Relaxed);
+                        });
+                    }
+                }
                 continue;
             }
-            capture_paused.store(false, Ordering::Relaxed);
+            // Resumed: cleanup prunes by mtime and the ring evicts by arrival time,
+            // so cancel the paused span out of both — it buffered nothing.
+            if let Some(since) = paused_since.take() {
+                let paused_for = since.elapsed();
+                if paused_for >= PAUSE_TEARDOWN_AFTER {
+                    match &mem_ring {
+                        Some(ring) => ring.lock().unwrap().shift_ages(paused_for),
+                        // Off-thread: mtime writes shouldn't stall this loop's pacing.
+                        None => {
+                            let dir = segment_dir.clone();
+                            std::thread::spawn(move || shift_segment_ages(&dir, paused_for));
+                        }
+                    }
+                }
+            }
             let card_text = placeholder::card_for(occlusion, minimized_behavior);
             let bytes: Option<Arc<[u8]>> = match (card_text, dims) {
                 (Some(text), Some((w, h))) => Some(
@@ -474,6 +606,17 @@ fn spawn_buffer_ffmpeg_watcher(
             }
         }
     });
+}
+
+/// Stamps every segment `by` later than it is, so `spawn_cleanup_thread` (which
+/// expires by mtime) measures the window in recorded rather than wall-clock time.
+fn shift_segment_ages(segment_dir: &std::path::Path, by: Duration) {
+    let Ok(entries) = std::fs::read_dir(segment_dir) else { return };
+    for entry in entries.flatten() {
+        let Ok(meta) = entry.metadata() else { continue };
+        let Ok(modified) = meta.modified() else { continue };
+        let _ = filetime::set_file_mtime(entry.path(), filetime::FileTime::from_system_time(modified + by));
+    }
 }
 
 fn spawn_cleanup_thread(segment_dir: PathBuf, buffer_minutes: u32, stop: Arc<AtomicBool>) -> JoinHandle<()> {
@@ -593,6 +736,8 @@ pub async fn start_replay_buffer_with_target(app: &AppHandle, override_target: O
     // Audio tracks, same setup as full recordings, including the smart
     // game-track split. The pause flag keeps them in step with the video.
     let capture_paused = Arc::new(AtomicBool::new(false));
+    let encoder_open = Arc::new(AtomicBool::new(false));
+    let paused_ms = Arc::new(AtomicU64::new(0));
     let paused_for_audio = capture_paused.clone();
     let audio_config = video.audio.clone();
     let game_pid = window_hwnd.and_then(crate::capture::audio_pid_for_hwnd);
@@ -608,7 +753,7 @@ pub async fn start_replay_buffer_with_target(app: &AppHandle, override_target: O
     // path runs (including crash/pending recovery, which have no live state).
     write_audio_track_titles(&segment_dir, &encoder::audio_track_titles(&audio_specs));
 
-    let writer_thread = spawn_segment_writer(app.clone(), mailbox.clone(), video.fps, encoder.clone(), video.bitrate_kbps, video.rate_control, video.quality, audio_specs, video.audio_codec, video.resolution, segment_dir.clone(), window_hwnd, rb.alt_tab_privacy, video.minimized_behavior, capture_paused, mem_ring.clone(), capture.clone(), restart_capture);
+    let writer_thread = spawn_segment_writer(app.clone(), mailbox.clone(), video.fps, encoder.clone(), video.bitrate_kbps, video.rate_control, video.quality, audio_specs, video.audio_codec, video.resolution, segment_dir.clone(), window_hwnd, rb.alt_tab_privacy, video.minimized_behavior, capture_paused, encoder_open.clone(), paused_ms.clone(), mem_ring.clone(), capture.clone(), restart_capture);
 
     // Disk mode rotates segment files that need age-based cleanup; the
     // memory ring evicts old chunks itself as data arrives.
@@ -626,6 +771,8 @@ pub async fn start_replay_buffer_with_target(app: &AppHandle, override_target: O
         segment_dir,
         buffer_minutes: rb.buffer_minutes,
         started_at: SystemTime::now(),
+        encoder_open,
+        paused_ms,
         target: rb.target.clone(),
         mem_ring,
         encoder: encoder.clone(),
@@ -1018,13 +1165,13 @@ fn list_segment_files(segment_dir: &std::path::Path) -> Result<Vec<PathBuf>, Str
 /// mode remuxes the in-RAM fMP4 ring from a temp file. Neither re-encodes.
 pub fn save_replay(app: &AppHandle) -> Result<PathBuf, String> {
     let manager = app.state::<Arc<ReplayBufferManager>>();
-    let (segment_dir, buffer_minutes, mem_ring, is_av1) = {
+    let (segment_dir, buffer_minutes, mem_ring, is_av1, encoder_open) = {
         let guard = manager.active.lock().unwrap();
         let active = guard.as_ref().ok_or("Replay buffer is not running")?;
         // Both storage modes now carry AV1 (disk via fMP4 segments, memory via
         // the fMP4 ring), so this keys purely off the encoder.
         let is_av1 = active.encoder.is_av1();
-        (active.segment_dir.clone(), active.buffer_minutes, active.mem_ring.clone(), is_av1)
+        (active.segment_dir.clone(), active.buffer_minutes, active.mem_ring.clone(), is_av1, active.encoder_open.clone())
     };
 
     let store = app.state::<Arc<ConfigStore>>();
@@ -1071,7 +1218,7 @@ pub fn save_replay(app: &AppHandle) -> Result<PathBuf, String> {
         // `init`/`frags` here are a cheap clone (small buffer + bumped Arc
         // refcounts, see `snapshot_refs`'s doc comment) — the lock is held
         // only for that, not for the disk write below.
-        let (init, frags) = {
+        let groups = {
             let r = ring.lock().unwrap();
             // Each fragment is one ~2s GOP; need at least a couple before
             // there's anything worth saving (and one keyframe to start from).
@@ -1080,6 +1227,9 @@ pub fn save_replay(app: &AppHandle) -> Result<PathBuf, String> {
             }
             r.snapshot_refs(window)
         };
+        if groups.is_empty() {
+            return Err("Not enough buffered footage yet".into());
+        }
         std::fs::create_dir_all(&segment_dir).map_err(|e| e.to_string())?;
         // Already a valid fragmented MP4 (init segment + keyframe fragments),
         // so ffmpeg reads it directly and the stream copy needs no bitstream
@@ -1092,24 +1242,43 @@ pub fn save_replay(app: &AppHandle) -> Result<PathBuf, String> {
         // top of the ring's own steady-state footprint (which, at high
         // bitrate and a long window, is already the dominant cost of memory
         // mode).
-        let temp_mp4 = segment_dir.join("mem_buffer.mp4");
-        {
+        //
+        // One file per generation (a pause restarts the encoder); several go
+        // through the concat demuxer, exactly like disk mode's segments.
+        let mut temp_files: Vec<PathBuf> = Vec::new();
+        for (i, (init, frags)) in groups.iter().enumerate() {
             use std::io::Write;
-            let mut file = std::fs::File::create(&temp_mp4).map_err(|e| e.to_string())?;
-            file.write_all(&init).map_err(|e| e.to_string())?;
-            for frag in &frags {
+            let path = segment_dir.join(format!("mem_buffer_{i}.mp4"));
+            let mut file = std::fs::File::create(&path).map_err(|e| e.to_string())?;
+            file.write_all(init).map_err(|e| e.to_string())?;
+            for frag in frags {
                 file.write_all(frag).map_err(|e| e.to_string())?;
             }
+            temp_files.push(path);
         }
-        drop(frags);
+        drop(groups);
 
-        let mut mem_args: Vec<String> = vec![
-            "-y".into(),
-            "-i".into(), temp_mp4.to_string_lossy().into_owned(),
+        let list_path = segment_dir.join("mem_concat_list.txt");
+        let mut mem_args: Vec<String> = vec!["-y".into()];
+        if temp_files.len() == 1 {
+            mem_args.extend(["-i".into(), temp_files[0].to_string_lossy().into_owned()]);
+        } else {
+            let list_body = temp_files
+                .iter()
+                .map(|p| format!("file '{}'", p.to_string_lossy().replace('\'', "'\\''")))
+                .collect::<Vec<_>>()
+                .join("\n");
+            std::fs::write(&list_path, list_body).map_err(|e| e.to_string())?;
+            mem_args.extend([
+                "-f".into(), "concat".into(), "-safe".into(), "0".into(),
+                "-i".into(), list_path.to_string_lossy().into_owned(),
+            ]);
+        }
+        mem_args.extend([
             // -map 0 keeps every stream — default selection would
             // silently drop all but one audio track.
             "-map".into(), "0".into(), "-c".into(), "copy".into(),
-        ];
+        ]);
         push_audio_title_metadata(&mut mem_args, &read_audio_track_titles(&segment_dir));
         if let Some(flags) = container.movflags() {
             mem_args.push("-movflags".into());
@@ -1118,7 +1287,10 @@ pub fn save_replay(app: &AppHandle) -> Result<PathBuf, String> {
         mem_args.push(output_path.to_string_lossy().into_owned());
         let output = tauri::async_runtime::block_on(sidecar.args(mem_args).output())
             .map_err(|e| e.to_string())?;
-        let _ = std::fs::remove_file(&temp_mp4);
+        for path in &temp_files {
+            let _ = std::fs::remove_file(path);
+        }
+        let _ = std::fs::remove_file(&list_path);
         if !output.status.success() {
             return Err(format!("ffmpeg remux failed: {}", String::from_utf8_lossy(&output.stderr)));
         }
@@ -1126,7 +1298,12 @@ pub fn save_replay(app: &AppHandle) -> Result<PathBuf, String> {
         // Disk mode
         let mut entries = list_segment_files(&segment_dir)?;
 
-        if entries.len() < 2 {
+        // With an encoder running the newest segment is the one it has open
+        // (dropped below), so a save needs one more than it keeps. Paused, they're
+        // all closed — and waiting for a rotation that can't come while the window
+        // stays minimized would only stall the save.
+        let mut is_open = encoder_open.load(Ordering::Relaxed);
+        if entries.len() < if is_open { 2 } else { 1 } {
             // Not enough closed segments yet — normal right after the buffer
             // just started. Wait for the next rotation and retry instead of
             // failing outright, so every caller gets a "loading" state for free.
@@ -1135,7 +1312,8 @@ pub fn save_replay(app: &AppHandle) -> Result<PathBuf, String> {
             loop {
                 std::thread::sleep(Duration::from_secs(1));
                 entries = list_segment_files(&segment_dir)?;
-                if entries.len() >= 2 {
+                is_open = encoder_open.load(Ordering::Relaxed);
+                if entries.len() >= if is_open { 2 } else { 1 } {
                     break;
                 }
                 if std::time::Instant::now() >= deadline {
@@ -1144,7 +1322,9 @@ pub fn save_replay(app: &AppHandle) -> Result<PathBuf, String> {
             }
         }
         // Drop the newest segment — it's the one ffmpeg currently has open.
-        entries.pop();
+        if is_open {
+            entries.pop();
+        }
 
         let max_segments = ((buffer_minutes as u64 * 60) / SEGMENT_SECONDS as u64).max(1) as usize;
         let skip = entries.len().saturating_sub(max_segments);
@@ -1352,4 +1532,87 @@ pub fn discard_replay_buffer_crash(app: &AppHandle) -> Result<(), String> {
     std::fs::remove_dir_all(&staging).map_err(|e| e.to_string()).or_else(|e| {
         if staging.exists() { Err(e) } else { Ok(()) }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A top-level MP4 box: 4-byte big-endian size, 4-byte type, payload.
+    fn mp4_box(typ: &[u8; 4], payload_len: usize) -> Vec<u8> {
+        let mut b = ((8 + payload_len) as u32).to_be_bytes().to_vec();
+        b.extend_from_slice(typ);
+        b.extend(std::iter::repeat(0u8).take(payload_len));
+        b
+    }
+
+    /// One encoder run's stdout: the init segment followed by `fragments`
+    /// keyframe fragments.
+    fn generation_bytes(fragments: usize) -> Vec<u8> {
+        let mut out = mp4_box(b"ftyp", 8);
+        out.extend(mp4_box(b"moov", 32));
+        for _ in 0..fragments {
+            out.extend(mp4_box(b"moof", 16));
+            out.extend(mp4_box(b"mdat", 64));
+        }
+        out
+    }
+
+    #[test]
+    fn ring_keeps_each_encoder_run_separate() {
+        let mut ring = MemRing::new(Duration::from_secs(60));
+        ring.push_stream(&generation_bytes(3));
+        ring.start_generation();
+        ring.push_stream(&generation_bytes(2));
+
+        assert_eq!(ring.fragment_count(Duration::from_secs(60)), 5);
+        let snap = ring.snapshot_refs(Duration::from_secs(60));
+        assert_eq!(snap.len(), 2, "each run must be saved as its own concat input");
+        assert_eq!(snap[0].1.len(), 3);
+        assert_eq!(snap[1].1.len(), 2);
+        assert!(!snap[0].0.is_empty() && !snap[1].0.is_empty(), "each run needs its own init");
+    }
+
+    #[test]
+    fn ring_drops_a_run_whose_footage_all_expired() {
+        let mut ring = MemRing::new(Duration::from_millis(30));
+        ring.push_stream(&generation_bytes(3));
+        ring.start_generation();
+        std::thread::sleep(Duration::from_millis(60));
+        // Eviction runs as new bytes arrive.
+        ring.push_stream(&generation_bytes(2));
+
+        assert_eq!(ring.fragment_count(Duration::from_secs(60)), 2);
+        let snap = ring.snapshot_refs(Duration::from_secs(60));
+        assert_eq!(snap.len(), 1);
+        assert_eq!(snap[0].1.len(), 2);
+    }
+
+    #[test]
+    fn shifting_ages_keeps_footage_buffered_across_a_pause() {
+        let mut ring = MemRing::new(Duration::from_secs(60));
+        ring.push_stream(&generation_bytes(3));
+        // Paused far longer than the window; without the shift this would evict.
+        ring.shift_ages(Duration::from_secs(600));
+        ring.start_generation();
+        ring.push_stream(&generation_bytes(2));
+
+        assert_eq!(ring.fragment_count(Duration::from_secs(60)), 5);
+    }
+
+    #[test]
+    fn ring_skips_a_run_with_no_init_segment() {
+        let mut ring = MemRing::new(Duration::from_secs(60));
+        ring.push_stream(&generation_bytes(3));
+        ring.start_generation();
+        // Trailing flush from the previous encoder: fragments with no init.
+        ring.push_stream(&mp4_box(b"moof", 16));
+        ring.push_stream(&mp4_box(b"mdat", 64));
+        ring.push_stream(&mp4_box(b"moof", 16));
+        ring.push_stream(&mp4_box(b"mdat", 64));
+
+        let snap = ring.snapshot_refs(Duration::from_secs(60));
+        assert_eq!(snap.len(), 1);
+        assert_eq!(snap[0].1.len(), 3);
+    }
 }
