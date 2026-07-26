@@ -474,16 +474,16 @@ function VideoCard({ video, t, lang, tags, onPlay, onDelete, onDeleteDriveCopy, 
   const [menuPermanent, setMenuPermanent] = useState(false); // menu opened with Shift held — bypass Recycle Bin
   const { openOrPlay, downloadToDevice, downloading } = useVideoOpenOrPlay(video, hostedOnYoutube, driveOnly, onPlay);
   const appIcon = useAppIcon(video.app);
-  const previewEligible = !hostedOnYoutube && !driveOnly && !isRecordingCard;
-  const { active: previewActive, ready: previewReady, setReady: setPreviewReady, videoRef: previewRef, onMouseEnter: onPreviewEnter, onMouseLeave: onPreviewLeave } = useHoverPreview(previewEligible);
-  const cardTags = tagsFor(video, tags);
-
   const openMenu = (pos, permanent = false) => { setMenuPos(pos); setMenuPermanent(permanent); setMenuOpen(true); };
   const closeMenu = () => { setMenuOpen(false); setMenuPos(null); };
   const { deleting: ownDeleting, handleDeleteClick, handleDeleteDriveCopyClick, handleDeleteBothClick } = useVideoDelete(video, onDelete, onDeleteDriveCopy, onDeleteBoth, menuPermanent, closeMenu);
   // Own single-item delete in flight, or this card's swept up in a bulk
   // "Delete" — either way it should read as "going away" the same way.
   const deleting = ownDeleting || bulkDeleting;
+  // A looping preview keeps range-requesting the file, so a delete must stop it.
+  const previewEligible = !hostedOnYoutube && !driveOnly && !isRecordingCard && !deleting;
+  const { active: previewActive, ready: previewReady, setReady: setPreviewReady, videoRef: previewRef, onMouseEnter: onPreviewEnter, onMouseLeave: onPreviewLeave } = useHoverPreview(previewEligible);
+  const cardTags = tagsFor(video, tags);
   // "large" and narrower reserve too little width for extra inline action
   // buttons next to the title; below "xl" only the kebab renders inline.
   const richActions = !viewMode || viewMode === "xl" || viewMode === "2xl";
