@@ -31,8 +31,14 @@ const MAX_BOX_SIZE: usize = 256 * 1024 * 1024;
 /// the requested window due to the coarse 15s granularity.
 const CLEANUP_MARGIN_SECONDS: u64 = SEGMENT_SECONDS as u64 * 2;
 
+/// Recreates the window capture (same mailbox) to restart a stale WGC session
+/// after the window returns from minimize (see `spawn_segment_writer`).
+type CaptureRestart = Box<dyn Fn() -> Result<CaptureHandle, String> + Send>;
+
 struct ActiveReplayBuffer {
-    capture_handle: Option<CaptureHandle>,
+    /// Shared so the writer can swap in a fresh capture on restore, while stop
+    /// paths still take and stop whatever's current.
+    capture: Arc<Mutex<Option<CaptureHandle>>>,
     mailbox: Arc<FrameMailbox>,
     writer_thread: Option<JoinHandle<()>>,
     cleanup_stop: Arc<AtomicBool>,
@@ -299,6 +305,10 @@ fn spawn_segment_writer(
     // Memory storage mode: the ring collecting the encoder's TS stdout.
     // None = disk segments.
     mem_ring: Option<Arc<Mutex<MemRing>>>,
+    // Shared capture handle + a way to recreate it, for the writer's restart-on-
+    // restore (window targets only; `None` for monitor captures).
+    capture: Arc<Mutex<Option<CaptureHandle>>>,
+    restart_capture: Option<CaptureRestart>,
 ) -> JoinHandle<()> {
     std::thread::spawn(move || {
         use crate::recording::capture_session::PopResult;
@@ -378,12 +388,29 @@ fn spawn_segment_writer(
             }
 
             let occlusion = placeholder::window_occlusion(window_hwnd, alt_tab_privacy);
-            if minimized_behavior == crate::config::MinimizedBehavior::Freeze {
-                if was_minimized && occlusion != placeholder::Occlusion::Minimized {
-                    restore_grace = Some(std::time::Instant::now() + std::time::Duration::from_millis(1000));
-                }
-                was_minimized = occlusion == placeholder::Occlusion::Minimized;
+            let restored = was_minimized && occlusion != placeholder::Occlusion::Minimized;
+            if restored && minimized_behavior == crate::config::MinimizedBehavior::Freeze {
+                restore_grace = Some(std::time::Instant::now() + std::time::Duration::from_millis(1000));
             }
+            // A window restored from exclusive-fullscreen minimize can come back
+            // with a stale WGC session that pushes ~1 frame/sec (frozen jumps) —
+            // restart the capture so it delivers at full rate again.
+            if restored {
+                if let Some(restart) = &restart_capture {
+                    let old = capture.lock().unwrap().take();
+                    if let Some(h) = old {
+                        let _ = h.stop();
+                    }
+                    match restart() {
+                        Ok(h) => {
+                            *capture.lock().unwrap() = Some(h);
+                            log::info!("replay buffer: restarted window capture after restore from minimize");
+                        }
+                        Err(e) => log::warn!("replay buffer: capture restart after restore failed: {e}"),
+                    }
+                }
+            }
+            was_minimized = occlusion == placeholder::Occlusion::Minimized;
             if occlusion == placeholder::Occlusion::Minimized
                 && minimized_behavior == crate::config::MinimizedBehavior::Pause
             {
@@ -547,6 +574,17 @@ pub async fn start_replay_buffer_with_target(app: &AppHandle, override_target: O
         ReplayBufferTarget::PrimaryMonitor => capture_session::start_monitor_capture(None, video.fps, video.capture_cursor, None, mailbox.clone())?,
         ReplayBufferTarget::SpecificWindow { hwnd, .. } => capture_session::start_window_capture(*hwnd, video.fps, video.capture_cursor, video.exclude_overlay_windows, video.crop_titlebar, mailbox.clone())?,
     };
+    let capture = Arc::new(Mutex::new(Some(capture_handle)));
+    // Window targets can minimize, so give the writer a way to re-capture on
+    // restore; monitor targets can't, so `None`.
+    let restart_capture: Option<CaptureRestart> = match &rb.target {
+        ReplayBufferTarget::SpecificWindow { hwnd, .. } => {
+            let (hwnd, fps, cursor, exclude, crop, mb) =
+                (*hwnd, video.fps, video.capture_cursor, video.exclude_overlay_windows, video.crop_titlebar, mailbox.clone());
+            Some(Box::new(move || capture_session::start_window_capture(hwnd, fps, cursor, exclude, crop, mb.clone())))
+        }
+        ReplayBufferTarget::PrimaryMonitor => None,
+    };
     let window_hwnd = match &rb.target {
         ReplayBufferTarget::SpecificWindow { hwnd, .. } => Some(*hwnd),
         ReplayBufferTarget::PrimaryMonitor => None,
@@ -570,7 +608,7 @@ pub async fn start_replay_buffer_with_target(app: &AppHandle, override_target: O
     // path runs (including crash/pending recovery, which have no live state).
     write_audio_track_titles(&segment_dir, &encoder::audio_track_titles(&audio_specs));
 
-    let writer_thread = spawn_segment_writer(app.clone(), mailbox.clone(), video.fps, encoder.clone(), video.bitrate_kbps, video.rate_control, video.quality, audio_specs, video.audio_codec, video.resolution, segment_dir.clone(), window_hwnd, rb.alt_tab_privacy, video.minimized_behavior, capture_paused, mem_ring.clone());
+    let writer_thread = spawn_segment_writer(app.clone(), mailbox.clone(), video.fps, encoder.clone(), video.bitrate_kbps, video.rate_control, video.quality, audio_specs, video.audio_codec, video.resolution, segment_dir.clone(), window_hwnd, rb.alt_tab_privacy, video.minimized_behavior, capture_paused, mem_ring.clone(), capture.clone(), restart_capture);
 
     // Disk mode rotates segment files that need age-based cleanup; the
     // memory ring evicts old chunks itself as data arrives.
@@ -579,7 +617,7 @@ pub async fn start_replay_buffer_with_target(app: &AppHandle, override_target: O
         .then(|| spawn_cleanup_thread(segment_dir.clone(), rb.buffer_minutes, cleanup_stop.clone()));
 
     *manager.active.lock().unwrap() = Some(ActiveReplayBuffer {
-        capture_handle: Some(capture_handle),
+        capture,
         mailbox,
         writer_thread: Some(writer_thread),
         cleanup_stop,
@@ -631,14 +669,14 @@ pub fn stop_replay_buffer(app: &AppHandle) -> Result<(), String> {
     crate::tray::set_tray_buffering(app, false);
     crate::sound::play(&app.state::<Arc<ConfigStore>>().get().sound_effects.buffer_stopped);
 
-    // Stopping the capture never triggers the closed-window callback, so the
-    // mailbox must be closed explicitly or the writer thread parks forever.
-    if let Some(handle) = active.capture_handle {
-        let _ = handle.stop();
-    }
+    // Close the mailbox (unparks + exits the writer, so it can't restart the
+    // capture mid-teardown), then stop whatever it left in the shared cell.
     active.mailbox.close();
     if let Some(t) = active.writer_thread {
         let _ = t.join();
+    }
+    if let Some(handle) = active.capture.lock().unwrap().take() {
+        let _ = handle.stop();
     }
     active.cleanup_stop.store(true, Ordering::Relaxed);
     if let Some(t) = active.cleanup_thread {
@@ -677,12 +715,12 @@ pub fn stop_replay_buffer_for_pending_save(app: &AppHandle) {
     crate::tray::set_tray_buffering(app, false);
     crate::sound::play(&app.state::<Arc<ConfigStore>>().get().sound_effects.buffer_stopped);
 
-    if let Some(handle) = active.capture_handle {
-        let _ = handle.stop();
-    }
     active.mailbox.close();
     if let Some(t) = active.writer_thread {
         let _ = t.join();
+    }
+    if let Some(handle) = active.capture.lock().unwrap().take() {
+        let _ = handle.stop();
     }
     active.cleanup_stop.store(true, Ordering::Relaxed);
     if let Some(t) = active.cleanup_thread {
