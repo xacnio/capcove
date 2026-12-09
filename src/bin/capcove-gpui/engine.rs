@@ -19,12 +19,13 @@ pub fn start(splash: bool) -> bool {
     if !alone {
         return cfg!(debug_assertions);
     }
+    // Before the splash, so its taskbar button groups with the gallery's.
+    capcove_engine::win_util::set_app_user_model_id();
     if splash {
         crate::splash::show();
     }
     gpui::prepare_gpu();
     capcove_engine::logging::init();
-    capcove_engine::win_util::set_app_user_model_id();
     let app = capcove_engine::start(capcove_engine::host::Paths::standard());
     let _ = ENGINE.set(app);
     if let Some(launched) = LAUNCHED.get() {

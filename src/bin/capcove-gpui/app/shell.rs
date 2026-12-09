@@ -21,10 +21,15 @@ pub struct Shell {
 }
 
 impl Render for Shell {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         if !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
             crate::splash::close();
+            // The splash was closed while this window was being created.
+            if crate::splash::dismissed() && super::desktop::has_tray() {
+                window.remove_window();
+                closed(cx);
+            }
             if let Some(launched) = crate::engine::LAUNCHED.get() {
                 log::info!("Window ready {:?} after launch", launched.elapsed());
             }
@@ -37,7 +42,7 @@ impl Render for Shell {
 pub fn start(visible: bool, cx: &mut App) {
     let app = cx.new(CapcoveApp::new);
     APP.with(|slot| *slot.borrow_mut() = Some(app));
-    if visible || !super::desktop::has_tray() {
+    if (visible && !crate::splash::dismissed()) || !super::desktop::has_tray() {
         open(cx);
     } else {
         trim_working_set(cx);
@@ -60,9 +65,22 @@ fn open(cx: &mut App) {
         }
     }
     let Some(app) = APP.with(|slot| slot.borrow().clone()) else { return };
-    let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
+    // Take over the splash's place, size and state.
+    let splash = crate::splash::placement();
+    let bounds = match &splash {
+        Some(p) => Bounds::new(
+            point(px(p.x as f32 / p.scale), px(p.y as f32 / p.scale)),
+            size(px(p.width as f32 / p.scale), px(p.height as f32 / p.scale)),
+        ),
+        None => Bounds::centered(None, size(px(1280.), px(800.)), cx),
+    };
+    let minimized = splash.as_ref().is_some_and(|p| p.minimized);
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_bounds: Some(if splash.as_ref().is_some_and(|p| p.maximized) {
+            WindowBounds::Maximized(bounds)
+        } else {
+            WindowBounds::Windowed(bounds)
+        }),
         titlebar: Some(TitlebarOptions {
             title: Some("Capcove".into()),
             appears_transparent: true,
@@ -82,7 +100,11 @@ fn open(cx: &mut App) {
         Ok(handle) => {
             MAIN.with(|main| *main.borrow_mut() = Some(handle));
             app.update(cx, |app, cx| app.window_opened(cx));
-            cx.activate(true);
+            if minimized {
+                let _ = handle.update(cx, |_, window, _| window.minimize_window());
+            } else {
+                cx.activate(true);
+            }
         }
         Err(e) => {
             crate::splash::close();
