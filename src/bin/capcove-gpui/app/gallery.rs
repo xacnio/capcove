@@ -11,6 +11,7 @@ use gpui::{
 
 use super::menus::MenuItem;
 use super::options::{Group, Sort};
+use super::glass;
 use super::{icon, CapcoveApp, Menu, View, ViewMode};
 use crate::format;
 use super::drive_sync::Direction;
@@ -18,7 +19,7 @@ use crate::library::{Hosted, Kind, VideoItem};
 use crate::theme::*;
 
 const GAP: f32 = 20.;
-const RAIL_W: f32 = 65.;
+const RAIL_W: f32 = 68.;
 const LIST_ROW_H: f32 = 44.;
 
 fn toolbar_button(id: &'static str, name: &'static str, size: f32) -> Stateful<Div> {
@@ -29,10 +30,10 @@ fn toolbar_button(id: &'static str, name: &'static str, size: f32) -> Stateful<D
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(8.))
+        .rounded_full()
         .cursor_pointer()
-        .hover(|s| s.bg(c(STONE_800)))
-        .child(icon(name, size, STONE_400).group_hover(id, |s| s.text_color(c(STONE_200))))
+        .hover(|s| s.bg(glass::pane_hover()))
+        .child(icon(name, size, STONE_400).group_hover(id, |s| s.text_color(c(STONE_100))))
 }
 
 fn more_button(name: &str, cx: &mut Context<CapcoveApp>) -> Stateful<Div> {
@@ -40,8 +41,8 @@ fn more_button(name: &str, cx: &mut Context<CapcoveApp>) -> Stateful<Div> {
     let name = name.to_string();
     div()
         .id(id)
-        .hover(|s| s.bg(a(STONE_700, 0.6)))
-        .child(icon("more-vertical", 15., STONE_500))
+        .hover(|s| s.bg(a(WHITE, 0.1)))
+        .child(icon("more-vertical", 15., STONE_400))
         .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
             cx.stop_propagation();
             this.open_card_menu(name.clone(), event.position(), cx);
@@ -66,7 +67,7 @@ fn favorite_button(item: &VideoItem, cx: &mut Context<CapcoveApp>) -> Stateful<D
 }
 
 fn separator() -> Div {
-    div().mx(px(6.)).h(px(20.)).w(px(1.)).bg(c(STONE_800))
+    div().mx(px(6.)).h(px(20.)).w(px(1.)).bg(glass::edge())
 }
 
 fn dot() -> Div {
@@ -105,8 +106,10 @@ impl CapcoveApp {
             .mr(px(6.))
             .flex()
             .items_center()
-            .rounded(px(8.))
-            .bg(c(STONE_900))
+            .rounded_full()
+            .bg(glass::pane())
+            .border_1()
+            .border_color(glass::edge())
             .p(px(2.))
             .children(
                 [(None, t("All"), "kind-all"), (Some(Kind::Video), t("Videos"), "kind-video"), (Some(Kind::Clip), t("Clips"), "kind-clip")]
@@ -115,15 +118,15 @@ impl CapcoveApp {
                         let active = kind_filter == kind;
                         div()
                             .id(id)
-                            .rounded(px(6.))
-                            .px(px(10.))
+                            .rounded_full()
+                            .px(px(12.))
                             .py(px(4.))
                             .text_size(px(12.))
                             .font_weight(FontWeight::MEDIUM)
                             .cursor_pointer()
-                            .when(active, |s| s.bg(c(STONE_700)).text_color(c(STONE_100)))
+                            .when(active, |s| s.bg(a(WHITE, 0.14)).text_color(c(STONE_100)))
                             .when(!active, |s| {
-                                s.text_color(c(STONE_500)).hover(|s| s.text_color(c(STONE_300)))
+                                s.text_color(c(STONE_400)).hover(|s| s.text_color(c(STONE_200)))
                             })
                             .child(t(label))
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -139,12 +142,12 @@ impl CapcoveApp {
             .group("favorites")
             .flex()
             .items_center()
-            .rounded(px(8.))
+            .rounded_full()
             .px(px(8.))
             .py(px(6.))
             .cursor_pointer()
-            .when(favorites, |s| s.bg(a(AMBER_500, 0.15)))
-            .when(!favorites, |s| s.hover(|s| s.bg(c(STONE_800))))
+            .when(favorites, |s| s.bg(a(AMBER_500, 0.18)))
+            .when(!favorites, |s| s.hover(|s| s.bg(glass::pane_hover())))
             .child(if favorites {
                 icon("star-fill", 14., AMBER_400)
             } else {
@@ -160,8 +163,10 @@ impl CapcoveApp {
             .flex()
             .items_center()
             .gap(px(2.))
-            .rounded(px(8.))
-            .bg(c(STONE_900))
+            .rounded_full()
+            .bg(glass::pane())
+            .border_1()
+            .border_color(glass::edge())
             .p(px(2.))
             .children(ViewMode::ALL.into_iter().enumerate().map(|(ix, mode)| {
                 let active = mode == view_mode;
@@ -173,13 +178,13 @@ impl CapcoveApp {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(4.))
+                    .rounded_full()
                     .cursor_pointer()
-                    .when(active, |s| s.bg(c(STONE_700)))
+                    .when(active, |s| s.bg(a(WHITE, 0.14)))
                     .child(if active {
                         icon(mode.icon(), 13., STONE_100)
                     } else {
-                        icon(mode.icon(), 13., STONE_600).group_hover(group, |s| s.text_color(c(STONE_400)))
+                        icon(mode.icon(), 13., STONE_500).group_hover(group, |s| s.text_color(c(STONE_200)))
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.view_mode = mode;
@@ -246,11 +251,9 @@ impl CapcoveApp {
             .items_center()
             .justify_between()
             .gap(px(12.))
-            .border_b_1()
-            .border_color(c(STONE_800))
-            .bg(a(STONE_900, 0.4))
-            .px(px(12.))
-            .py(px(6.))
+            .px(px(16.))
+            .pt(px(2.))
+            .pb(px(6.))
             .child(
                 div()
                     .flex()
@@ -400,7 +403,7 @@ impl CapcoveApp {
                             .text_color(c(STONE_400))
                             .child(label),
                     )
-                    .child(div().flex_1().h(px(1.)).bg(a(STONE_800, 0.6)))
+                    .child(div().flex_1().h(px(1.)).bg(a(WHITE, 0.07)))
                     .child(
                         div()
                             .text_size(px(10.))
@@ -466,7 +469,7 @@ impl CapcoveApp {
             .relative()
             .w_full()
             .h(px(thumb_h))
-            .bg(c(STONE_950))
+            .bg(a(BLACK, 0.3))
             .rounded_t(px(12.))
             .overflow_hidden()
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| this.hover_card(&hover_name, *hovered, cx)))
@@ -810,23 +813,22 @@ impl CapcoveApp {
             .w(px(card_w))
             .flex_none()
             .rounded(px(12.))
-            .bg(c(STONE_900))
+            .bg(glass::card())
+            .shadow_md()
             .cursor_pointer()
-            .hover(|s| s.bg(a(STONE_800, 0.8)))
-            .when(selected, |s| s.bg(a(ACCENT_500, 0.1)))
+            .hover(|s| s.bg(glass::card_hover()))
+            .when(selected, |s| s.bg(glass::lit()))
             .when(self.deleting.contains(&item.name), |s| s.opacity(0.4))
             .child(thumb)
             .child(info)
-            .when(selected, |s| {
-                s.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .rounded(px(12.))
-                        .border_2()
-                        .border_color(c(ACCENT_400)),
-                )
-            })
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(px(12.))
+                    .map(|s| if selected { s.border_2().border_color(c(ACCENT_400)) } else { s.border_1().border_color(glass::edge()) })
+                    .when(!selected, |s| s.group_hover("card", |s| s.border_color(a(WHITE, 0.2)))),
+            )
             .on_mouse_down(MouseButton::Right, {
                 let name = name.clone();
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -862,11 +864,10 @@ impl CapcoveApp {
             .items_center()
             .gap(px(12.))
             .px(px(12.))
-            .border_b_1()
-            .border_color(a(STONE_800, 0.4))
+            .rounded(px(10.))
             .cursor_pointer()
-            .hover(|s| s.bg(a(STONE_800, 0.6)))
-            .when(selected, |s| s.bg(a(ACCENT_500, 0.1)))
+            .hover(|s| s.bg(glass::pane_hover()))
+            .when(selected, |s| s.bg(glass::lit()))
             .when(self.deleting.contains(&item.name), |s| s.opacity(0.4))
             .child(div().w(px(28.)).flex_none())
             .child(
@@ -877,7 +878,7 @@ impl CapcoveApp {
                     .flex_none()
                     .rounded(px(4.))
                     .overflow_hidden()
-                    .bg(c(STONE_950))
+                    .bg(a(BLACK, 0.3))
                     .child(thumbnail(item, probed.and_then(|p| p.image.clone()), Corners::All(4.))),
             )
             .child(
@@ -1016,7 +1017,7 @@ fn list_header() -> AnyElement {
         .px(px(12.))
         .mb(px(8.))
         .border_b_1()
-        .border_color(c(STONE_800))
+        .border_color(glass::edge())
         .child(div().w(px(28.)).flex_none())
         .child(div().w(px(64.)).flex_none())
         .child(cell(t("Title"), None))

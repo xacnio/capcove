@@ -75,6 +75,7 @@ fn open(cx: &mut App) {
         ..Default::default()
     };
     let opened = cx.open_window(options, |window, cx| {
+        super::glass::frost(window);
         window.on_window_should_close(cx, |_, cx| {
             closed(cx);
             true

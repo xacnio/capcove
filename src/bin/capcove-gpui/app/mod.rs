@@ -12,6 +12,7 @@ mod drive_sync;
 mod folder_edit;
 mod folders;
 mod gallery;
+mod glass;
 mod hover_preview;
 mod legal_doc;
 mod game_detail;
@@ -631,7 +632,7 @@ impl Render for CapcoveApp {
             .size_full()
             .flex()
             .flex_col()
-            .bg(c(STONE_950))
+            .bg(glass::backdrop())
             .text_color(c(STONE_100))
             .font_family("Segoe UI")
             .child(self.titlebar(window, cx))

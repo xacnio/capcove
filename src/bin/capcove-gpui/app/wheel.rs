@@ -58,26 +58,6 @@ fn glass_lit() -> Background {
     gradient(0x22d3ee59, 0x0e749033)
 }
 
-/// Whether Windows draws transparency effects, which the frosted backdrop needs.
-fn transparency_enabled() -> bool {
-    use windows::core::w;
-    use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
-    let mut value = 0u32;
-    let mut size = std::mem::size_of::<u32>() as u32;
-    let status = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            w!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Themes\Personalize"),
-            w!("EnableTransparency"),
-            RRF_RT_REG_DWORD,
-            None,
-            Some(&mut value as *mut u32 as *mut _),
-            Some(&mut size),
-        )
-    };
-    status.is_ok() && value != 0
-}
-
 /// Measured bitrates from the encoders, in kbps (0 = none yet).
 pub static LOCAL_KBPS: AtomicU32 = AtomicU32::new(0);
 pub static STREAM_KBPS: AtomicU32 = AtomicU32::new(0);
@@ -115,7 +95,7 @@ pub fn toggle(recent: Vec<Clip>, cx: &mut App) {
         point(px(info.x as f32 / scale), px(info.y as f32 / scale)),
         size(px(info.w as f32 / scale), px(info.h as f32 / scale)),
     );
-    let frosted = transparency_enabled();
+    let frosted = super::glass::transparency_enabled();
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(Default::default()),

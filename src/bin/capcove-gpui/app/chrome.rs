@@ -8,6 +8,7 @@ use gpui::{
     IntoElement, ObjectFit, PathBuilder, Pixels, SharedString, Window, WindowControlArea,
 };
 
+use super::glass;
 use super::{icon, recorder, CapcoveApp, View};
 use crate::format;
 use crate::theme::*;
@@ -29,8 +30,8 @@ impl CapcoveApp {
                 .justify_center()
                 .rounded_full()
                 .cursor_pointer()
-                .hover(|s| s.bg(c(STONE_800)))
-                .child(icon(name, size, STONE_500).group_hover(id, |s| s.text_color(c(STONE_200))))
+                .hover(|s| s.bg(glass::pane_hover()))
+                .child(icon(name, size, STONE_400).group_hover(id, |s| s.text_color(c(STONE_100))))
         };
 
         let modes = div()
@@ -38,7 +39,9 @@ impl CapcoveApp {
             .items_center()
             .gap(px(2.))
             .rounded_full()
-            .bg(a(STONE_900, 0.6))
+            .bg(glass::pane())
+            .border_1()
+            .border_color(glass::edge())
             .p(px(2.))
             .children(
                 [
@@ -58,12 +61,12 @@ impl CapcoveApp {
                         .justify_center()
                         .rounded_full()
                         .cursor_pointer()
-                        .when(active, |s| s.bg(a(ACCENT_500, 0.15)))
-                        .when(!active, |s| s.hover(|s| s.bg(c(STONE_800))))
+                        .when(active, |s| s.bg(glass::lit()))
+                        .when(!active, |s| s.hover(|s| s.bg(a(WHITE, 0.08))))
                         .child(if active {
-                            icon(name, 17., ACCENT_400)
+                            icon(name, 17., ACCENT_300)
                         } else {
-                            icon(name, 17., STONE_500).group_hover(id, |s| s.text_color(c(STONE_200)))
+                            icon(name, 17., STONE_400).group_hover(id, |s| s.text_color(c(STONE_100)))
                         })
                         .on_click(move |_, _, cx| recorder::open_mode(mode, cx))
                 }),
@@ -76,8 +79,8 @@ impl CapcoveApp {
             .rounded_full()
             .overflow_hidden()
             .border_1()
-            .border_color(c(STONE_700))
-            .hover(|s| s.border_color(c(STONE_500)))
+            .border_color(a(WHITE, 0.16))
+            .hover(|s| s.border_color(a(WHITE, 0.32)))
             .cursor_pointer()
             .child(match &self.avatar {
                 Some(image) => img(image.clone())
@@ -132,9 +135,6 @@ impl CapcoveApp {
             .flex_none()
             .flex()
             .items_center()
-            .border_b_1()
-            .border_color(a(WHITE, 0.06))
-            .bg(c(STONE_950))
             .child(
                 div()
                     .id("titlebar-brand")
@@ -243,12 +243,12 @@ impl CapcoveApp {
                 .justify_center()
                 .rounded_full()
                 .cursor_pointer()
-                .when(active, |s| s.bg(c(STONE_100)))
-                .when(!active, |s| s.hover(|s| s.bg(c(STONE_800))))
+                .when(active, |s| s.bg(glass::lit()).border_1().border_color(a(ACCENT_400, 0.35)))
+                .when(!active, |s| s.hover(|s| s.bg(glass::pane_hover())))
                 .child(if active {
-                    icon(name, 19., STONE_900)
+                    icon(name, 19., ACCENT_300)
                 } else {
-                    icon(name, 19., STONE_500).group_hover(id, |s| s.text_color(c(STONE_200)))
+                    icon(name, 19., STONE_400).group_hover(id, |s| s.text_color(c(STONE_100)))
                 })
                 .on_click(cx.listener(move |this, _, _, cx| match target {
                     Some(target) => {
@@ -264,15 +264,20 @@ impl CapcoveApp {
         };
 
         div()
-            .w(px(64.))
+            .w(px(58.))
+            .ml(px(10.))
+            .mb(px(10.))
             .flex_none()
             .flex()
             .flex_col()
             .items_center()
             .gap(px(8.))
-            .py(px(16.))
-            .border_r_1()
-            .border_color(a(STONE_800, 0.6))
+            .py(px(12.))
+            .rounded(px(20.))
+            .bg(glass::pane())
+            .border_1()
+            .border_color(glass::edge())
+            .shadow_lg()
             .child(button("rail-folders", "folders", Some(View::Folders), cx))
             .child(button("rail-gallery", "layout-grid", Some(View::Gallery), cx))
             .child(div().flex_1())
@@ -316,7 +321,7 @@ impl CapcoveApp {
                     path.build().ok()
                 };
                 if let Some(track) = arc(0., TAU) {
-                    window.paint_path(track, c(STONE_700));
+                    window.paint_path(track, a(WHITE, 0.12));
                 }
                 if ratio > 0. {
                     if let Some(progress) = arc(-FRAC_PI_2, -FRAC_PI_2 + TAU * ratio) {
@@ -345,7 +350,7 @@ impl CapcoveApp {
                         .gap(px(2.))
                         .rounded(px(8.))
                         .py(px(4.))
-                        .hover(|s| s.bg(a(STONE_800, 0.6)))
+                        .hover(|s| s.bg(a(WHITE, 0.06)))
                         .child(
                             div()
                                 .relative()

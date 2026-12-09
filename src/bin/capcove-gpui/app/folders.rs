@@ -8,6 +8,7 @@ use gpui::{
     FontWeight, MouseButton, MouseDownEvent, ObjectFit, SharedString,
 };
 
+use super::glass;
 use super::{icon, CapcoveApp, Probed, View};
 use crate::library::VideoItem;
 use crate::theme::*;
@@ -165,9 +166,12 @@ impl CapcoveApp {
             .flex_none()
             .rounded(px(12.))
             .overflow_hidden()
-            .bg(c(STONE_900))
+            .bg(glass::card())
+            .border_1()
+            .border_color(glass::edge())
+            .shadow_md()
             .cursor_pointer()
-            .hover(|s| s.bg(a(STONE_800, 0.8)))
+            .hover(|s| s.bg(glass::card_hover()).border_color(a(WHITE, 0.2)))
             .child(match collage {
                 Some(collage) => collage,
                 None => div()
@@ -227,11 +231,10 @@ impl CapcoveApp {
             .items_center()
             .gap(px(12.))
             .px(px(12.))
-            .border_b_1()
-            .border_color(a(STONE_800, 0.4))
+            .rounded(px(10.))
             .text_size(px(12.))
             .cursor_pointer()
-            .hover(|s| s.bg(a(STONE_900, 0.6)))
+            .hover(|s| s.bg(glass::pane_hover()))
             .child(div().w(px(28.)).flex_none())
             .child(
                 div()
@@ -333,11 +336,8 @@ impl CapcoveApp {
             .flex()
             .items_center()
             .gap(px(4.))
-            .border_b_1()
-            .border_color(c(STONE_800))
-            .bg(a(STONE_900, 0.2))
-            .px(px(12.))
-            .py(px(8.));
+            .px(px(16.))
+            .py(px(6.));
         let label = |leading: AnyElement, text: SharedString| {
             div()
                 .flex()
@@ -372,7 +372,7 @@ impl CapcoveApp {
                 .justify_center()
                 .rounded(px(6.))
                 .when(!enabled, |s| s.opacity(0.3))
-                .when(enabled, |s| s.cursor_pointer().hover(|s| s.bg(c(STONE_800))))
+                .when(enabled, |s| s.cursor_pointer().hover(|s| s.bg(glass::pane_hover())))
                 .child(if enabled {
                     icon(name, size, STONE_400).group_hover(id, |s| s.text_color(c(STONE_200)))
                 } else {
@@ -384,7 +384,7 @@ impl CapcoveApp {
                 .id(id)
                 .rounded(px(6.))
                 .cursor_pointer()
-                .hover(|s| s.bg(c(STONE_800)))
+                .hover(|s| s.bg(glass::pane_hover()))
                 .child(label(leading, text.into()))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if *this.location() != target {
@@ -433,7 +433,7 @@ impl CapcoveApp {
                     this._load = Self::load(cx);
                 })),
             )
-            .child(div().mx(px(4.)).h(px(20.)).w(px(1.)).bg(c(STONE_800)))
+            .child(div().mx(px(4.)).h(px(20.)).w(px(1.)).bg(glass::edge()))
             .child(crumb(
                 "crumb-root",
                 icon("folder", 13., ACCENT_400).into_any_element(),
@@ -481,7 +481,7 @@ impl CapcoveApp {
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(c(STONE_500))
                     .cursor_pointer()
-                    .hover(|s| s.bg(c(STONE_800)).text_color(c(STONE_200)))
+                    .hover(|s| s.bg(glass::pane_hover()).text_color(c(STONE_200)))
                     .child(icon("add", 14., STONE_500))
                     .child(t("New folder"))
                     .on_click(cx.listener(|this, _, window, cx| this.open_folder_create(window, cx))),
