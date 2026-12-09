@@ -51,6 +51,7 @@ pub(super) struct Finished {
 const TOAST_FOR: Duration = Duration::from_secs(5);
 const PARALLEL_TRANSFERS: usize = 2;
 const HISTORY_LEN: usize = 8;
+const THUMB_RETRY: Duration = Duration::from_secs(60);
 const CANCELLED: &str = "Cancelled";
 
 struct Queue {
@@ -171,6 +172,42 @@ impl CapcoveApp {
         })
         .detach();
         cx.notify();
+    }
+
+    /// Drive makes previews some time after an upload, so missing ones are asked for again.
+    pub(super) fn retry_drive_thumbs(cx: &mut Context<Self>) -> gpui::Task<()> {
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(THUMB_RETRY).await;
+            let Ok((client, ids)) = this.update(cx, |this, _| {
+                let ids: Vec<String> = this
+                    .library
+                    .iter()
+                    .flat_map(|library| library.items.iter())
+                    .filter(|item| item.hosted == Some(Hosted::Drive) && item.thumb.is_none())
+                    .filter_map(|item| item.drive_id.clone())
+                    .collect();
+                (this.drive_client(), ids)
+            }) else {
+                return;
+            };
+            for id in ids {
+                let fetched = cx.background_spawn({
+                    let (client, id) = (client.clone(), id.clone());
+                    async move { crate::library::fetch_drive_thumb(&client, &id) }
+                });
+                let Some(path) = fetched.await else { continue };
+                let alive = this.update(cx, |this, cx| {
+                    let items = this.library.iter_mut().flat_map(|library| library.items.iter_mut());
+                    for item in items.filter(|item| item.drive_id.as_ref() == Some(&id) && item.hosted.is_some()) {
+                        item.thumb = Some(path.clone());
+                    }
+                    cx.notify();
+                });
+                if alive.is_err() {
+                    return;
+                }
+            }
+        })
     }
 
     pub(super) fn toggle_queue_pause(&mut self, cx: &mut Context<Self>) {
