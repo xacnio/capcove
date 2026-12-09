@@ -143,7 +143,7 @@ impl CapcoveApp {
                                 cx.notify();
                             }))
                             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-                                if event.keystroke.key == "enter" {
+                                if matches!(event.keystroke.key.as_str(), "enter" | "escape") {
                                     window.focus(&this.tag_manage.as_ref().expect("modal open").focus);
                                     cx.stop_propagation();
                                     cx.notify();
@@ -227,8 +227,12 @@ impl CapcoveApp {
                 cx.notify();
             }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key == "enter" {
-                    this.add_tag();
+                match event.keystroke.key.as_str() {
+                    "enter" => this.add_tag(),
+                    "escape" => this.tag_manage = None,
+                    _ => {}
+                }
+                if matches!(event.keystroke.key.as_str(), "enter" | "escape") {
                     cx.stop_propagation();
                     cx.notify();
                     return;

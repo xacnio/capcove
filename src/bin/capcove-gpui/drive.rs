@@ -215,7 +215,7 @@ fn access_token(client: &Client, slot: &str) -> Result<String> {
     Ok(tokens.access_token.clone())
 }
 
-fn random_bytes(len: usize) -> Vec<u8> {
+pub fn random_bytes(len: usize) -> Vec<u8> {
     use windows::Win32::Security::Cryptography::{BCryptGenRandom, BCRYPT_ALG_HANDLE, BCRYPT_USE_SYSTEM_PREFERRED_RNG};
     let mut bytes = vec![0u8; len];
     unsafe {

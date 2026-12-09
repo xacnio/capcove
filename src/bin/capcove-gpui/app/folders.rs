@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use gpui::{
     div, img, linear_color_stop, linear_gradient, prelude::*, px, AnyElement, Context, ElementId,
-    FontWeight, ObjectFit, SharedString,
+    FontWeight, MouseButton, MouseDownEvent, ObjectFit, SharedString,
 };
 
 use super::{icon, CapcoveApp, Probed, View};
@@ -208,6 +208,10 @@ impl CapcoveApp {
                             .child(tile.name.clone()),
                     ),
             )
+            .on_mouse_down(MouseButton::Right, {
+                let target = tile.target.clone();
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| this.open_tile_menu(target.clone(), event.position, cx))
+            })
             .on_click(cx.listener(move |this, _, _, cx| this.navigate(target.clone(), cx)))
             .into_any_element()
     }
@@ -256,6 +260,10 @@ impl CapcoveApp {
                     .child(format!("{count} {}", if count == 1 { "video" } else { "videos" })),
             )
             .child(div().w(px(110. + 76. + 64. + 32. + 36.)).flex_none())
+            .on_mouse_down(MouseButton::Right, {
+                let target = tile.target.clone();
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| this.open_tile_menu(target.clone(), event.position, cx))
+            })
             .on_click(cx.listener(move |this, _, _, cx| this.navigate(target.clone(), cx)))
             .into_any_element()
     }
@@ -456,6 +464,27 @@ impl CapcoveApp {
                 here.clone(),
                 cx,
             ));
+        }
+        if here.folder.is_none() {
+            row = row.child(
+                div()
+                    .id("new-folder")
+                    .ml_auto()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .rounded(px(8.))
+                    .px(px(8.))
+                    .py(px(4.))
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(c(STONE_500))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(c(STONE_800)).text_color(c(STONE_200)))
+                    .child(icon("add", 14., STONE_500))
+                    .child("New folder")
+                    .on_click(cx.listener(|this, _, window, cx| this.open_folder_create(window, cx))),
+            );
         }
         row.into_any_element()
     }

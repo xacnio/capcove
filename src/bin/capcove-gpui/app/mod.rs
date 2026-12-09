@@ -1,5 +1,6 @@
 mod card_menu;
 mod chrome;
+mod folder_edit;
 mod folders;
 mod gallery;
 mod game_detail;
@@ -146,6 +147,8 @@ pub struct CapcoveApp {
     games_sync_task: Task<()>,
     drive: settings_drive::DriveState,
     tag_manage: Option<tag_manage::TagManage>,
+    tile_menu: Option<folder_edit::TileMenu>,
+    folder_edit: Option<folder_edit::FolderEdit>,
     game_detail: Option<String>,
     game_detail_focus: FocusHandle,
     new_game: Option<game_detail::NewGame>,
@@ -230,6 +233,8 @@ impl CapcoveApp {
             games_sync_task: Task::ready(()),
             drive: settings_drive::DriveState::new(cx),
             tag_manage: None,
+            tile_menu: None,
+            folder_edit: None,
             game_detail: None,
             game_detail_focus: cx.focus_handle(),
             new_game: None,
@@ -361,5 +366,7 @@ impl Render for CapcoveApp {
             .children(self.quality_wizard_overlay(cx))
             .children(self.game_detail_overlay(cx))
             .children(self.tag_manage_overlay(window, cx))
+            .children(self.folder_edit_overlay(window, cx))
+            .children(self.tile_menu_overlay(cx))
     }
 }
