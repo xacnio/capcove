@@ -63,6 +63,21 @@ pub fn save_tags(tags: &[Tag]) -> std::io::Result<()> {
     std::fs::rename(tmp, path)
 }
 
+/// Applies `change` to `metadata.json` (keyed by relative name) and saves it.
+pub fn edit_metadata(change: impl FnOnce(&mut serde_json::Map<String, Value>)) -> std::io::Result<()> {
+    let dirs = dirs().ok_or_else(|| std::io::Error::other("no config folder"))?;
+    let path = dirs.config.join("metadata.json");
+    let mut map = match read_json(&path) {
+        Value::Object(map) => map,
+        _ => serde_json::Map::new(),
+    };
+    change(&mut map);
+    std::fs::create_dir_all(&dirs.config)?;
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::to_string_pretty(&map)?)?;
+    std::fs::rename(tmp, path)
+}
+
 impl VideoItem {
     pub fn file_name(&self) -> &str {
         self.name.rsplit('/').next().unwrap_or(&self.name)

@@ -14,7 +14,11 @@ use crate::theme::*;
 pub(super) struct CardMenu {
     pub name: String,
     pub position: Point<Pixels>,
+    tags_open: bool,
 }
+
+const ITEM_H: f32 = 32.;
+const SEPARATOR_H: f32 = 9.;
 
 enum Action {
     OpenUrl(String),
@@ -22,6 +26,7 @@ enum Action {
     Reveal,
     ShowInFolderView,
     Delete,
+    Tags,
 }
 
 impl CapcoveApp {
@@ -30,7 +35,7 @@ impl CapcoveApp {
             self.open_bulk_menu(position, cx);
             return;
         }
-        self.card_menu = Some(CardMenu { name, position });
+        self.card_menu = Some(CardMenu { name, position, tags_open: false });
         self.menu = None;
         cx.notify();
     }
@@ -59,6 +64,7 @@ impl CapcoveApp {
             )));
             entries.push(None);
         }
+        entries.push(Some(("tag", "Assign Tags", STONE_200, Action::Tags)));
         entries.push(Some(("info", "Details", STONE_200, Action::Details)));
         entries.push(None);
         entries.push(Some(("folder", "Show in Folder", STONE_200, Action::Reveal)));
@@ -68,18 +74,27 @@ impl CapcoveApp {
         entries.push(None);
         entries.push(Some(("delete-outline", "Delete local copy", RED_400, Action::Delete)));
 
+        let tags_top = 6.
+            + entries
+                .iter()
+                .take_while(|entry| !matches!(entry, Some((_, _, _, Action::Tags))))
+                .map(|entry| if entry.is_some() { ITEM_H } else { SEPARATOR_H })
+                .sum::<f32>();
+        let tags_open = menu.tags_open;
         let rows = entries.into_iter().enumerate().map(|(ix, entry)| match entry {
             None => div().my(px(4.)).h(px(1.)).bg(c(STONE_800)).into_any_element(),
             Some((icon_name, label, color, action)) => {
                 let name = item.name.clone();
+                let is_tags = matches!(action, Action::Tags);
                 div()
                     .id(ElementId::NamedInteger("card-menu-item".into(), ix as u64))
                     .w_full()
+                    .h(px(ITEM_H))
                     .flex()
                     .items_center()
                     .gap(px(10.))
                     .px(px(14.))
-                    .py(px(8.))
+                    .when(is_tags && tags_open, |s| s.bg(c(STONE_800)))
                     .text_size(px(13.))
                     .text_color(c(color))
                     .when(color == ACCENT_300, |s| s.font_weight(FontWeight::MEDIUM))
@@ -87,9 +102,23 @@ impl CapcoveApp {
                     .hover(|s| s.bg(c(STONE_800)))
                     .child(icon(icon_name, 14., if icon_name == "youtube" { RED_500 } else { color }))
                     .child(div().flex_1().min_w(px(0.)).truncate().child(label))
+                    .when(is_tags, |s| {
+                        s.child(icon("chevron-right", 13., STONE_500)).on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                            if let Some(menu) = this.card_menu.as_mut().filter(|_| *hovered) {
+                                menu.tags_open = true;
+                                cx.notify();
+                            }
+                        }))
+                    })
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.card_menu = None;
-                        this.run(&name, &action, window, cx);
+                        if let Action::Tags = action {
+                            if let Some(menu) = &mut this.card_menu {
+                                menu.tags_open = true;
+                            }
+                        } else {
+                            this.card_menu = None;
+                            this.run(&name, &action, window, cx);
+                        }
                         cx.notify();
                     }))
                     .into_any_element()
@@ -103,6 +132,12 @@ impl CapcoveApp {
                     .snap_to_window_with_margin(px(8.))
                     .child(
                         div()
+                            .id("card-menu-wrap")
+                            .flex()
+                            .items_start()
+                            .gap(px(4.))
+                            .child(
+                        div()
                             .id("card-menu")
                             .occlude()
                             .w(px(224.))
@@ -111,7 +146,9 @@ impl CapcoveApp {
                             .border_color(c(STONE_800))
                             .bg(c(STONE_900))
                             .py(px(6.))
-                            .children(rows)
+                            .children(rows),
+                            )
+                            .when(tags_open, |s| s.child(self.tags_flyout(item, tags_top, cx)))
                             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                                 this.card_menu = None;
                                 cx.notify();
@@ -133,6 +170,7 @@ impl CapcoveApp {
                 window.focus(&self.details_focus);
             }
             Action::Delete => self.confirm_delete(vec![name.to_owned()], cx),
+            Action::Tags => {}
             Action::ShowInFolderView => {
                 let target = Location {
                     game: item.app.clone(),
@@ -142,6 +180,113 @@ impl CapcoveApp {
                 self.navigate(target, cx);
             }
         }
+    }
+
+    fn tags_flyout(&self, item: &VideoItem, top: f32, cx: &mut Context<Self>) -> AnyElement {
+        let tags = self.library.as_ref().map(|library| library.tags.clone()).unwrap_or_default();
+        let empty = tags.is_empty();
+        div()
+            .id("card-tags")
+            .occlude()
+            .mt(px(top - 6.))
+            .w(px(200.))
+            .max_h(px(260.))
+            .overflow_y_scroll()
+            .rounded(px(12.))
+            .border_1()
+            .border_color(c(STONE_800))
+            .bg(c(STONE_900))
+            .py(px(6.))
+            .children(tags.into_iter().map(|tag| {
+                let assigned = item.tags.contains(&tag.id);
+                let (name, id) = (item.name.clone(), tag.id.clone());
+                div()
+                    .id(SharedString::from(format!("card-tag:{}", tag.id)))
+                    .h(px(ITEM_H))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .px(px(14.))
+                    .text_size(px(13.))
+                    .text_color(c(STONE_200))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(c(STONE_800)))
+                    .child(div().size(px(10.)).flex_none().rounded_full().bg(c(tag.color.unwrap_or(STONE_500))))
+                    .child(div().flex_1().min_w(px(0.)).truncate().child(tag.name))
+                    .when(assigned, |s| s.child(icon("check", 13., ACCENT_400)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.toggle_tag(&name, &id);
+                        cx.notify();
+                    }))
+            }))
+            .when(empty, |s| {
+                s.child(div().px(px(14.)).py(px(8.)).text_size(px(12.)).text_color(c(STONE_500)).child("No tags yet"))
+            })
+            .child(div().my(px(4.)).h(px(1.)).bg(c(STONE_800)))
+            .child(
+                div()
+                    .id("card-tags-manage")
+                    .h(px(ITEM_H))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .px(px(14.))
+                    .text_size(px(13.))
+                    .text_color(c(STONE_400))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(c(STONE_800)).text_color(c(STONE_200)))
+                    .child(icon("pencil", 13., STONE_500))
+                    .child("Manage tags")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.card_menu = None;
+                        this.open_tag_manage(window, cx);
+                    })),
+            )
+            .into_any_element()
+    }
+
+    /// Updates an item in memory and in `metadata.json`.
+    fn edit_item(&mut self, name: &str, change: impl Fn(&mut VideoItem), entry: impl FnOnce(&VideoItem, &mut serde_json::Map<String, serde_json::Value>)) {
+        let Some(item) = self.library.as_mut().and_then(|library| library.items.iter_mut().find(|item| item.name == name)) else { return };
+        change(item);
+        let item = &*item;
+        let saved = crate::library::edit_metadata(|meta| {
+            let value = meta.entry(name.to_owned()).or_insert_with(|| serde_json::json!({}));
+            if let Some(object) = value.as_object_mut() {
+                entry(item, object);
+            }
+        });
+        self.settings_error = saved.err().map(|err| SharedString::from(format!("Metadata could not be saved: {err}")));
+    }
+
+    pub(super) fn toggle_favorite(&mut self, name: &str) {
+        self.edit_item(name, |item| item.favorite = !item.favorite, |item, entry| {
+            if item.favorite {
+                entry.insert("favorite".into(), true.into());
+            } else {
+                entry.remove("favorite");
+            }
+        });
+    }
+
+    fn toggle_tag(&mut self, name: &str, tag: &str) {
+        self.edit_item(
+            name,
+            |item| {
+                if let Some(ix) = item.tags.iter().position(|t| t == tag) {
+                    item.tags.remove(ix);
+                } else {
+                    item.tags.push(tag.to_owned());
+                }
+            },
+            |item, entry| {
+                if item.tags.is_empty() {
+                    entry.remove("tags");
+                } else {
+                    entry.insert("tags".into(), item.tags.clone().into());
+                }
+            },
+        );
     }
 
     pub(super) fn details_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

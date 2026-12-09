@@ -63,31 +63,21 @@ fn delete_local(root: &Path, names: &[String], recycle_bin: bool) -> usize {
 
     let Some(dir) = config_dir() else { return failed };
     let uploaded = read_map(&dir.join("uploaded.json"));
-    let meta_path = dir.join("metadata.json");
-    let mut meta = read_map(&meta_path);
-    let mut changed = false;
-    for name in names {
-        if root.join(name).exists() {
-            continue;
-        }
-        let Some(entry) = meta.get_mut(name) else { continue };
-        if entry.get("youtube_video_id").is_some_and(|id| !id.is_null()) {
-            if let Some(entry) = entry.as_object_mut() {
-                entry.insert("kind".into(), "youtube_only".into());
+    let _ = crate::library::edit_metadata(|meta| {
+        for name in names {
+            if root.join(name).exists() {
+                continue;
             }
-        } else if !uploaded.contains_key(name) {
-            meta.remove(name);
-        }
-        changed = true;
-    }
-    if changed {
-        if let Ok(text) = serde_json::to_string_pretty(&meta) {
-            let tmp = meta_path.with_extension("json.tmp");
-            if std::fs::write(&tmp, text).is_ok() {
-                let _ = std::fs::rename(&tmp, &meta_path);
+            let Some(entry) = meta.get_mut(name) else { continue };
+            if entry.get("youtube_video_id").is_some_and(|id| !id.is_null()) {
+                if let Some(entry) = entry.as_object_mut() {
+                    entry.insert("kind".into(), "youtube_only".into());
+                }
+            } else if !uploaded.contains_key(name) {
+                meta.remove(name);
             }
         }
-    }
+    });
     failed
 }
 

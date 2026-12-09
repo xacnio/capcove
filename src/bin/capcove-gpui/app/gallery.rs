@@ -46,6 +46,23 @@ fn more_button(name: &str, cx: &mut Context<CapcoveApp>) -> Stateful<Div> {
         }))
 }
 
+fn favorite_button(item: &VideoItem, cx: &mut Context<CapcoveApp>) -> Stateful<Div> {
+    let name = item.name.clone();
+    div()
+        .id(SharedString::from(format!("fav:{}", item.name)))
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .when(!item.favorite, |s| s.opacity(0.).group_hover("card", |s| s.opacity(1.)))
+        .child(if item.favorite { icon("star-fill", 12., AMBER_400) } else { icon("star", 12., WHITE) })
+        .on_click(cx.listener(move |this, _, _, cx| {
+            cx.stop_propagation();
+            this.toggle_favorite(&name);
+            cx.notify();
+        }))
+}
+
 fn separator() -> Div {
     div().mx(px(6.)).h(px(20.)).w(px(1.)).bg(c(STONE_800))
 }
@@ -533,19 +550,10 @@ impl CapcoveApp {
                     .items_end()
                     .gap(px(4.))
                     .child(
-                        div()
+                        favorite_button(item, cx)
                             .size(px(20.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
                             .rounded(px(4.))
-                            .bg(a(BLACK, 0.6))
-                            .when(!item.favorite, |s| s.opacity(0.).group_hover("card", |s| s.opacity(1.)))
-                            .child(if item.favorite {
-                                icon("star-fill", 12., AMBER_400)
-                            } else {
-                                icon("star", 12., WHITE)
-                            }),
+                            .bg(a(BLACK, 0.6)),
                     )
                     .when(item.youtube_id.is_some(), |s| {
                         s.child(
@@ -813,6 +821,7 @@ impl CapcoveApp {
                     .flex()
                     .justify_center()
                     .gap(px(6.))
+                    .child(favorite_button(item, cx).size(px(14.)))
                     .child(icon("hard-drive", 13., STONE_500))
                     .when(item.youtube_id.is_some(), |s| s.child(icon("youtube", 13., RED_500))),
             )
