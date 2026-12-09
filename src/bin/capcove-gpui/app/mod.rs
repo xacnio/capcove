@@ -10,6 +10,7 @@ mod settings;
 mod settings_alerts;
 mod settings_audio;
 mod settings_capture;
+mod settings_games;
 mod settings_quality;
 mod settings_shortcuts;
 mod settings_storage;
@@ -132,6 +133,12 @@ pub struct CapcoveApp {
     size_calc_focus: FocusHandle,
     size_calc_minutes_focus: FocusHandle,
     wizard: Option<quality_wizard::QualityWizard>,
+    games: Option<settings_games::GamesState>,
+    games_task: Task<()>,
+    games_search: String,
+    games_search_focus: FocusHandle,
+    games_grid: bool,
+    game_art: HashMap<(String, bool), Option<Arc<Image>>>,
     wizard_focus: FocusHandle,
     encoders: Option<&'static [&'static str]>,
     _encoder_probe: Task<()>,
@@ -201,6 +208,12 @@ impl CapcoveApp {
             size_calc_focus: cx.focus_handle(),
             size_calc_minutes_focus: cx.focus_handle(),
             wizard: None,
+            games: None,
+            games_task: Task::ready(()),
+            games_search: String::new(),
+            games_search_focus: cx.focus_handle(),
+            games_grid: false,
+            game_art: HashMap::new(),
             wizard_focus: cx.focus_handle(),
             encoders: None,
             _encoder_probe: Task::ready(()),

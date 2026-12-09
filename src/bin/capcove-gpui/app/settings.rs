@@ -366,7 +366,7 @@ impl CapcoveApp {
         )
     }
 
-    pub(super) fn settings_view(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn settings_view(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let mut sections = Vec::new();
         if self.settings_page != Page::About {
             sections.push(self.page_header());
@@ -397,6 +397,7 @@ impl CapcoveApp {
             Page::Shortcuts => self.shortcuts_page(window, cx),
             Page::Youtube => self.youtube_page(window, cx),
             Page::Audio => self.audio_page(window, cx),
+            Page::Games => self.games_page(window, cx),
             _ => vec![card(
                 None,
                 vec![div()

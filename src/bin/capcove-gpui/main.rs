@@ -11,6 +11,8 @@ mod encoders;
 #[cfg(windows)]
 mod format;
 #[cfg(windows)]
+mod games;
+#[cfg(windows)]
 mod library;
 #[cfg(windows)]
 mod player;

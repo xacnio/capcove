@@ -1,0 +1,471 @@
+//! Settings → Games page.
+
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gpui::{
+    div, img, prelude::*, px, uniform_list, AnyElement, Context, Div, FontWeight, Image, ImageFormat, KeyDownEvent,
+    ObjectFit, SharedString, Window,
+};
+
+use super::menus::edit_text;
+use super::settings::{card_with, switch};
+use super::{icon, CapcoveApp};
+use crate::games::{self, Game};
+use crate::theme::*;
+
+const ROW_H: f32 = 58.;
+const GRID_ROW_H: f32 = 200.;
+const GRID_COLUMNS: usize = 4;
+const STORES: [(&str, &str); 3] = [("steam", "Steam"), ("epic", "Epic Games"), ("xbox", "Xbox / Game Pass")];
+
+pub(super) struct GamesState {
+    rows: Rc<Vec<Game>>,
+    prefs: games::Prefs,
+}
+
+fn section_label(text: &'static str) -> Div {
+    div()
+        .mb(px(6.))
+        .px(px(4.))
+        .text_size(px(11.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(c(STONE_500))
+        .child(text.to_uppercase())
+}
+
+fn placeholder(size: f32, glyph: f32) -> Div {
+    div()
+        .size(px(size))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(8.))
+        .bg(c(STONE_800))
+        .child(icon("sports-esports", glyph, STONE_600))
+}
+
+fn matches(game: &Game, needle: &str) -> bool {
+    needle.is_empty()
+        || game.name.to_lowercase().contains(needle)
+        || game.exes.iter().any(|(exe, _)| exe.contains(needle))
+        || game.skus.iter().any(|(_, id, _)| id.to_lowercase().contains(needle))
+}
+
+impl CapcoveApp {
+    pub(super) fn load_games(&mut self, cx: &mut Context<Self>) {
+        if self.games.is_some() {
+            return;
+        }
+        self.games_task = cx.spawn(async move |this, cx| {
+            let (rows, prefs) = cx
+                .background_spawn(async {
+                    let catalog = games::Catalog::load();
+                    let prefs = games::Prefs::load();
+                    (prefs.rows(&catalog), prefs)
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                this.games = Some(GamesState { rows: Rc::new(rows), prefs });
+                cx.notify();
+            })
+            .ok();
+        });
+    }
+
+    /// Cached square icon or box-art cover for a game, decoded lazily as rows scroll in.
+    fn game_art(&mut self, name: &str, cover: bool) -> Option<Arc<Image>> {
+        self.game_art
+            .entry((name.to_owned(), cover))
+            .or_insert_with(|| {
+                games::art(name, cover).map(|(bytes, webp)| {
+                    Arc::new(Image::from_bytes(if webp { ImageFormat::Webp } else { ImageFormat::Png }, bytes))
+                })
+            })
+            .clone()
+    }
+
+    fn toggle_game(&mut self, name: &str) {
+        let Some(state) = &mut self.games else { return };
+        let rows = Rc::make_mut(&mut state.rows);
+        let Some(game) = rows.iter_mut().find(|g| g.name == name) else { return };
+        let enabled = !game.enabled;
+        game.enabled = enabled;
+        game.exes.iter_mut().for_each(|e| e.1 = enabled);
+        game.skus.iter_mut().for_each(|s| s.2 = enabled);
+        let exes: Vec<String> = game.exes.iter().map(|e| e.0.clone()).collect();
+        let skus: Vec<(String, String)> = game.skus.iter().map(|s| (s.0.clone(), s.1.clone())).collect();
+        let mut result = Ok(());
+        if !exes.is_empty() {
+            result = state.prefs.set_exes_enabled(&exes, enabled);
+        }
+        if !skus.is_empty() && result.is_ok() {
+            result = state.prefs.set_skus_enabled(&skus, enabled);
+        }
+        self.settings_error = result.err().map(|err| SharedString::from(format!("Settings could not be saved: {err}")));
+    }
+
+    fn game_switch(&self, id: SharedString, game: &Game, cx: &mut Context<Self>) -> impl IntoElement {
+        let name = game.name.clone();
+        switch(id, game.enabled).on_click(cx.listener(move |this, _, _, cx| {
+            cx.stop_propagation();
+            this.toggle_game(&name);
+            cx.notify();
+        }))
+    }
+
+    fn game_row(&mut self, game: &Game, list: &'static str, cx: &mut Context<Self>) -> AnyElement {
+        let art = match self.game_art(&game.name, true) {
+            Some(cover) => img(cover)
+                .w(px(36.))
+                .h(px(48.))
+                .flex_none()
+                .rounded(px(6.))
+                .object_fit(ObjectFit::Cover)
+                .grayscale(!game.enabled)
+                .opacity(if game.enabled { 1. } else { 0.4 })
+                .into_any_element(),
+            None => match self.game_art(&game.name, false) {
+                Some(image) => img(image).size(px(36.)).flex_none().rounded(px(8.)).object_fit(ObjectFit::Cover).into_any_element(),
+                None => placeholder(36., 18.).into_any_element(),
+            },
+        };
+        let subtitle = game.last_played.map(|secs| format!("played {}", crate::format::relative(secs * 1000)));
+        div()
+            .id(SharedString::from(format!("{list}-{}", game.name)))
+            .w_full()
+            .h(px(ROW_H))
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .border_b_1()
+            .border_color(a(STONE_800, 0.5))
+            .px(px(12.))
+            .hover(|s| s.bg(a(STONE_900, 0.6)))
+            .child(art)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(14.))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(c(if game.enabled { STONE_100 } else { STONE_500 }))
+                                    .child(game.name.clone()),
+                            )
+                            .when(game.custom, |s| {
+                                s.child(
+                                    div()
+                                        .flex_none()
+                                        .rounded(px(4.))
+                                        .bg(a(ACCENT_500, 0.15))
+                                        .px(px(6.))
+                                        .py(px(2.))
+                                        .text_size(px(10.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(c(ACCENT_300))
+                                        .child("custom"),
+                                )
+                            }),
+                    )
+                    .when_some(subtitle, |s, text| s.child(div().text_size(px(11.)).text_color(a(ACCENT_400, 0.7)).child(text))),
+            )
+            .child(self.game_switch(SharedString::from(format!("{list}-toggle-{}", game.name)), game, cx))
+            .child(icon("chevron-right", 16., STONE_600))
+            .into_any_element()
+    }
+
+    fn game_tile(&mut self, game: &Game, cx: &mut Context<Self>) -> AnyElement {
+        let poster = match self.game_art(&game.name, true) {
+            Some(cover) => img(cover).size_full().rounded(px(8.)).object_fit(ObjectFit::Cover).grayscale(!game.enabled).into_any_element(),
+            None => div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(match self.game_art(&game.name, false) {
+                    Some(image) => img(image).size(px(48.)).rounded(px(12.)).object_fit(ObjectFit::Cover).into_any_element(),
+                    None => icon("sports-esports", 28., STONE_700).into_any_element(),
+                })
+                .into_any_element(),
+        };
+        div()
+            .flex_1()
+            .flex_basis(px(0.))
+            .min_w(px(0.))
+            .child(
+                div()
+                    .relative()
+                    .h(px(150.))
+                    .w_full()
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(c(STONE_800))
+                    .bg(c(STONE_900))
+                    .overflow_hidden()
+                    .when(!game.enabled, |s| s.opacity(0.5))
+                    .child(div().absolute().inset_0().child(poster))
+                    .when(game.custom, |s| {
+                        s.child(
+                            div()
+                                .absolute()
+                                .top(px(6.))
+                                .right(px(6.))
+                                .rounded(px(4.))
+                                .bg(a(ACCENT_500, 0.8))
+                                .px(px(6.))
+                                .py(px(2.))
+                                .text_size(px(9.))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(c(STONE_950))
+                                .child("custom"),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .mt(px(6.))
+                    .px(px(2.))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(11.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(c(if game.enabled { STONE_200 } else { STONE_500 }))
+                            .child(game.name.clone()),
+                    )
+                    .child(self.game_switch(SharedString::from(format!("tile-toggle-{}", game.name)), game, cx)),
+            )
+            .into_any_element()
+    }
+
+    fn games_search_box(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let focused = self.games_search_focus.is_focused(window);
+        let text = if self.games_search.is_empty() && !focused {
+            div().text_color(c(STONE_600)).child("Search games…")
+        } else {
+            div()
+                .flex()
+                .items_center()
+                .min_w(px(0.))
+                .overflow_hidden()
+                .text_color(c(STONE_200))
+                .child(div().whitespace_nowrap().child(self.games_search.clone()))
+                .when(focused, |s| s.child(div().w(px(1.)).h(px(13.)).flex_none().bg(c(STONE_300))))
+        };
+        div()
+            .id("games-search")
+            .track_focus(&self.games_search_focus)
+            .relative()
+            .flex_1()
+            .min_w(px(0.))
+            .h(px(30.))
+            .flex()
+            .items_center()
+            .rounded(px(8.))
+            .border_1()
+            .border_color(c(if focused { ACCENT_500 } else { STONE_800 }))
+            .bg(c(STONE_950))
+            .pl(px(32.))
+            .pr(px(10.))
+            .text_size(px(12.))
+            .cursor_text()
+            .child(div().absolute().left(px(10.)).top_0().bottom_0().flex().items_center().child(icon("search", 14., STONE_600)))
+            .child(text)
+            .on_click(cx.listener(|this, _, window, cx| {
+                window.focus(&this.games_search_focus);
+                cx.notify();
+            }))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if edit_text(&mut this.games_search, event, window, cx) {
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
+            .into_any_element()
+    }
+
+    fn view_toggle(&self, cx: &mut Context<Self>) -> Div {
+        div().flex().flex_none().items_center().rounded(px(8.)).bg(c(STONE_950)).p(px(2.)).children(
+            [(false, "rows"), (true, "layout-grid")].map(|(grid, icon_name)| {
+                let active = self.games_grid == grid;
+                div()
+                    .id(icon_name)
+                    .rounded(px(6.))
+                    .p(px(6.))
+                    .cursor_pointer()
+                    .when(active, |s| s.bg(c(STONE_700)))
+                    .child(icon(icon_name, 14., if active { STONE_100 } else { STONE_600 }))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.games_grid = grid;
+                        cx.notify();
+                    }))
+            }),
+        )
+    }
+
+    fn all_games_list(&self, rows: Rc<Vec<Game>>, matching: Rc<Vec<usize>>, cx: &mut Context<Self>) -> AnyElement {
+        let frame = || div().h(px(420.)).overflow_hidden().rounded(px(8.)).border_1().border_color(c(STONE_800)).bg(a(STONE_950, 0.5));
+        if self.games_grid {
+            let count = matching.len().div_ceil(GRID_COLUMNS);
+            let list = uniform_list(
+                "games-grid",
+                count,
+                cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                    range
+                        .map(|chunk| {
+                            let start = chunk * GRID_COLUMNS;
+                            let mut tiles: Vec<AnyElement> = matching[start..(start + GRID_COLUMNS).min(matching.len())]
+                                .iter()
+                                .map(|&ix| this.game_tile(&rows[ix], cx))
+                                .collect();
+                            while tiles.len() < GRID_COLUMNS {
+                                tiles.push(div().flex_1().flex_basis(px(0.)).into_any_element());
+                            }
+                            div().w_full().h(px(GRID_ROW_H)).flex().gap(px(10.)).px(px(10.)).py(px(5.)).children(tiles)
+                        })
+                        .collect()
+                }),
+            )
+            .size_full();
+            return frame().child(list).into_any_element();
+        }
+        let list = uniform_list(
+            "games-list",
+            matching.len(),
+            cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                range.map(|ix| this.game_row(&rows[matching[ix]], "all", cx)).collect()
+            }),
+        )
+        .size_full();
+        frame().child(list).into_any_element()
+    }
+
+    fn store_detection(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let prefs = &self.games.as_ref()?.prefs;
+        Some(
+            div()
+                .mt(px(16.))
+                .border_t_1()
+                .border_color(a(STONE_800, 0.6))
+                .pt(px(12.))
+                .child(
+                    div()
+                        .mb(px(4.))
+                        .text_size(px(10.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(c(STONE_500))
+                        .child("STORE DETECTION"),
+                )
+                .child(div().mb(px(8.)).text_size(px(11.)).text_color(c(STONE_500)).child(
+                    "Detect games by their store install (Steam/Epic/Xbox) when the executable name isn't in the catalog.",
+                ))
+                .children(STORES.map(|(key, label)| {
+                    let on = prefs.store_detection(key);
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .py(px(6.))
+                        .child(div().text_size(px(14.)).text_color(c(if on { STONE_200 } else { STONE_500 })).child(label))
+                        .child(switch(SharedString::from(format!("store-{key}")), on).on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(state) = &mut this.games {
+                                this.settings_error = state
+                                    .prefs
+                                    .set_store_detection(key, !on)
+                                    .err()
+                                    .map(|err| SharedString::from(format!("Settings could not be saved: {err}")));
+                            }
+                            cx.notify();
+                        })))
+                })),
+        )
+    }
+
+    pub(super) fn games_page(&mut self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        self.load_games(cx);
+        let Some(rows) = self.games.as_ref().map(|s| s.rows.clone()) else {
+            let loading = div()
+                .h(px(420.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(12.))
+                .text_color(c(STONE_600))
+                .child("Loading games…")
+                .into_any_element();
+            return vec![card_with(Some("Games"), None, vec![loading]).into_any_element()];
+        };
+
+        let mut mine: Vec<usize> = (0..rows.len()).filter(|&ix| rows[ix].custom || rows[ix].last_played.is_some()).collect();
+        mine.sort_by_key(|&ix| std::cmp::Reverse(rows[ix].last_played.unwrap_or(0)));
+        let my_rows: Vec<AnyElement> = mine.iter().map(|&ix| self.game_row(&rows[ix], "mine", cx)).collect();
+
+        let needle = self.games_search.trim().to_lowercase();
+        let matching: Rc<Vec<usize>> = Rc::new((0..rows.len()).filter(|&ix| matches(&rows[ix], &needle)).collect());
+        let count = matching.len();
+        let list = if count == 0 {
+            div()
+                .py(px(32.))
+                .flex()
+                .justify_center()
+                .text_size(px(12.))
+                .text_color(c(STONE_600))
+                .child(if rows.is_empty() { "The game catalog hasn't been downloaded yet — hit Sync." } else { "No matches." })
+                .into_any_element()
+        } else {
+            self.all_games_list(rows.clone(), matching, cx)
+        };
+
+        let my_games = (!my_rows.is_empty()).then(|| {
+            div()
+                .border_b_1()
+                .border_color(a(STONE_800, 0.5))
+                .pt(px(4.))
+                .pb(px(12.))
+                .child(section_label("My Games"))
+                .child(
+                    div()
+                        .id("my-games")
+                        .max_h(px(300.))
+                        .overflow_y_scroll()
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(c(STONE_800))
+                        .bg(a(STONE_950, 0.5))
+                        .children(my_rows),
+                )
+                .into_any_element()
+        });
+        let all_games = div()
+            .py(px(12.))
+            .child(section_label("All Games"))
+            .child(
+                div()
+                    .mb(px(8.))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(self.games_search_box(window, cx))
+                    .child(self.view_toggle(cx)),
+            )
+            .child(list)
+            .child(div().mt(px(8.)).text_size(px(11.)).text_color(c(STONE_600)).child(format!("{count} games")))
+            .children(self.store_detection(cx))
+            .into_any_element();
+
+        vec![card_with(Some("Games"), None, my_games.into_iter().chain([all_games]).collect()).into_any_element()]
+    }
+}
