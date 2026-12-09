@@ -101,9 +101,15 @@ impl CapcoveApp {
         cx.notify();
     }
 
+    /// Selected items that can be deleted here; Drive-only cards have nothing local.
     fn selected_names(&self) -> Vec<String> {
         let Some(library) = &self.library else { return Vec::new() };
-        library.items.iter().filter(|item| self.selected.contains(&item.name)).map(|item| item.name.clone()).collect()
+        library
+            .items
+            .iter()
+            .filter(|item| self.selected.contains(&item.name) && item.hosted != Some(crate::library::Hosted::Drive))
+            .map(|item| item.name.clone())
+            .collect()
     }
 
     /// Deletes without asking; used where the item has no local file to lose.

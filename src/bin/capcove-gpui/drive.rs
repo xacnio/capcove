@@ -562,6 +562,119 @@ pub fn youtube_channel(client: &Client) -> Result<Channel> {
     })
 }
 
+/// The key the recorder stores Drive records under.
+pub fn sanitize_filename(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    for ch in name.chars() {
+        match ch {
+            '\\' | '/' | ':' | '*' | '?' | '<' | '>' | '|' | '"' => out.push('_'),
+            c if (c as u32) < 32 || c as u32 == 127 => out.push('_'),
+            '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{FEFF}' | '\u{00AD}' => {}
+            '\u{2018}' | '\u{2019}' => out.push('\''),
+            '\u{201C}' | '\u{201D}' => out.push('"'),
+            c => out.push(c),
+        }
+    }
+    let trimmed = out.trim_end_matches(['.', ' ']).trim_start_matches(' ');
+    if trimmed.is_empty() { "file".to_owned() } else { trimmed.to_owned() }
+}
+
+pub fn file_url(id: &str) -> String {
+    format!("https://drive.google.com/file/d/{id}/view")
+}
+
+pub struct DriveFile {
+    pub id: String,
+    /// Path below the app folder, with `/` separators.
+    pub rel: String,
+    pub created_ms: Option<i64>,
+    pub size: Option<u64>,
+    pub duration_secs: Option<f64>,
+    pub resolution: Option<(u32, u32)>,
+}
+
+const FOLDER_MIME: &str = "application/vnd.google-apps.folder";
+
+/// Every recording under the app folder, recursing into subfolders. Never creates anything.
+pub fn list_files(client: &Client, folder_name: &str) -> Result<Vec<DriveFile>> {
+    let token = access_token(client, MAIN_SLOT)?;
+    let query = format!("name='{}' and mimeType='{FOLDER_MIME}' and trashed=false", folder_name.replace('\'', "\\'"));
+    let found = get(&format!("{API}/files"), &token, &[("q", &query), ("fields", "files(id)")])?;
+    let Some(root) = found["files"][0]["id"].as_str() else { return Ok(Vec::new()) };
+
+    let mut out = Vec::new();
+    let mut stack = vec![(root.to_owned(), String::new())];
+    while let Some((folder, prefix)) = stack.pop() {
+        let query = format!("'{folder}' in parents and trashed=false");
+        let mut page: Option<String> = None;
+        loop {
+            let mut params = vec![
+                ("q", query.as_str()),
+                (
+                    "fields",
+                    "nextPageToken,files(id,name,createdTime,size,mimeType,videoMediaMetadata(width,height,durationMillis))",
+                ),
+                ("pageSize", "1000"),
+            ];
+            if let Some(token) = &page {
+                params.push(("pageToken", token));
+            }
+            let list = get(&format!("{API}/files"), &token, &params)?;
+            for file in list["files"].as_array().into_iter().flatten() {
+                let (Some(id), Some(name)) = (file["id"].as_str(), file["name"].as_str()) else { continue };
+                let rel = if prefix.is_empty() { name.to_owned() } else { format!("{prefix}/{name}") };
+                if file["mimeType"].as_str() == Some(FOLDER_MIME) {
+                    if !(prefix.is_empty() && name == "data") {
+                        stack.push((id.to_owned(), rel));
+                    }
+                    continue;
+                }
+                let ext = name.rsplit('.').next().unwrap_or_default().to_ascii_lowercase();
+                if !matches!(ext.as_str(), "mp4" | "mkv" | "mov") {
+                    continue;
+                }
+                let media = &file["videoMediaMetadata"];
+                let number = |v: &Value| v.as_str().and_then(|s| s.parse::<u64>().ok()).or_else(|| v.as_u64());
+                out.push(DriveFile {
+                    id: id.to_owned(),
+                    rel,
+                    created_ms: file["createdTime"]
+                        .as_str()
+                        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+                        .map(|d| d.timestamp_millis()),
+                    size: number(&file["size"]),
+                    duration_secs: number(&media["durationMillis"]).map(|ms| ms as f64 / 1000.),
+                    resolution: number(&media["width"]).zip(number(&media["height"])).map(|(w, h)| (w as u32, h as u32)),
+                });
+            }
+            page = list["nextPageToken"].as_str().map(str::to_owned);
+            if page.is_none() {
+                break;
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Drive's own preview image for a file, when it has made one.
+pub fn thumbnail(client: &Client, id: &str, size: u32) -> Option<Vec<u8>> {
+    let token = access_token(client, MAIN_SLOT).ok()?;
+    let meta = get(&format!("{API}/files/{id}"), &token, &[("fields", "thumbnailLink")]).ok()?;
+    let mut link = meta["thumbnailLink"].as_str()?.to_owned();
+    if let Some(pos) = link.rfind("=s") {
+        link.truncate(pos);
+    }
+    link.push_str(&format!("=s{size}"));
+    let resp = ureq::get(&link)
+        .timeout(Duration::from_secs(20))
+        .set("Authorization", &format!("Bearer {token}"))
+        .call()
+        .ok()?;
+    let mut bytes = Vec::new();
+    resp.into_reader().take(8 << 20).read_to_end(&mut bytes).ok()?;
+    Some(bytes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

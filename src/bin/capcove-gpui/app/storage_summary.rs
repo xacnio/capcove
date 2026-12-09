@@ -67,7 +67,7 @@ impl CapcoveApp {
         let deletions = deletions_since(acked_at);
         let auto_delete = get("auto_delete_oldest").and_then(|v| v.as_bool()).unwrap_or(false);
         let over_limit = library.storage_limit_bytes.filter(|_| !auto_delete).and_then(|limit| {
-            let used: u64 = library.items.iter().map(|item| item.size).sum();
+            let used: u64 = library.local_bytes();
             (used > limit).then_some((used, limit))
         });
         if deletions.is_empty() && over_limit.is_none() {

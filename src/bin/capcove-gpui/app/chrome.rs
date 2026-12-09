@@ -236,7 +236,7 @@ impl CapcoveApp {
 
     fn storage_ring(&self) -> Option<AnyElement> {
         let library = self.library.as_ref()?;
-        let used: u64 = library.items.iter().map(|item| item.size).sum();
+        let used: u64 = library.local_bytes();
         let limit = library.storage_limit_bytes;
         let ratio = limit.map_or(0., |limit| (used as f64 / limit as f64).min(1.) as f32);
         let fill = match limit {

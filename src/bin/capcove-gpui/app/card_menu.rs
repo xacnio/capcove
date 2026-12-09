@@ -1,14 +1,14 @@
 //! Per-video context menu and the details dialog.
 
 use gpui::{
-    anchored, deferred, div, img, prelude::*, px, AnyElement, Context, ElementId, FontWeight,
+    anchored, deferred, div, img, prelude::*, px, AnyElement, ClipboardItem, Context, ElementId, FontWeight,
     KeyDownEvent, ObjectFit, Pixels, Point, SharedString, Window,
 };
 
 use super::folders::Location;
 use super::{icon, CapcoveApp, View};
 use crate::format;
-use crate::library::{Kind, VideoItem};
+use crate::library::{Hosted, Kind, VideoItem};
 use crate::theme::*;
 
 pub(super) struct CardMenu {
@@ -22,6 +22,7 @@ const SEPARATOR_H: f32 = 9.;
 
 enum Action {
     OpenUrl(String),
+    Copy(String),
     Details,
     Reveal,
     ShowInFolderView,
@@ -52,7 +53,8 @@ impl CapcoveApp {
 
         let mut entries: Vec<Option<(&'static str, &'static str, u32, Action)>> = Vec::new();
         let hosted = item.hosted.is_some();
-        if item.youtube_id.is_none() {
+        let drive_only = item.hosted == Some(Hosted::Drive);
+        if item.youtube_id.is_none() && !drive_only {
             entries.push(Some(("youtube", "Upload to YouTube", ACCENT_300, Action::UploadYoutube)));
             entries.push(None);
         }
@@ -71,7 +73,13 @@ impl CapcoveApp {
             )));
             entries.push(None);
         }
-        if hosted {
+        if let Some(url) = item.drive_url() {
+            let color = if drive_only { ACCENT_300 } else { STONE_200 };
+            entries.push(Some(("external", "Open in Drive", color, Action::OpenUrl(url.clone()))));
+            entries.push(Some(("link", "Copy Drive link", STONE_200, Action::Copy(url))));
+            entries.push(None);
+        }
+        if item.on_youtube_only() {
             entries.push(Some(("delete-outline", "Remove from list", RED_400, Action::RemoveFromList)));
             entries.push(None);
         }
@@ -177,6 +185,7 @@ impl CapcoveApp {
         let Some(item) = self.item(name) else { return };
         match action {
             Action::OpenUrl(url) => cx.open_url(url),
+            Action::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text.clone())),
             Action::Reveal => cx.reveal_path(&item.path),
             Action::Details => {
                 self.details = Some(name.to_string());
@@ -357,7 +366,12 @@ impl CapcoveApp {
         if let Some((w, h)) = resolution {
             rows.push(row("Resolution", text(format!("{w}×{h}"))));
         }
-        rows.push(row("Location", text("Local only".into())));
+        let location = match (item.hosted, &item.drive_id) {
+            (Some(Hosted::Drive), _) => "Drive only",
+            (None, Some(_)) => "Local + Drive",
+            _ => "Local only",
+        };
+        rows.push(row("Location", text(location.into())));
         let tags: Vec<_> = item
             .tags
             .iter()
@@ -395,7 +409,7 @@ impl CapcoveApp {
                 .text_size(px(11.))
                 .text_color(c(STONE_400))
                 .child(SharedString::from(match item.hosted {
-                    Some(_) => item.youtube_url().unwrap_or_default(),
+                    Some(_) => item.hosted_url().unwrap_or_default(),
                     None => item.path.display().to_string(),
                 }))
                 .into_any_element(),

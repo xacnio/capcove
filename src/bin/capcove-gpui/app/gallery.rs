@@ -449,6 +449,7 @@ impl CapcoveApp {
         let resolution = item.resolution.or(probed.and_then(|p| p.resolution));
         let probed_image = probed.and_then(|p| p.image.clone());
         let name = item.name.clone();
+        let drive_only = item.hosted == Some(Hosted::Drive);
 
         let thumb = div()
             .relative()
@@ -465,7 +466,8 @@ impl CapcoveApp {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .group_hover("card", |s| s.bg(a(BLACK, 0.25)))
+                    .when(drive_only, |s| s.bg(a(BLACK, 0.35)))
+                    .when(!drive_only, |s| s.group_hover("card", |s| s.bg(a(BLACK, 0.25))))
                     .child(
                         div()
                             .size(px(44.))
@@ -474,11 +476,26 @@ impl CapcoveApp {
                             .justify_center()
                             .rounded_full()
                             .bg(a(WHITE, 0.9))
-                            .opacity(0.)
-                            .group_hover("card", |s| s.opacity(1.))
-                            .child(div().ml(px(2.)).child(icon("play", 18., STONE_900))),
+                            .when(!drive_only, |s| s.opacity(0.).group_hover("card", |s| s.opacity(1.)))
+                            .child(if drive_only {
+                                icon("cloud", 18., STONE_900).into_any_element()
+                            } else {
+                                div().ml(px(2.)).child(icon("play", 18., STONE_900)).into_any_element()
+                            }),
                     ),
             )
+            .when(item.hosted.is_none() && item.drive_id.is_some(), |s| {
+                s.child(
+                    div()
+                        .absolute()
+                        .left(px(8.))
+                        .bottom(px(8.))
+                        .rounded(px(4.))
+                        .bg(a(BLACK, 0.75))
+                        .p(px(4.))
+                        .child(icon("cloud", 11., EMERALD_400)),
+                )
+            })
             .when_some(duration, |s, secs| {
                 s.child(
                     div()
@@ -611,7 +628,7 @@ impl CapcoveApp {
                     &mut parts,
                 );
             }
-            if item.hosted.is_some() {
+            if item.on_youtube_only() {
                 push(
                     div()
                         .flex()
@@ -623,6 +640,18 @@ impl CapcoveApp {
                     &mut parts,
                 );
             } else {
+                if drive_only {
+                    push(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .child(icon("cloud", 11., EMERALD_400))
+                            .child("Synced")
+                            .into_any_element(),
+                        &mut parts,
+                    );
+                }
                 push(div().child(format::bytes_card(item.size)).into_any_element(), &mut parts);
             }
             if let Some((w, h)) = resolution {
@@ -845,7 +874,7 @@ impl CapcoveApp {
                     .justify_end()
                     .text_size(px(12.))
                     .text_color(c(STONE_400))
-                    .when(item.hosted.is_none(), |s| s.child(format::bytes_card(item.size))),
+                    .when(!item.on_youtube_only(), |s| s.child(format::bytes_card(item.size))),
             )
             .child(
                 div()
@@ -856,6 +885,7 @@ impl CapcoveApp {
                     .gap(px(6.))
                     .child(favorite_button(item, cx).size(px(14.)))
                     .when(item.hosted.is_none(), |s| s.child(icon("hard-drive", 13., STONE_500)))
+                    .when(item.drive_id.is_some(), |s| s.child(icon("cloud", 13., EMERALD_400)))
                     .when(item.youtube_id.is_some(), |s| s.child(icon("youtube", 13., RED_500))),
             )
             .child(
@@ -903,15 +933,18 @@ fn thumbnail(item: &VideoItem, probed: Option<Arc<RenderImage>>, corners: Corner
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(if item.hosted.is_some() {
-                    icon("youtube", 32., RED_500).opacity(0.7)
-                } else {
-                    icon("monitor", 32., STONE_700)
+                .child(match item.hosted {
+                    Some(Hosted::Drive) => icon("cloud", 32., STONE_700),
+                    Some(_) => icon("youtube", 32., RED_500).opacity(0.7),
+                    None => icon("monitor", 32., STONE_700),
                 })
                 .into_any_element()
         }
     };
-    let image = image.size_full().object_fit(ObjectFit::Cover);
+    let image = image
+        .size_full()
+        .object_fit(ObjectFit::Cover)
+        .when(item.hosted == Some(Hosted::Drive), |s| s.opacity(0.6));
     match corners {
         Corners::Top(radius) => image.rounded_t(px(radius)),
         Corners::All(radius) => image.rounded(px(radius)),

@@ -335,6 +335,7 @@ impl PlayerView {
             thumb: None,
             duration_secs: Some(duration),
             tags: Vec::new(),
+            drive_id: None,
             ..source.clone()
         };
         let at = self.items.iter().position(|item| item.name == source.name).map_or(self.items.len(), |ix| ix + 1);
@@ -1215,7 +1216,7 @@ impl CapcoveApp {
             .as_ref()
             .and_then(|library| library.items.iter().find(|item| item.name == name))
             .filter(|item| item.hosted.is_some())
-            .map(|item| item.youtube_url());
+            .map(|item| item.hosted_url());
         if let Some(url) = hosted_url {
             if let Some(url) = url {
                 cx.open_url(&url);

@@ -292,7 +292,7 @@ impl CapcoveApp {
         );
 
         let (clips, recordings) = self.library.as_ref().map_or((0, 0), |library| {
-            library.items.iter().fold((0u64, 0u64), |(clips, recordings), item| match item.kind {
+            library.items.iter().filter(|item| item.hosted.is_none()).fold((0u64, 0u64), |(clips, recordings), item| match item.kind {
                 Kind::Clip => (clips + item.size, recordings),
                 Kind::Video => (clips, recordings + item.size),
             })

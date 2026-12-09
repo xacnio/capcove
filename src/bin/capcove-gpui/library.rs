@@ -15,6 +15,8 @@ pub enum Kind {
 pub enum Hosted {
     Live,
     Uploaded,
+    /// Backed up on Drive with no local copy.
+    Drive,
 }
 
 #[derive(Clone)]
@@ -37,6 +39,7 @@ pub struct VideoItem {
     pub tags: Vec<String>,
     pub hosted: Option<Hosted>,
     pub title: Option<String>,
+    pub drive_id: Option<String>,
 }
 
 pub struct RecordingFolder {
@@ -101,6 +104,102 @@ impl VideoItem {
     pub fn youtube_url(&self) -> Option<String> {
         self.youtube_id.as_ref().map(|id| format!("https://youtube.com/watch?v={id}"))
     }
+
+    pub fn drive_url(&self) -> Option<String> {
+        self.drive_id.as_deref().map(crate::drive::file_url)
+    }
+
+    /// Where a card without a local file opens.
+    pub fn hosted_url(&self) -> Option<String> {
+        match self.hosted? {
+            Hosted::Drive => self.drive_url(),
+            _ => self.youtube_url(),
+        }
+    }
+
+    pub fn on_youtube_only(&self) -> bool {
+        matches!(self.hosted, Some(Hosted::Live | Hosted::Uploaded))
+    }
+}
+
+fn drive_thumb_path(id: &str) -> Option<PathBuf> {
+    Some(dirs()?.cache.join("drive_thumbs").join(format!("{id}.jpg")))
+}
+
+/// Caches Drive's preview image for a Drive-only card.
+pub fn fetch_drive_thumb(client: &crate::drive::Client, id: &str) -> Option<PathBuf> {
+    let path = drive_thumb_path(id)?;
+    let bytes = crate::drive::thumbnail(client, id, 480)?;
+    std::fs::create_dir_all(path.parent()?).ok()?;
+    std::fs::write(&path, bytes).ok()?;
+    Some(path)
+}
+
+fn tags_of(meta: Option<&Value>) -> Vec<String> {
+    meta.and_then(|m| m.get("tags"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_string)
+        .collect()
+}
+
+/// Game and custom folder of a relative name.
+fn locate(folders: &[RecordingFolder], name: &str) -> (Option<String>, Option<(String, String)>) {
+    let segments: Vec<&str> = name.split('/').collect();
+    let (app, folder) = match segments.as_slice() {
+        [game, folder, _] => (Some(game.to_string()), find_folder(folders, folder, Some(game))),
+        [first, _] => match find_folder(folders, first, None) {
+            Some(folder) => (None, Some(folder)),
+            None => (Some(first.to_string()), None),
+        },
+        _ => (None, None),
+    };
+    (app, folder.map(|f| (f.id.clone(), f.name.clone())))
+}
+
+/// Cards for Drive files that have no local copy or YouTube card.
+pub fn drive_only_items(library: &Library, files: Vec<crate::drive::DriveFile>) -> Vec<VideoItem> {
+    let dirs = dirs();
+    let metadata = dirs
+        .as_ref()
+        .map(|d| read_json(&d.config.join("metadata.json")))
+        .unwrap_or(Value::Null);
+    let mut known: std::collections::HashSet<String> = library
+        .items
+        .iter()
+        .map(|item| crate::drive::sanitize_filename(&item.name).to_ascii_lowercase())
+        .collect();
+    files
+        .into_iter()
+        .filter(|file| known.insert(crate::drive::sanitize_filename(&file.rel).to_ascii_lowercase()))
+        .map(|file| {
+            let meta = metadata.get(&file.rel);
+            let text = |key: &str| meta.and_then(|m| m.get(key)).and_then(Value::as_str);
+            let (app, folder) = locate(&library.folders, &file.rel);
+            VideoItem {
+                path: PathBuf::new(),
+                modified_ms: timestamp_from_name(&file.rel).or(file.created_ms),
+                size: file.size.unwrap_or(0),
+                app_icon: app_icon(dirs.as_ref(), app.as_deref()),
+                app,
+                folder_id: folder.as_ref().map(|f| f.0.clone()),
+                folder: folder.map(|f| f.1),
+                kind: if text("kind") == Some("clip") { Kind::Clip } else { Kind::Video },
+                favorite: meta.and_then(|m| m.get("favorite")).and_then(Value::as_bool).unwrap_or(false),
+                youtube_id: text("youtube_video_id").map(str::to_string),
+                thumb: drive_thumb_path(&file.id).filter(|p| p.is_file()),
+                duration_secs: meta.and_then(|m| m.get("duration_secs")).and_then(Value::as_f64).or(file.duration_secs),
+                resolution: file.resolution,
+                tags: tags_of(meta),
+                hosted: Some(Hosted::Drive),
+                title: text("title").map(str::to_string),
+                drive_id: Some(file.id),
+                name: file.rel,
+            }
+        })
+        .collect()
 }
 
 fn youtube_thumb_path(id: &str) -> Option<PathBuf> {
@@ -129,6 +228,13 @@ pub struct Library {
     pub storage_limit_bytes: Option<u64>,
     pub profile_photo: Option<Vec<u8>>,
     pub account_initial: Option<char>,
+}
+
+impl Library {
+    /// Bytes of recordings stored on this machine.
+    pub fn local_bytes(&self) -> u64 {
+        self.items.iter().filter(|item| item.hosted.is_none()).map(|item| item.size).sum()
+    }
 }
 
 struct Dirs {
@@ -289,6 +395,10 @@ pub fn load() -> Library {
         .as_ref()
         .map(|d| read_json(&d.config.join("metadata.json")))
         .unwrap_or(Value::Null);
+    let uploaded = dirs
+        .as_ref()
+        .map(|d| read_json(&d.config.join("uploaded.json")))
+        .unwrap_or(Value::Null);
     let root = recordings_root(&settings);
     let folders = recording_folders(&settings);
 
@@ -300,17 +410,14 @@ pub fn load() -> Library {
         .map(|(name, path, fs_meta)| {
             let meta = metadata.get(&name);
             let text = |key: &str| meta.and_then(|m| m.get(key)).and_then(Value::as_str);
-            let segments: Vec<&str> = name.split('/').collect();
-            let (app, folder) = match segments.as_slice() {
-                [game, folder, _] => (Some(game.to_string()), find_folder(&folders, folder, Some(game))),
-                [first, _] => match find_folder(&folders, first, None) {
-                    Some(folder) => (None, Some(folder)),
-                    None => (Some(first.to_string()), None),
-                },
-                _ => (None, None),
-            };
-            let folder_id = folder.map(|f| f.id.clone());
-            let folder = folder.map(|f| f.name.clone());
+            let (app, folder) = locate(&folders, &name);
+            let folder_id = folder.as_ref().map(|f| f.0.clone());
+            let folder = folder.map(|f| f.1);
+            let drive_id = uploaded
+                .get(crate::drive::sanitize_filename(&name))
+                .or_else(|| uploaded.get(&name))
+                .and_then(Value::as_str)
+                .map(str::to_string);
             let app_icon = app_icon(dirs.as_ref(), app.as_deref());
             let cache = dirs.as_ref().map(|d| d.cache.join("video_thumbs").join(&name));
             let thumb = cache
@@ -345,16 +452,10 @@ pub fn load() -> Library {
                 thumb,
                 duration_secs,
                 resolution,
-                tags: meta
-                    .and_then(|m| m.get("tags"))
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_str)
-                    .map(str::to_string)
-                    .collect(),
+                tags: tags_of(meta),
                 hosted: None,
                 title: text("title").map(str::to_string),
+                drive_id,
                 name,
             }
         })
@@ -385,16 +486,10 @@ pub fn load() -> Library {
                 youtube_id: Some(id),
                 duration_secs: meta.get("duration_secs").and_then(Value::as_f64),
                 resolution: None,
-                tags: meta
-                    .get("tags")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_str)
-                    .map(str::to_string)
-                    .collect(),
+                tags: tags_of(Some(meta)),
                 hosted: Some(hosted),
                 title: text("title").map(str::to_string),
+                drive_id: None,
             })
         }));
     }

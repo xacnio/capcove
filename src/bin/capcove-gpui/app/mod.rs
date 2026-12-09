@@ -320,7 +320,7 @@ impl CapcoveApp {
                 let youtube_thumbs: Vec<String> = library
                     .items
                     .iter()
-                    .filter(|item| item.hosted.is_some() && item.thumb.is_none())
+                    .filter(|item| item.on_youtube_only() && item.thumb.is_none())
                     .filter_map(|item| item.youtube_id.clone())
                     .collect();
                 this.avatar = library
@@ -336,9 +336,49 @@ impl CapcoveApp {
                     }
                 }
                 cx.notify();
-                (pending, youtube_thumbs)
+                let drive = crate::drive::account().map(|_| {
+                    (this.drive_client(), this.str_at(&[], "drive_folder_name").unwrap_or_else(|| "Capcove".into()))
+                });
+                (pending, youtube_thumbs, drive)
             });
-            let Ok((pending, youtube_thumbs)) = pending else { return };
+            let Ok((pending, youtube_thumbs, drive)) = pending else { return };
+            if let Some((client, folder)) = drive {
+                let listed = cx.background_spawn({
+                    let client = client.clone();
+                    async move { crate::drive::list_files(&client, &folder) }
+                })
+                .await;
+                let thumbs = this.update(cx, |this, cx| {
+                    let library = this.library.as_mut()?;
+                    let files = listed.ok()?;
+                    let added = library::drive_only_items(library, files);
+                    let thumbs: Vec<String> =
+                        added.iter().filter(|item| item.thumb.is_none()).filter_map(|item| item.drive_id.clone()).collect();
+                    library.items.extend(added);
+                    cx.notify();
+                    Some(thumbs)
+                });
+                for id in thumbs.ok().flatten().unwrap_or_default() {
+                    let Some(path) = cx.background_spawn({
+                        let (client, id) = (client.clone(), id.clone());
+                        async move { library::fetch_drive_thumb(&client, &id) }
+                    })
+                    .await
+                    else {
+                        continue;
+                    };
+                    let updated = this.update(cx, |this, cx| {
+                        let items = this.library.iter_mut().flat_map(|library| library.items.iter_mut());
+                        for item in items.filter(|item| item.drive_id.as_ref() == Some(&id) && item.hosted.is_some()) {
+                            item.thumb = Some(path.clone());
+                        }
+                        cx.notify();
+                    });
+                    if updated.is_err() {
+                        return;
+                    }
+                }
+            }
             for id in youtube_thumbs {
                 let Some(path) = cx.background_spawn({
                     let id = id.clone();
@@ -350,7 +390,7 @@ impl CapcoveApp {
                 };
                 let updated = this.update(cx, |this, cx| {
                     let items = this.library.iter_mut().flat_map(|library| library.items.iter_mut());
-                    for item in items.filter(|item| item.youtube_id.as_ref() == Some(&id) && item.hosted.is_some()) {
+                    for item in items.filter(|item| item.youtube_id.as_ref() == Some(&id) && item.on_youtube_only()) {
                         item.thumb = Some(path.clone());
                     }
                     cx.notify();
