@@ -23,6 +23,7 @@ mod size_calculator;
 mod storage_summary;
 mod tag_manage;
 mod whats_new;
+mod youtube_upload;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -155,6 +156,7 @@ pub struct CapcoveApp {
     storage_summary: Option<storage_summary::StorageSummary>,
     bulk_menu: Option<bulk::BulkMenu>,
     whats_new: Option<whats_new::WhatsNew>,
+    youtube_upload: Option<youtube_upload::YoutubeUpload>,
     whats_new_task: Task<()>,
     release_history_loading: bool,
     confirm_delete: Option<bulk::ConfirmDelete>,
@@ -250,6 +252,7 @@ impl CapcoveApp {
             storage_summary: None,
             bulk_menu: None,
             whats_new: None,
+            youtube_upload: None,
             whats_new_task: Task::ready(()),
             release_history_loading: false,
             confirm_delete: None,
@@ -395,6 +398,7 @@ impl Render for CapcoveApp {
             .children(self.folder_edit_overlay(window, cx))
             .children(self.tile_menu_overlay(cx))
             .children(self.confirm_delete_overlay(cx))
+            .children(self.youtube_upload_overlay(window, cx))
             .children(self.whats_new_overlay(cx))
             .children(self.storage_summary_overlay(cx))
     }

@@ -120,7 +120,7 @@ fn avatar(photo: Option<Arc<Image>>, initial: char, size: f32) -> AnyElement {
 }
 
 impl CapcoveApp {
-    fn drive_client(&self) -> drive::Client {
+    pub(super) fn drive_client(&self) -> drive::Client {
         drive::Client::new(
             &self.str_at(&[], "google_client_id").unwrap_or_default(),
             &self.str_at(&[], "google_client_secret").unwrap_or_default(),

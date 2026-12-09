@@ -27,6 +27,7 @@ enum Action {
     ShowInFolderView,
     Delete,
     Tags,
+    UploadYoutube,
 }
 
 impl CapcoveApp {
@@ -49,6 +50,10 @@ impl CapcoveApp {
         let item = self.item(&menu.name)?;
 
         let mut entries: Vec<Option<(&'static str, &'static str, u32, Action)>> = Vec::new();
+        if item.youtube_id.is_none() {
+            entries.push(Some(("youtube", "Upload to YouTube", ACCENT_300, Action::UploadYoutube)));
+            entries.push(None);
+        }
         if let Some(id) = &item.youtube_id {
             entries.push(Some((
                 "youtube",
@@ -171,6 +176,7 @@ impl CapcoveApp {
             }
             Action::Delete => self.confirm_delete(vec![name.to_owned()], cx),
             Action::Tags => {}
+            Action::UploadYoutube => self.open_youtube_upload(name, window, cx),
             Action::ShowInFolderView => {
                 let target = Location {
                     game: item.app.clone(),
@@ -246,7 +252,7 @@ impl CapcoveApp {
     }
 
     /// Updates an item in memory and in `metadata.json`.
-    fn edit_item(&mut self, name: &str, change: impl Fn(&mut VideoItem), entry: impl FnOnce(&VideoItem, &mut serde_json::Map<String, serde_json::Value>)) {
+    pub(super) fn edit_item(&mut self, name: &str, change: impl Fn(&mut VideoItem), entry: impl FnOnce(&VideoItem, &mut serde_json::Map<String, serde_json::Value>)) {
         let Some(item) = self.library.as_mut().and_then(|library| library.items.iter_mut().find(|item| item.name == name)) else { return };
         change(item);
         let item = &*item;

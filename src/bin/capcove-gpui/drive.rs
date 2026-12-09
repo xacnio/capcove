@@ -480,9 +480,80 @@ pub struct Channel {
 }
 
 /// The YouTube channel uploads go to.
-pub fn youtube_channel(client: &Client) -> Result<Channel> {
+/// The channel token when one is connected, otherwise the main account's.
+fn youtube_token(client: &Client) -> Result<String> {
     let slot = if store::read(YOUTUBE_SLOT).map(wipe).is_some() { YOUTUBE_SLOT } else { MAIN_SLOT };
-    let token = access_token(client, slot)?;
+    access_token(client, slot)
+}
+
+/// Counts bytes as the request body is read.
+struct Progress<R, F> {
+    inner: R,
+    sent: u64,
+    total: u64,
+    report: F,
+}
+
+impl<R: Read, F: Fn(u64, u64)> Read for Progress<R, F> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.sent += n as u64;
+        (self.report)(self.sent, self.total);
+        Ok(n)
+    }
+}
+
+/// Uploads `path` as a new YouTube video and returns its id.
+pub fn upload_youtube(
+    client: &Client,
+    path: &std::path::Path,
+    title: &str,
+    description: &str,
+    privacy: &str,
+    report: impl Fn(u64, u64),
+) -> Result<String> {
+    let privacy = if matches!(privacy, "public" | "unlisted" | "private") { privacy } else { "private" };
+    let total = std::fs::metadata(path).map_err(|err| err.to_string())?.len();
+    let meta = serde_json::json!({
+        "snippet": { "title": title, "description": description, "categoryId": "22" },
+        "status": { "privacyStatus": privacy },
+    })
+    .to_string();
+    let mut attempt = 0;
+    let location = loop {
+        let token = youtube_token(client)?;
+        let init = ureq::post("https://www.googleapis.com/upload/youtube/v3/videos")
+            .timeout(Duration::from_secs(30))
+            .query("uploadType", "resumable")
+            .query("part", "snippet,status")
+            .set("Authorization", &format!("Bearer {token}"))
+            .set("X-Upload-Content-Type", "video/*")
+            .set("X-Upload-Content-Length", &total.to_string())
+            .set("Content-Type", "application/json; charset=UTF-8")
+            .send_string(&meta);
+        match init {
+            Ok(resp) => break resp.header("location").ok_or("YouTube did not return an upload URL")?.to_owned(),
+            Err(ureq::Error::Status(code, _)) if (code >= 500 || code == 403) && attempt < 4 => {
+                std::thread::sleep(Duration::from_secs(1 << attempt));
+                attempt += 1;
+            }
+            Err(err) => return Err(format!("Failed to start the upload: {}", error_text(err))),
+        }
+    };
+    let file = std::fs::File::open(path).map_err(|err| err.to_string())?;
+    let body = Progress { inner: std::io::BufReader::with_capacity(256 << 10, file), sent: 0, total, report };
+    let agent = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(30)).build();
+    let resp = agent
+        .put(&location)
+        .set("Content-Type", "video/*")
+        .set("Content-Length", &total.to_string())
+        .send(body)
+        .map_err(|err| format!("Upload failed: {}", error_text(err)))?;
+    json(resp)?["id"].as_str().map(str::to_owned).ok_or_else(|| "YouTube did not return a video id".to_owned())
+}
+
+pub fn youtube_channel(client: &Client) -> Result<Channel> {
+    let token = youtube_token(client)?;
     let body = get("https://www.googleapis.com/youtube/v3/channels", &token, &[("part", "snippet"), ("mine", "true")])?;
     let snippet = &body["items"][0]["snippet"];
     Ok(Channel {
