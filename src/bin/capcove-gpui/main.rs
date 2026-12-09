@@ -18,6 +18,8 @@ mod library;
 #[cfg(windows)]
 mod player;
 #[cfg(windows)]
+mod releases;
+#[cfg(windows)]
 mod settings;
 #[cfg(windows)]
 mod sound;

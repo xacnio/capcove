@@ -753,8 +753,8 @@ impl CapcoveApp {
                     .text_color(c(STONE_400))
                     .cursor_pointer()
                     .hover(|s| s.bg(a(STONE_800, 0.5)).text_color(c(STONE_200)))
-                    .child("Release history")
-                    .on_click(cx.listener(|_, _, _, cx| cx.open_url(&format!("{REPO}/releases")))),
+                    .child(if self.release_history_loading { "Loading history…" } else { "Release history" })
+                    .on_click(cx.listener(|this, _, _, cx| this.open_release_history(cx))),
             );
 
         let license = div()
@@ -897,7 +897,7 @@ impl CapcoveApp {
                                     .text_color(c(AMBER_400))
                                     .cursor_pointer()
                                     .hover(|s| s.bg(a(AMBER_500, 0.18)))
-                                    .child("â˜•")
+                                    .child("☕")
                                     .child("Support the developer")
                                     .on_click(cx.listener(|_, _, _, cx| {
                                         cx.open_url("https://buymeacoffee.com/xacnio")

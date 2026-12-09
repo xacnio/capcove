@@ -22,6 +22,7 @@ mod settings_youtube;
 mod size_calculator;
 mod storage_summary;
 mod tag_manage;
+mod whats_new;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -153,6 +154,9 @@ pub struct CapcoveApp {
     folder_edit: Option<folder_edit::FolderEdit>,
     storage_summary: Option<storage_summary::StorageSummary>,
     bulk_menu: Option<bulk::BulkMenu>,
+    whats_new: Option<whats_new::WhatsNew>,
+    whats_new_task: Task<()>,
+    release_history_loading: bool,
     confirm_delete: Option<bulk::ConfirmDelete>,
     /// Items whose files are being deleted.
     deleting: HashSet<String>,
@@ -245,6 +249,9 @@ impl CapcoveApp {
             folder_edit: None,
             storage_summary: None,
             bulk_menu: None,
+            whats_new: None,
+            whats_new_task: Task::ready(()),
+            release_history_loading: false,
             confirm_delete: None,
             deleting: HashSet::new(),
             storage_summary_checked: false,
@@ -292,7 +299,10 @@ impl CapcoveApp {
                     .clone()
                     .map(|bytes| Arc::new(Image::from_bytes(ImageFormat::Png, bytes)));
                 this.library = Some(library);
-                this.check_storage_summary();
+                if !this.storage_summary_checked {
+                    this.check_storage_summary();
+                    this.check_whats_new(cx);
+                }
                 cx.notify();
                 pending
             });
@@ -385,6 +395,7 @@ impl Render for CapcoveApp {
             .children(self.folder_edit_overlay(window, cx))
             .children(self.tile_menu_overlay(cx))
             .children(self.confirm_delete_overlay(cx))
+            .children(self.whats_new_overlay(cx))
             .children(self.storage_summary_overlay(cx))
     }
 }
