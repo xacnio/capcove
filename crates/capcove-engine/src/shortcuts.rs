@@ -262,7 +262,7 @@ pub fn wheel_action(app: &AppHandle, action: &str, folder: Option<String>) -> Op
             });
         }
         "record_session" | "record_session_live" | "record_session_stream_only" => {
-            let Some(t) = target() else { return None };
+            let t = target()?;
             if action != "record_session" && is_recording(app) {
                 return None;
             }
@@ -281,4 +281,30 @@ pub fn wheel_action(app: &AppHandle, action: &str, folder: Option<String>) -> Op
         _ => {}
     }
     None
+}
+
+/// What the recorder bar records.
+#[derive(Clone, Debug)]
+pub enum Capture {
+    Area { x: i32, y: i32, w: u32, h: u32 },
+    Window { hwnd: u32, title: String, app: String },
+    Monitor,
+}
+
+/// Starts a recorder bar recording; `live` also starts a broadcast and falls
+/// back to a local-only recording when that fails.
+pub fn start_capture(app: &AppHandle, capture: Capture, live: bool) {
+    use crate::recording;
+    spawn_result(app, move |app| async move {
+        let broadcast = if live { recording::try_start_live_broadcast(&app, None).await } else { None };
+        let result = match capture {
+            Capture::Area { x, y, w, h } => recording::start_area_recording_live(&app, x, y, w, h, broadcast).await,
+            // Picked by hand, so its own audio is always captured.
+            Capture::Window { hwnd, title, app: name } => {
+                recording::start_window_recording_live(&app, hwnd, title, name, broadcast, None, true, true).await
+            }
+            Capture::Monitor => recording::start_monitor_recording_live(&app, broadcast, None, true).await,
+        };
+        result.map(drop).map_err(|e| format!("Could not start recording: {e}"))
+    });
 }

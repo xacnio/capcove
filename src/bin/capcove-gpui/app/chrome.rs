@@ -8,7 +8,7 @@ use gpui::{
     IntoElement, ObjectFit, PathBuilder, Pixels, SharedString, Window, WindowControlArea,
 };
 
-use super::{icon, CapcoveApp, View};
+use super::{icon, recorder, CapcoveApp, View};
 use crate::format;
 use crate::theme::*;
 
@@ -41,24 +41,32 @@ impl CapcoveApp {
             .bg(a(STONE_900, 0.6))
             .p(px(2.))
             .children(
-                [("mode-area", "crop-free"), ("mode-window", "window"), ("mode-full", "fullscreen")]
-                    .into_iter()
-                    .map(|(id, name)| {
-                        div()
-                            .id(id)
-                            .group(id)
-                            .size(px(32.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded_full()
-                            .cursor_pointer()
-                            .hover(|s| s.bg(c(STONE_800)))
-                            .child(
-                                icon(name, 17., STONE_500)
-                                    .group_hover(id, |s| s.text_color(c(STONE_200))),
-                            )
-                    }),
+                [
+                    ("mode-area", "crop-free", recorder::Mode::Area),
+                    ("mode-window", "window", recorder::Mode::Window),
+                    ("mode-full", "fullscreen", recorder::Mode::Fullscreen),
+                ]
+                .into_iter()
+                .map(|(id, name, mode)| {
+                    let active = recorder::mode() == Some(mode);
+                    div()
+                        .id(id)
+                        .group(id)
+                        .size(px(32.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .cursor_pointer()
+                        .when(active, |s| s.bg(a(ACCENT_500, 0.15)))
+                        .when(!active, |s| s.hover(|s| s.bg(c(STONE_800))))
+                        .child(if active {
+                            icon(name, 17., ACCENT_400)
+                        } else {
+                            icon(name, 17., STONE_500).group_hover(id, |s| s.text_color(c(STONE_200)))
+                        })
+                        .on_click(move |_, _, cx| recorder::open_mode(mode, cx))
+                }),
             );
 
         let avatar = div()
@@ -161,7 +169,10 @@ impl CapcoveApp {
                     .items_center()
                     .gap(px(8.))
                     .px(px(10.))
-                    .child(round_button("wheel", "donut", 18.))
+                    .child(round_button("wheel", "donut", 18.).on_click(cx.listener(|this, _, _, cx| {
+                        let recent = this.recent_clips();
+                        super::wheel::toggle(recent, cx);
+                    })))
                     .child(modes)
                     .child(
                         div()

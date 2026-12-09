@@ -4,6 +4,7 @@ mod card_menu;
 mod chrome;
 mod desktop;
 mod picker;
+mod recorder;
 mod wheel;
 mod drive_sync;
 mod folder_edit;

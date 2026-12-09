@@ -162,7 +162,7 @@ impl CapcoveApp {
         }
     }
 
-    fn recent_clips(&self) -> Vec<super::wheel::Clip> {
+    pub(super) fn recent_clips(&self) -> Vec<super::wheel::Clip> {
         let Some(library) = &self.library else { return Vec::new() };
         let mut items: Vec<_> = library.items.iter().filter(|item| item.hosted.is_none()).collect();
         items.sort_by_key(|item| std::cmp::Reverse(item.modified_ms));
