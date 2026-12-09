@@ -45,6 +45,8 @@ enum Row<'a> {
     Header { label: String, count: usize, first: bool },
     Cards(Vec<&'a VideoItem>),
     Item(&'a VideoItem),
+    Tiles(std::ops::Range<usize>),
+    TileItem(usize),
 }
 
 impl CapcoveApp {
@@ -58,6 +60,7 @@ impl CapcoveApp {
             .filter(|item| !self.favorites_only || item.favorite)
             .filter(|item| self.tag_filter.as_ref().is_none_or(|tag| item.tags.contains(tag)))
             .filter(|item| needle.is_empty() || item.name.to_lowercase().contains(&needle))
+            .filter(|item| self.view != View::Folders || self.in_location(item))
             .collect();
         items.sort_by(|a, b| self.sort.compare(a, b));
         items
@@ -249,67 +252,6 @@ impl CapcoveApp {
             .into_any_element()
     }
 
-    pub(super) fn breadcrumb(&self) -> AnyElement {
-        let row = div()
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(px(4.))
-            .border_b_1()
-            .border_color(c(STONE_800))
-            .bg(a(STONE_900, 0.2))
-            .px(px(12.))
-            .py(px(8.));
-        let crumb = |name: &'static str, label: SharedString| {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .rounded(px(6.))
-                .px(px(6.))
-                .py(px(4.))
-                .text_size(px(12.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(c(STONE_200))
-                .child(icon(name, 13., ACCENT_400))
-                .child(label)
-        };
-        if self.view != View::Folders {
-            return row.child(crumb("layout-grid", "All Videos".into())).into_any_element();
-        }
-        let nav = |id: &'static str, name: &'static str, enabled: bool| {
-            div()
-                .id(id)
-                .group(id)
-                .size(px(28.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(6.))
-                .when(!enabled, |s| s.opacity(0.3))
-                .when(enabled, |s| s.cursor_pointer().hover(|s| s.bg(c(STONE_800))))
-                .child(icon(name, 16., STONE_400).group_hover(id, |s| s.text_color(c(STONE_200))))
-        };
-        let root = self
-            .library
-            .as_ref()
-            .map(|l| root_display(&l.root))
-            .unwrap_or_default();
-        row.child(nav("nav-back", "chevron-left", false))
-            .child(nav("nav-forward", "chevron-right", false))
-            .child(nav("nav-up", "arrow-up", false))
-            .child(nav("nav-refresh", "refresh", true))
-            .child(div().mx(px(4.)).h(px(20.)).w(px(1.)).bg(c(STONE_800)))
-            .child(
-                div()
-                    .id("crumb-root")
-                    .rounded(px(6.))
-                    .hover(|s| s.bg(c(STONE_800)))
-                    .child(crumb("folder", root.into())),
-            )
-            .into_any_element()
-    }
-
     pub(super) fn grid(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let scroll = div()
             .id("gallery-scroll")
@@ -324,7 +266,8 @@ impl CapcoveApp {
                 .into_any_element();
         }
         let items = self.visible();
-        if items.is_empty() {
+        let tiles = if self.view == View::Folders { self.tiles() } else { Vec::new() };
+        if items.is_empty() && tiles.is_empty() {
             return scroll
                 .child(
                     div()
@@ -366,12 +309,29 @@ impl CapcoveApp {
             }
         }
         let mut rows: Vec<Row> = Vec::new();
+        if !tiles.is_empty() {
+            if mode == ViewMode::List {
+                rows.extend((0..tiles.len()).map(Row::TileItem));
+            } else {
+                rows.push(Row::Header {
+                    label: "FOLDERS".into(),
+                    count: tiles.len(),
+                    first: true,
+                });
+                rows.extend(
+                    (0..tiles.len())
+                        .step_by(cols)
+                        .map(|start| Row::Tiles(start..(start + cols).min(tiles.len()))),
+                );
+            }
+        }
+        let headed = rows.iter().any(|row| matches!(row, Row::Header { .. }));
         for (ix, (label, members)) in groups.into_iter().enumerate() {
             if self.group != Group::None {
                 rows.push(Row::Header {
                     label,
                     count: members.len(),
-                    first: ix == 0,
+                    first: ix == 0 && !headed,
                 });
             }
             if mode == ViewMode::List {
@@ -427,6 +387,15 @@ impl CapcoveApp {
                     let probed = self.probed.get(&item.name);
                     self.list_row(item, probed, has_selection, cx)
                 }
+                Row::Tiles(range) => div()
+                    .flex()
+                    .gap(px(GAP))
+                    .pb(px(GAP))
+                    .children(range.map(|ix| {
+                        self.tile_card(ix, &tiles[ix], card_w, (card_w * 9. / 16.).round(), cx)
+                    }))
+                    .into_any_element(),
+                Row::TileItem(ix) => self.tile_row(ix, &tiles[ix], cx),
             });
         }
         scroll.children(children).into_any_element()
@@ -898,14 +867,4 @@ fn list_header() -> AnyElement {
         .child(cell("Source", Some(64.)))
         .child(div().w(px(32.)).flex_none())
         .into_any_element()
-}
-
-fn root_display(root: &std::path::Path) -> String {
-    let text = root.display().to_string();
-    let home = std::env::var("USERPROFILE").unwrap_or_default();
-    let text = match text.strip_prefix(&home) {
-        Some(rest) if !home.is_empty() => format!("~{rest}"),
-        _ => text,
-    };
-    format!("{}/", text.replace('\\', "/").trim_end_matches('/'))
 }

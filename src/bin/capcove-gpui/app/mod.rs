@@ -1,4 +1,5 @@
 mod chrome;
+mod folders;
 mod gallery;
 mod menus;
 mod options;
@@ -69,8 +70,8 @@ impl ViewMode {
 }
 
 #[derive(Default)]
-struct Probed {
-    image: Option<Arc<RenderImage>>,
+pub(super) struct Probed {
+    pub(super) image: Option<Arc<RenderImage>>,
     duration_secs: Option<f64>,
     resolution: Option<(u32, u32)>,
 }
@@ -88,6 +89,8 @@ pub struct CapcoveApp {
     search_focus: FocusHandle,
     menu: Option<Menu>,
     menu_closed: Option<(Menu, Instant)>,
+    nav: Vec<folders::Location>,
+    nav_index: usize,
     selected: HashSet<String>,
     probed: HashMap<String, Probed>,
     logo: Arc<Image>,
@@ -111,6 +114,8 @@ impl CapcoveApp {
             search_focus: cx.focus_handle(),
             menu: None,
             menu_closed: None,
+            nav: vec![folders::Location::default()],
+            nav_index: 0,
             selected: HashSet::new(),
             probed: HashMap::new(),
             logo: Arc::new(Image::from_bytes(
@@ -126,25 +131,23 @@ impl CapcoveApp {
     fn load(cx: &mut Context<Self>) -> Task<()> {
         cx.spawn(async move |this, cx| {
             let library = cx.background_spawn(async { library::load() }).await;
-            let pending: Vec<(String, PathBuf, bool)> = library
-                .items
-                .iter()
-                .filter(|item| item.thumb.is_none() || item.duration_secs.is_none())
-                .map(|item| (item.name.clone(), item.path.clone(), item.thumb.is_none()))
-                .collect();
-            let alive = this
-                .update(cx, |this, cx| {
-                    this.avatar = library
-                        .profile_photo
-                        .clone()
-                        .map(|bytes| Arc::new(Image::from_bytes(ImageFormat::Png, bytes)));
-                    this.library = Some(library);
-                    cx.notify();
-                })
-                .is_ok();
-            if !alive {
-                return;
-            }
+            let pending = this.update(cx, |this, cx| {
+                let pending: Vec<(String, PathBuf, bool)> = library
+                    .items
+                    .iter()
+                    .filter(|item| item.thumb.is_none() || item.duration_secs.is_none())
+                    .filter(|item| !this.probed.contains_key(&item.name))
+                    .map(|item| (item.name.clone(), item.path.clone(), item.thumb.is_none()))
+                    .collect();
+                this.avatar = library
+                    .profile_photo
+                    .clone()
+                    .map(|bytes| Arc::new(Image::from_bytes(ImageFormat::Png, bytes)));
+                this.library = Some(library);
+                cx.notify();
+                pending
+            });
+            let Ok(pending) = pending else { return };
             for (name, path, want_image) in pending {
                 let Ok(probe) = cx
                     .background_spawn(async move { thumbs::probe(&path, want_image) })
@@ -197,7 +200,7 @@ impl Render for CapcoveApp {
                 .flex()
                 .flex_col()
                 .child(self.toolbar(window, cx))
-                .child(self.breadcrumb())
+                .child(self.breadcrumb(cx))
                 .child(self.grid(window, cx))
                 .into_any_element(),
         };

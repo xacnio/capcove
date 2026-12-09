@@ -1,6 +1,5 @@
 //! Read-only view of the Tauri app's recordings, metadata and caches.
 
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
@@ -21,6 +20,7 @@ pub struct VideoItem {
     pub app: Option<String>,
     pub app_icon: Option<PathBuf>,
     pub folder: Option<String>,
+    pub folder_id: Option<String>,
     pub kind: Kind,
     pub favorite: bool,
     pub youtube_id: Option<String>,
@@ -28,6 +28,12 @@ pub struct VideoItem {
     pub duration_secs: Option<f64>,
     pub resolution: Option<(u32, u32)>,
     pub tags: Vec<String>,
+}
+
+pub struct RecordingFolder {
+    pub id: String,
+    pub name: String,
+    pub game: Option<String>,
 }
 
 pub struct Tag {
@@ -45,6 +51,7 @@ impl VideoItem {
 pub struct Library {
     pub root: PathBuf,
     pub items: Vec<VideoItem>,
+    pub folders: Vec<RecordingFolder>,
     pub tags: Vec<Tag>,
     pub storage_limit_bytes: Option<u64>,
     pub profile_photo: Option<Vec<u8>>,
@@ -92,14 +99,30 @@ fn recordings_root(settings: &Value) -> PathBuf {
     }
 }
 
-fn folder_names(settings: &Value) -> HashSet<String> {
+fn recording_folders(settings: &Value) -> Vec<RecordingFolder> {
     find_key(settings, "recording_folders")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter_map(|folder| folder.get("name").and_then(Value::as_str))
-        .map(str::to_lowercase)
+        .filter_map(|folder| {
+            Some(RecordingFolder {
+                id: folder.get("id")?.as_str()?.to_string(),
+                name: folder.get("name")?.as_str()?.to_string(),
+                game: folder.get("game").and_then(Value::as_str).map(str::to_string),
+            })
+        })
         .collect()
+}
+
+/// A game-scoped folder wins over a global one with the same name.
+fn find_folder<'a>(
+    folders: &'a [RecordingFolder],
+    name: &str,
+    game: Option<&str>,
+) -> Option<&'a RecordingFolder> {
+    let matches = |f: &&RecordingFolder| f.name.eq_ignore_ascii_case(name);
+    game.and_then(|g| folders.iter().filter(matches).find(|f| f.game.as_deref() == Some(g)))
+        .or_else(|| folders.iter().filter(matches).find(|f| f.game.is_none()))
 }
 
 fn is_video(path: &Path) -> bool {
@@ -189,7 +212,7 @@ pub fn load() -> Library {
         .map(|d| read_json(&d.config.join("metadata.json")))
         .unwrap_or(Value::Null);
     let root = recordings_root(&settings);
-    let folders = folder_names(&settings);
+    let folders = recording_folders(&settings);
 
     let mut files = Vec::new();
     collect(&root, "", 0, &mut files);
@@ -201,14 +224,15 @@ pub fn load() -> Library {
             let text = |key: &str| meta.and_then(|m| m.get(key)).and_then(Value::as_str);
             let segments: Vec<&str> = name.split('/').collect();
             let (app, folder) = match segments.as_slice() {
-                [game, folder, _] => (Some(game.to_string()), Some(folder.to_string())),
-                [first, _] if folders.contains(&first.to_lowercase()) => {
-                    (text("app").map(str::to_string), Some(first.to_string()))
-                }
-                [first, _] => (Some(first.to_string()), None),
-                _ => (text("app").map(str::to_string), None),
+                [game, folder, _] => (Some(game.to_string()), find_folder(&folders, folder, Some(game))),
+                [first, _] => match find_folder(&folders, first, None) {
+                    Some(folder) => (None, Some(folder)),
+                    None => (Some(first.to_string()), None),
+                },
+                _ => (None, None),
             };
-            let folder = folder.filter(|f| folders.contains(&f.to_lowercase()));
+            let folder_id = folder.map(|f| f.id.clone());
+            let folder = folder.map(|f| f.name.clone());
             let app_icon = app.as_ref().zip(dirs.as_ref()).and_then(|(app, d)| {
                 let icon = d.config.join("icon_cache").join(format!("{}.png", icon_key(app)));
                 icon.is_file().then_some(icon)
@@ -231,6 +255,7 @@ pub fn load() -> Library {
             });
             VideoItem {
                 path,
+                folder_id,
                 modified_ms,
                 size: fs_meta.len(),
                 app,
@@ -292,6 +317,7 @@ pub fn load() -> Library {
     Library {
         root,
         items,
+        folders,
         tags,
         storage_limit_bytes,
         profile_photo,
