@@ -1,7 +1,7 @@
 <div align="center">
-  <img src="src-tauri/icons/128x128.png" alt="Capcove" width="100" height="100">
+  <img src="assets/app/128x128.png" alt="Capcove" width="100" height="100">
   <h1>Capcove</h1>
-  <p>Screen &amp; game recorder with Instant Replay, YouTube live streaming, and automatic Google Drive sync, built with Tauri 2 + React</p>
+  <p>Screen &amp; game recorder with Instant Replay, YouTube live streaming, and automatic Google Drive sync, built as a native Rust app with GPUI</p>
 
   [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
   [![Version](https://img.shields.io/badge/version-1.1.2-blue)](https://github.com/xacnio/capcove/releases)
@@ -112,29 +112,32 @@ Or get it from the Microsoft Store:
 ```bash
 git clone https://github.com/xacnio/capcove
 cd capcove
-npm install
 ```
 
 ffmpeg/ffprobe aren't committed to the repo (~137MB each, over GitHub's
 100MB per-file push limit) — CI fetches a pinned [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds)
-release instead (see `.github/workflows/release.yml`), and building locally
+release instead (see `.github/workflows/build.yml`), and building locally
 needs the same one-time step:
 
 ```powershell
 .\scripts\fetch-ffmpeg.ps1          # or -Arch arm64
 ```
 
-It downloads the same pinned build CI uses into `src-tauri/binaries/`,
-verifying it against the hashes in `src-tauri/src/integrity.rs` along the
+It downloads the same pinned build CI uses into `packaging/binaries/`,
+verifying it against the hashes in `crates/capcove-engine/src/integrity.rs` along the
 way — the app hash-checks these again at runtime and refuses to run them if
 they don't match, so update both places together if you ever swap builds.
 
 ```bash
-npm run tauri dev    # development
-npm run tauri build  # installer package (NSIS/MSI)
+cargo run --features gpui-preview --bin capcove                    # development
+cargo build --release --features gpui-preview --bin capcove
+python packaging/package.py --bundles nsis,msi                     # installer package (NSIS/MSI)
 ```
 
-Requires [Rust](https://rustup.rs/), [Node.js](https://nodejs.org/), and platform-specific deps for Tauri — see [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
+Requires [Rust](https://rustup.rs/). Packaging also needs [Node.js](https://nodejs.org/) (for `npx`) and
+Python; the Tauri CLI is used only to build the installers. Signing the update
+artifacts needs `TAURI_SIGNING_PRIVATE_KEY`; without it, add
+`--config '{"bundle":{"createUpdaterArtifacts":false}}'`.
 
 ## Using your own Google Cloud OAuth client (optional)
 
@@ -197,14 +200,11 @@ Capcove integrates with third-party services — Google Drive and YouTube for cl
 
 | Project | Description | License |
 | :--- | :--- | :--- |
-| [Tauri](https://tauri.app) | Lightweight desktop app framework | MIT / Apache-2.0 |
-| [React](https://react.dev) | UI library | MIT |
-| [Tailwind CSS](https://tailwindcss.com) | Utility-first CSS framework | MIT |
-| [Vite](https://vitejs.dev) | Frontend build tool | MIT |
-| [react-icons](https://react-icons.github.io/react-icons) | Icon components | MIT |
-| [TanStack Virtual](https://tanstack.com/virtual) | Virtualized lists/grids | MIT |
-| [marked](https://marked.js.org) | Markdown rendering (update/changelog dialogs) | MIT |
-| [Manrope](https://manropefont.com) | UI font | OFL-1.1 |
+| [GPUI](https://www.gpui.rs) | GPU-accelerated native UI framework | Apache-2.0 |
+| [tray-icon](https://github.com/tauri-apps/tray-icon) | System tray icon and menu | MIT / Apache-2.0 |
+| [global-hotkey](https://github.com/tauri-apps/global-hotkey) | Global keyboard shortcuts | MIT / Apache-2.0 |
+| [Tauri CLI](https://tauri.app) | Installer and update packaging (build time only) | MIT / Apache-2.0 |
+| [minisign-verify](https://github.com/jedisct1/rust-minisign-verify) | Update signature checks | MIT |
 | [Tokio](https://tokio.rs) | Async runtime | MIT |
 | [reqwest](https://github.com/seanmonstar/reqwest) | HTTP client | MIT / Apache-2.0 |
 | [windows-rs](https://github.com/microsoft/windows-rs) | Win32 API bindings | MIT / Apache-2.0 |
