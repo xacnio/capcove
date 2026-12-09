@@ -7,9 +7,10 @@ repository = "https://github.com/xacnio/capcove"
 publish = false
 
 [features]
-gpui-preview = ["dep:gpui", "dep:image", "dep:serde", "dep:serde_json", "dep:chrono", "dep:ureq"]
+gpui-preview = ["dep:capcove-engine", "dep:gpui", "dep:image", "dep:serde", "dep:serde_json", "dep:chrono", "dep:ureq"]
 
 [target.'cfg(windows)'.dependencies]
+capcove-engine = { path = "crates/capcove-engine", optional = true }
 anyhow = "1"
 gpui = { version = "=0.2.2", default-features = false, features = ["windows-manifest"], optional = true }
 image = { version = "0.25", default-features = false, features = ["png"], optional = true }
