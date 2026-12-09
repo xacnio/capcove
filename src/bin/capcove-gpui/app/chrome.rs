@@ -158,6 +158,14 @@ impl CapcoveApp {
             )
             .child(
                 div()
+                    .h_full()
+                    .py(px(6.))
+                    .flex()
+                    .gap(px(8.))
+                    .children(self.session_badges(cx)),
+            )
+            .child(
+                div()
                     .id("titlebar-drag")
                     .flex_1()
                     .h_full()

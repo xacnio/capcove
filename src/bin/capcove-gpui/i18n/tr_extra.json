@@ -52,5 +52,10 @@
  "Screen frozen — select area · Middle mouse for live · Esc to cancel": "Ekran donduruldu — alan seçin · Orta tuş ile canlı moda geç · İptal için Esc",
  "Live screen — select area · Esc to cancel": "Canlı ekran — alan seçin · İptal için Esc",
  "Format": "Format",
- "Folder: {}": "Klasör: {}"
+ "Folder: {}": "Klasör: {}",
+ "Capcove closed unexpectedly while recording \"{}\" — it couldn't be fully repaired and may not play correctly.": "Capcove \"{}\" kaydedilirken beklenmedik şekilde kapandı — dosya tam olarak onarılamadı ve düzgün oynatılamayabilir.",
+ "Capcove closed unexpectedly during a recording. \"{}\" had no valid index left after the crash, but it was repaired and is back in your library.": "Capcove bir kayıt sırasında beklenmedik şekilde kapandı. \"{}\" çökme sonrası geçerli bir index'e sahip değildi, ama onarıldı ve kütüphanenize geri eklendi.",
+ "Capcove closed unexpectedly during a recording. \"{}\" is safe and already back in your library — its container survives a crash by design.": "Capcove bir kayıt sırasında beklenmedik şekilde kapandı. \"{}\" güvende ve kütüphanenize zaten geri eklendi — bu dosyanın formatı çökmelere karşı zaten dayanıklı.",
+ "Capcove closed unexpectedly while the replay buffer was running. There are still {} buffered segments on disk — recover it as a clip, or discard it.": "Capcove, anlık tekrar arabelleği çalışırken beklenmedik şekilde kapandı. Diskte hâlâ {} arabellek parçası duruyor — bunu bir klip olarak kurtarabilir ya da silebilirsiniz.",
+ "{} just closed. Do you want to save the buffered footage as a clip, or discard it?": "{} kapandı. Arabellekteki görüntüyü klip olarak kaydetmek mi istersin, yoksa silinsin mi?"
 }

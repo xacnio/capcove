@@ -5,6 +5,7 @@ mod chrome;
 mod desktop;
 mod picker;
 mod recorder;
+mod session;
 mod wheel;
 mod drive_sync;
 mod folder_edit;
@@ -193,6 +194,10 @@ pub struct CapcoveApp {
     toast: Option<(SharedString, Instant, bool)>,
     _drive_thumbs: Task<()>,
     storage_summary_checked: bool,
+    live: session::Live,
+    prompt: Option<session::Prompt>,
+    prompt_state: session::PromptState,
+    _sessions: Option<Task<()>>,
     game_detail: Option<String>,
     game_detail_focus: FocusHandle,
     new_game: Option<game_detail::NewGame>,
@@ -308,6 +313,10 @@ impl CapcoveApp {
             toast: None,
             _drive_thumbs: Self::retry_drive_thumbs(cx),
             storage_summary_checked: false,
+            live: Default::default(),
+            prompt: None,
+            prompt_state: Default::default(),
+            _sessions: Self::watch_sessions(cx),
             game_detail: None,
             game_detail_focus: cx.focus_handle(),
             new_game: None,
@@ -583,6 +592,7 @@ impl Render for CapcoveApp {
             .children(self.onboarding_overlay(window, cx))
             .children(self.legal_doc_overlay(cx))
             .children(self.storage_summary_overlay(cx))
+            .children(self.prompt_overlay(cx))
             .children(self.legal_update_overlay(cx))
             .children(self.transfer_panel_overlay(cx))
             .children(self.toast_overlay())
