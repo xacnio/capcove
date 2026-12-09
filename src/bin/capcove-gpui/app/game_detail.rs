@@ -436,7 +436,8 @@ impl CapcoveApp {
                                 )
                             }),
                     )
-                    .when_some(played, |s, text| {
+                    .when(self.is_playing(&game.name), |s| s.child(super::settings_games::playing_now(11.).mt(px(2.))))
+                    .when_some(played.filter(|_| !self.is_playing(&game.name)), |s, text| {
                         s.child(div().mt(px(2.)).text_size(px(11.)).text_color(a(ACCENT_400, 0.7)).child(text))
                     }),
             )

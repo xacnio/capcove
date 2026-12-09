@@ -49,6 +49,19 @@ fn placeholder(size: f32, glyph: f32) -> Div {
         .child(icon("sports-esports", glyph, STONE_600))
 }
 
+/// Green "Playing now" line.
+pub(super) fn playing_now(size: f32) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .text_size(px(size))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(c(EMERALD_400))
+        .child(div().size(px(6.)).flex_none().rounded_full().bg(c(EMERALD_400)))
+        .child(t("Playing now"))
+}
+
 fn matches(game: &Game, needle: &str) -> bool {
     needle.is_empty()
         || game.name.to_lowercase().contains(needle)
@@ -226,6 +239,7 @@ impl CapcoveApp {
             },
         };
         let subtitle = game.last_played.map(|secs| tf("played {}", &[&crate::format::relative(secs * 1000)]));
+        let playing = self.is_playing(&game.name);
         div()
             .id(SharedString::from(format!("{list}-{}", game.name)))
             .w_full()
@@ -272,7 +286,11 @@ impl CapcoveApp {
                                 )
                             }),
                     )
-                    .when_some(subtitle, |s, text| s.child(div().text_size(px(11.)).text_color(a(ACCENT_400, 0.7)).child(text))),
+                    .map(|s| match subtitle {
+                        _ if playing => s.child(playing_now(11.)),
+                        Some(text) => s.child(div().text_size(px(11.)).text_color(a(ACCENT_400, 0.7)).child(text)),
+                        None => s,
+                    }),
             )
             .child(self.game_switch(SharedString::from(format!("{list}-toggle-{}", game.name)), game, cx))
             .child(icon("chevron-right", 16., STONE_600))
@@ -312,6 +330,19 @@ impl CapcoveApp {
                     .overflow_hidden()
                     .when(!game.enabled, |s| s.opacity(0.5))
                     .child(div().absolute().inset_0().child(poster))
+                    .when(self.is_playing(&game.name), |s| {
+                        s.child(
+                            div()
+                                .absolute()
+                                .left(px(6.))
+                                .bottom(px(6.))
+                                .rounded(px(4.))
+                                .bg(a(BLACK, 0.75))
+                                .px(px(6.))
+                                .py(px(3.))
+                                .child(playing_now(9.)),
+                        )
+                    })
                     .when(game.custom, |s| {
                         s.child(
                             div()
@@ -509,11 +540,17 @@ impl CapcoveApp {
         };
 
         let mut mine: Vec<usize> = (0..rows.len()).filter(|&ix| rows[ix].custom || rows[ix].last_played.is_some()).collect();
-        mine.sort_by_key(|&ix| std::cmp::Reverse(rows[ix].last_played.unwrap_or(0)));
+        mine.sort_by_key(|&ix| (!self.is_playing(&rows[ix].name), std::cmp::Reverse(rows[ix].last_played.unwrap_or(0))));
         let my_rows: Vec<AnyElement> = mine.iter().map(|&ix| self.game_row(&rows[ix], "mine", cx)).collect();
 
         let needle = self.games_search.trim().to_lowercase();
-        let matching: Rc<Vec<usize>> = Rc::new((0..rows.len()).filter(|&ix| matches(&rows[ix], &needle)).collect());
+        let mut matching: Vec<usize> = (0..rows.len()).filter(|&ix| matches(&rows[ix], &needle)).collect();
+        // The game being played comes first.
+        if let Some(at) = matching.iter().position(|&ix| self.is_playing(&rows[ix].name)) {
+            let ix = matching.remove(at);
+            matching.insert(0, ix);
+        }
+        let matching = Rc::new(matching);
         let count = matching.len();
         let list = if count == 0 {
             div()

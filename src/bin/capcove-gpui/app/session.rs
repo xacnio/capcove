@@ -22,6 +22,8 @@ pub(super) struct Live {
     recording: Option<RecordingSession>,
     paused: bool,
     buffer: Option<ReplayBufferStatus>,
+    /// The detected game, if one is running.
+    pub(super) playing: Option<String>,
     /// Latest frame and file size the writer reported for the running recording.
     thumb: Option<Arc<gpui::Image>>,
     bytes: Option<u64>,
@@ -76,6 +78,7 @@ impl CapcoveApp {
                 recording: engine.state::<Arc<RecordingManager>>().current_session(),
                 paused: engine.state::<Arc<RecordingManager>>().is_paused(),
                 buffer: Some(engine.state::<Arc<ReplayBufferManager>>().status()).filter(|s| s.running),
+                playing: engine.state::<Arc<capcove_engine::games_db::GamesDb>>().current_game(),
                 ..Default::default()
             };
             let alive = this.update(cx, |this, cx| {
@@ -88,7 +91,7 @@ impl CapcoveApp {
                     }
                 }
                 // Redraw only while a badge is showing or one comes or goes.
-                changed |= this.live.active() || live.active();
+                changed |= this.live.active() || live.active() || this.live.playing != live.playing;
                 let same = this.live.recording.as_ref().map(|s| &s.id) == live.recording.as_ref().map(|s| &s.id);
                 let (thumb, bytes) = if same { (this.live.thumb.take(), this.live.bytes) } else { (None, None) };
                 this.live = Live { thumb, bytes, ..live };
@@ -239,6 +242,10 @@ impl CapcoveApp {
                 )
                 .into_any_element(),
         )
+    }
+
+    pub(super) fn is_playing(&self, game: &str) -> bool {
+        self.live.playing.as_deref().is_some_and(|playing| playing.eq_ignore_ascii_case(game))
     }
 
     pub(super) fn session_badges(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
