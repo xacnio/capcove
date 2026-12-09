@@ -10,6 +10,7 @@ use gpui::{
 };
 use serde_json::Value;
 
+use super::legal_doc::LegalDoc;
 use super::{icon, menus::edit_text, CapcoveApp};
 use crate::theme::*;
 
@@ -765,7 +766,7 @@ impl CapcoveApp {
             .cursor_pointer()
             .hover(|s| s.text_color(c(STONE_100)))
             .child("MIT")
-            .on_click(cx.listener(|_, _, _, cx| cx.open_url(&format!("{REPO}/blob/master/LICENSE"))))
+            .on_click(cx.listener(|this, _, window, cx| this.open_legal_doc(LegalDoc::License, window, cx)))
             .into_any_element();
         let facts = panel()
             .child(info_row("Developer", value("Alperen Çetin (xacnio)"), false))
@@ -865,8 +866,12 @@ impl CapcoveApp {
                     .w_full()
                     .flex()
                     .gap(px(8.))
-                    .child(link("terms", None, "Terms of Service", "https://xacnio.github.io/capcove/terms"))
-                    .child(link("privacy", None, "Privacy Policy", "https://xacnio.github.io/capcove/privacy")),
+                    .child(outline_button("terms", None, "Terms of Service").on_click(cx.listener(|this, _, window, cx| {
+                        this.open_legal_doc(LegalDoc::Terms, window, cx)
+                    })))
+                    .child(outline_button("privacy", None, "Privacy Policy").on_click(cx.listener(|this, _, window, cx| {
+                        this.open_legal_doc(LegalDoc::Privacy, window, cx)
+                    }))),
             )
             .child(
                 div()

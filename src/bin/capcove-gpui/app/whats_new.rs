@@ -25,7 +25,7 @@ impl WhatsNew {
     }
 }
 
-fn rich(id: ElementId, inline: &Inline) -> AnyElement {
+pub(super) fn rich(id: ElementId, inline: &Inline) -> AnyElement {
     let mut highlights: Vec<_> = inline
         .bold
         .iter()

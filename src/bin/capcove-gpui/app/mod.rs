@@ -5,6 +5,7 @@ mod chrome;
 mod folder_edit;
 mod folders;
 mod gallery;
+mod legal_doc;
 mod game_detail;
 mod menus;
 mod options;
@@ -160,6 +161,8 @@ pub struct CapcoveApp {
     youtube_upload: Option<youtube_upload::YoutubeUpload>,
     advanced_export: Option<advanced_export::AdvancedExport>,
     advanced_export_focus: FocusHandle,
+    legal_doc: Option<legal_doc::LegalDoc>,
+    legal_doc_focus: FocusHandle,
     _advanced_export: Task<()>,
     whats_new_task: Task<()>,
     release_history_loading: bool,
@@ -259,6 +262,8 @@ impl CapcoveApp {
             youtube_upload: None,
             advanced_export: None,
             advanced_export_focus: cx.focus_handle(),
+            legal_doc: None,
+            legal_doc_focus: cx.focus_handle(),
             _advanced_export: Task::ready(()),
             whats_new_task: Task::ready(()),
             release_history_loading: false,
@@ -408,6 +413,7 @@ impl Render for CapcoveApp {
             .children(self.youtube_upload_overlay(window, cx))
             .children(self.advanced_export_overlay(cx))
             .children(self.whats_new_overlay(cx))
+            .children(self.legal_doc_overlay(cx))
             .children(self.storage_summary_overlay(cx))
     }
 }
