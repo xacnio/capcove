@@ -459,14 +459,21 @@ impl CapcoveApp {
         let drive_only = item.hosted == Some(Hosted::Drive);
         let transfer = self.transfers.get(&item.name).map(|t| (t.direction, t.fraction()));
 
+        let hover_name = item.name.clone();
+        let preview = self.preview_frame(&item.name);
         let thumb = div()
+            .id(SharedString::from(format!("thumb-{}", item.name)))
             .relative()
             .w_full()
             .h(px(thumb_h))
             .bg(c(STONE_950))
             .rounded_t(px(12.))
             .overflow_hidden()
+            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| this.hover_card(&hover_name, *hovered, cx)))
             .child(thumbnail(item, probed_image, Corners::Top(12.)))
+            .children(preview.map(|frame| {
+                img(frame).absolute().inset_0().size_full().object_fit(ObjectFit::Cover).rounded_t(px(12.))
+            }))
             .child(
                 div()
                     .absolute()

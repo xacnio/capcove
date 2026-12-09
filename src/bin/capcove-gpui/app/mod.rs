@@ -12,6 +12,7 @@ mod drive_sync;
 mod folder_edit;
 mod folders;
 mod gallery;
+mod hover_preview;
 mod legal_doc;
 mod game_detail;
 mod menus;
@@ -225,6 +226,8 @@ pub struct CapcoveApp {
     player: Option<gpui::Entity<player_view::PlayerView>>,
     /// Opened once the window is up again.
     pending_play: Option<String>,
+    hover_preview: Option<hover_preview::HoverPreview>,
+    retired_previews: Vec<Arc<gpui::RenderImage>>,
     player_volume: f32,
     player_muted: bool,
     _load: Task<()>,
@@ -346,6 +349,8 @@ impl CapcoveApp {
                 .map(|bytes| Arc::new(Image::from_bytes(ImageFormat::Svg, bytes.to_vec()))),
             player: None,
             pending_play: None,
+            hover_preview: None,
+            retired_previews: Vec::new(),
             player_volume: 1.,
             player_muted: false,
             _load: Self::load(cx),
@@ -362,6 +367,8 @@ impl CapcoveApp {
     /// Drops what only the window needs; the tray keeps the library.
     fn window_closed(&mut self) {
         self.player = None;
+        self.hover_preview = None;
+        self.retired_previews.clear();
         self.probed = HashMap::new();
         self.game_art = HashMap::new();
         self.games = None;
@@ -600,6 +607,7 @@ pub(crate) fn icon(name: &str, size: f32, color: u32) -> Svg {
 
 impl Render for CapcoveApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.drop_retired_previews(window);
         if let Some(name) = self.pending_play.take() {
             self.open_player(&name, window, cx);
         }
