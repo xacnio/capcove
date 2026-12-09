@@ -5,6 +5,7 @@ mod gallery;
 mod menus;
 mod options;
 mod player_view;
+mod quality_wizard;
 mod settings;
 mod settings_alerts;
 mod settings_audio;
@@ -130,6 +131,10 @@ pub struct CapcoveApp {
     size_calc: Option<size_calculator::SizeCalculator>,
     size_calc_focus: FocusHandle,
     size_calc_minutes_focus: FocusHandle,
+    wizard: Option<quality_wizard::QualityWizard>,
+    wizard_focus: FocusHandle,
+    encoders: Option<&'static [&'static str]>,
+    _encoder_probe: Task<()>,
     audio_outputs: Vec<crate::audio_devices::Device>,
     audio_inputs: Vec<crate::audio_devices::Device>,
     audio_loaded: bool,
@@ -195,6 +200,10 @@ impl CapcoveApp {
             size_calc: None,
             size_calc_focus: cx.focus_handle(),
             size_calc_minutes_focus: cx.focus_handle(),
+            wizard: None,
+            wizard_focus: cx.focus_handle(),
+            encoders: None,
+            _encoder_probe: Task::ready(()),
             audio_outputs: Vec::new(),
             audio_inputs: Vec::new(),
             audio_loaded: false,
@@ -314,5 +323,6 @@ impl Render for CapcoveApp {
             .children(self.card_menu_overlay(cx))
             .children(self.details_overlay(cx))
             .children(self.size_calculator_overlay(window, cx))
+            .children(self.quality_wizard_overlay(cx))
     }
 }
