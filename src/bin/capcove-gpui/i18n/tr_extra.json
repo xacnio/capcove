@@ -1,1 +1,19 @@
-{}
+{
+ "\"{}\" will be deleted from {}. Are you sure?": "\"{}\" {} silinecek. Emin misin?",
+ "No limit": "Limit yok",
+ "No recordings yet.": "Henüz kayıt yok.",
+ "Ultra": "Ultra",
+ "Unknown date": "Bilinmeyen tarih",
+ "YouTube Live": "YouTube Canlı",
+ "played {}": "{} oynandı",
+ "{} clip": "{} klip",
+ "{} clips": "{} klip",
+ "{} file could not be deleted": "{} dosya silinemedi",
+ "{} files could not be deleted": "{} dosya silinemedi",
+ "{} item": "{} öge",
+ "{} items": "{} öge",
+ "{} items will be deleted from {}. Are you sure?": "{} öge {} silinecek. Emin misiniz?",
+ "{} selected": "{} öğe seçildi",
+ "{} video": "{} video",
+ "{} videos": "{} video"
+}

@@ -136,10 +136,10 @@ impl CapcoveApp {
             .bg(a(STONE_950, 0.6))
             .text_color(c(STONE_500))
             .font_weight(FontWeight::MEDIUM)
-            .child(cell("Resolution / Frame Rate".into(), true))
+            .child(cell(t("Resolution / Frame Rate").into(), true))
             .child(cell("AV1/HEVC min".into(), false))
-            .child(cell("AV1/HEVC max".into(), false))
-            .child(cell("H.264 recommended".into(), false));
+            .child(cell(t("AV1/HEVC max").into(), false))
+            .child(cell(t("H.264 recommended").into(), false));
         let rows = BITRATE_TABLE.iter().enumerate().map(|(ix, &(res, min, max, h264))| {
             div()
                 .flex()
@@ -186,7 +186,7 @@ impl CapcoveApp {
             .text_color(a(0xbae6fd, 0.9))
             .child(div().mt(px(2.)).child(icon("info-outline", 15., 0x38bdf8)))
             .child(div().flex_1().min_w(px(0.)).child(
-                "Streaming also saves a full local recording of the same session, at your normal recording settings — everything below only caps the separate feed sent to YouTube.",
+                t("Streaming also saves a full local recording of the same session, at your normal recording settings — everything below only caps the separate feed sent to YouTube."),
             ))
             .into_any_element();
 
@@ -194,15 +194,15 @@ impl CapcoveApp {
             notice,
             self.title_template_field(window, cx),
             row(
-                "Visibility",
-                Some("Applies to every broadcast this creates, whether started from the wheel or Full Session."),
+                t("Visibility"),
+                Some(t("Applies to every broadcast this creates, whether started from the wheel or Full Session.")),
                 vec![self.yt_select(
                     "privacy",
                     Value::from("private"),
                     [
-                        ("private", "Private — only you"),
-                        ("unlisted", "Unlisted — anyone with the link"),
-                        ("public", "Public — listed on your channel"),
+                        ("private", t("Private — only you")),
+                        ("unlisted", t("Unlisted — anyone with the link")),
+                        ("public", t("Public — listed on your channel")),
                     ]
                     .map(|(v, l)| (l.to_owned(), Value::from(v)))
                     .into(),
@@ -210,8 +210,8 @@ impl CapcoveApp {
                 )],
             ),
             row(
-                "Max stream resolution",
-                Some("Caps only the live feed — your local recording still uses the resolution set above."),
+                t("Max stream resolution"),
+                Some(t("Caps only the live feed — your local recording still uses the resolution set above.")),
                 vec![self.yt_select(
                     "max_resolution",
                     Value::from("p1080"),
@@ -220,8 +220,8 @@ impl CapcoveApp {
                 )],
             ),
             row(
-                "Max stream bitrate",
-                Some("Caps only the live feed. YouTube's ingest enforces its own ceiling per resolution (e.g. ~10 Mbps at 1080p60 for AV1/HEVC) — going over it doesn't improve quality, it makes the broadcast stutter or freeze."),
+                t("Max stream bitrate"),
+                Some(t("Caps only the live feed. YouTube's ingest enforces its own ceiling per resolution (e.g. ~10 Mbps at 1080p60 for AV1/HEVC) — going over it doesn't improve quality, it makes the broadcast stutter or freeze.")),
                 vec![self.yt_select(
                     "max_bitrate_kbps",
                     Value::from(8000),
@@ -232,8 +232,8 @@ impl CapcoveApp {
                 )],
             ),
             row(
-                "Max stream framerate",
-                Some("Caps only the live feed — your local recording still uses the fps set above. YouTube's ingest tops out at 60."),
+                t("Max stream framerate"),
+                Some(t("Caps only the live feed — your local recording still uses the fps set above. YouTube's ingest tops out at 60.")),
                 vec![self.yt_select(
                     "max_fps",
                     Value::from(60),
@@ -262,8 +262,8 @@ impl CapcoveApp {
         if open {
             let inner = vec![
                 row(
-                    "Keyframe interval",
-                    Some("How often the live feed forces a keyframe. YouTube recommends 2 seconds and warns against going past 4."),
+                    t("Keyframe interval"),
+                    Some(t("How often the live feed forces a keyframe. YouTube recommends 2 seconds and warns against going past 4.")),
                     vec![self.yt_select(
                         "keyframe_interval_secs",
                         Value::from(2),
@@ -272,7 +272,7 @@ impl CapcoveApp {
                     )],
                 ),
                 row(
-                    "CBR buffer",
+                    t("CBR buffer"),
                     Some("A real trade-off, not a free parameter: this app always sets one (CBR only means anything with a bucket size to define \"constant\" against — most encoders drift into VBR-like behavior without one). Bigger smooths quality through complex scenes but can add up to that many seconds of encode-side latency; smaller is lower-latency but flattens quality harder in action-heavy moments. 1s leans toward low latency, matching the \"ultraLow\" preference this app already requests from YouTube."),
                     vec![self.yt_select(
                         "cbr_buffer_secs",
@@ -282,8 +282,8 @@ impl CapcoveApp {
                     )],
                 ),
                 row(
-                    "Stream audio codec",
-                    Some("YouTube's ingest only lists AAC or MP3 — never Opus/FLAC, even if that's what your local recording uses."),
+                    t("Stream audio codec"),
+                    Some(t("YouTube's ingest only lists AAC or MP3 — never Opus/FLAC, even if that's what your local recording uses.")),
                     vec![self.yt_select(
                         "audio_codec",
                         Value::from("aac"),
@@ -292,8 +292,8 @@ impl CapcoveApp {
                     )],
                 ),
                 row(
-                    "Stream audio sample rate",
-                    Some("44.1 kHz is YouTube's recommendation for stereo; 48 kHz also works and is what most sources already capture at."),
+                    t("Stream audio sample rate"),
+                    Some(t("44.1 kHz is YouTube's recommendation for stereo; 48 kHz also works and is what most sources already capture at.")),
                     vec![self.yt_select(
                         "audio_sample_rate",
                         Value::from(48000),
@@ -330,6 +330,6 @@ impl CapcoveApp {
             })));
         }
         rows.push(advanced.into_any_element());
-        vec![card(Some("YouTube Streaming"), rows).into_any_element()]
+        vec![card(Some(t("YouTube Streaming")), rows).into_any_element()]
     }
 }

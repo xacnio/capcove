@@ -335,7 +335,7 @@ impl CapcoveApp {
         let devices = self.devices_for(kind);
         let default_label = match devices.iter().find(|d| d.is_default) {
             Some(device) => format!("Default device ({})", device.label),
-            None => "Default device".to_owned(),
+            None => t("Default device").to_owned(),
         };
         let current = if current_id.is_empty() {
             default_label.clone()
@@ -603,7 +603,7 @@ impl CapcoveApp {
             .text_color(c(STONE_300))
             .cursor_pointer()
             .hover(|s| s.bg(c(STONE_700)))
-            .child(if self.audio_loaded { "Refresh" } else { "…" })
+            .child(if self.audio_loaded { t("Refresh") } else { "…" })
             .on_click(cx.listener(|this, _, _, cx| {
                 this.audio_loaded = false;
                 this.start_audio_poll(cx);
@@ -626,9 +626,9 @@ impl CapcoveApp {
                             .child(t("Separate audio tracks")),
                     )
                     .child(div().mt(px(2.)).text_size(px(12.)).text_color(c(STONE_500)).child(if separate {
-                        "Each source gets its own track and the first track is your Mix. Game sessions also get a dedicated Game track, removed from System Audio so nothing doubles (default output device only)."
+                        t("Each source gets its own track and the first track is your Mix. Game sessions also get a dedicated Game track, removed from System Audio so nothing doubles (default output device only).")
                     } else {
-                        "Everything is mixed into a single audio track."
+                        t("Everything is mixed into a single audio track.")
                     })),
             )
             .child(
@@ -652,7 +652,7 @@ impl CapcoveApp {
                     .min_w(px(0.))
                     .child(div().text_size(px(14.)).text_color(c(STONE_200)).child(t("Game audio only (in game sessions)")))
                     .child(div().mt(px(2.)).text_size(px(12.)).text_color(c(STONE_500)).child(
-                        "While recording a game, the game's sound is captured straight from its process and takes System Audio's spot in the Mix track — prevents doubled game audio on virtual-device setups (Voicemeeter, Sonar, ...). With separate tracks on, System Audio still gets its own track, just left out of the Mix; with separate tracks off it's skipped entirely. Desktop recordings are unaffected.",
+                        t("While recording a game, the game's sound is captured straight from its process and takes System Audio's spot in the Mix track — prevents doubled game audio on virtual-device setups (Voicemeeter, Sonar, ...). With separate tracks on, System Audio still gets its own track, just left out of the Mix; with separate tracks off it's skipped entirely. Desktop recordings are unaffected."),
                     )),
             )
             .child(self.toggle(&["video", "audio", "game_audio_only"], false, cx));
@@ -694,7 +694,7 @@ impl CapcoveApp {
                 div().text_size(px(12.)).text_color(c(STONE_600)).child(t("No apps are playing audio right now")).into_any_element()
             })).children(app_rows))
             .child(div().mt(px(8.)).text_size(px(11.)).text_color(c(STONE_600)).child(
-                "Apps appear here when they start playing audio while Capcove is running — each checked app is recorded to its own separate track",
+                t("Apps appear here when they start playing audio while Capcove is running — each checked app is recorded to its own separate track"),
             ))
             .into_any_element();
 
@@ -720,7 +720,7 @@ impl CapcoveApp {
                     .into_any_element(),
             );
         }
-        vec![card_with(Some("Recording Audio"), Some(refresh), rows).into_any_element()]
+        vec![card_with(Some(t("Recording Audio")), Some(refresh), rows).into_any_element()]
     }
 }
 

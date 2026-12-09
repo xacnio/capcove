@@ -1,6 +1,6 @@
 //! Game detail modal and the "add game" form of the Games page.
 
-use crate::i18n::t;
+use crate::i18n::{t, tf};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -133,22 +133,22 @@ impl CapcoveApp {
     fn video_tiles(&self, game: &str, buffer: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
         vec![
             self.game_tile_picker(game, buffer, "fps", "Frame rate", FPS_OPTIONS.iter().map(|f| (format!("{f} FPS"), Value::from(*f))).collect(), cx),
-            self.game_tile_picker(game, buffer, "resolution", "Resolution", labeled(&RESOLUTIONS), cx),
+            self.game_tile_picker(game, buffer, "resolution", t("Resolution"), labeled(&RESOLUTIONS), cx),
             self.game_tile_picker(
                 game,
                 buffer,
                 "bitrate_kbps",
-                "Bitrate",
+                t("Bitrate"),
                 BITRATES.iter().map(|b| (format!("{} Mbps", b / 1000), Value::from(*b))).collect(),
                 cx,
             ),
-            self.game_tile_picker(game, buffer, "encoder", "Encoder", labeled(&ENCODERS), cx),
+            self.game_tile_picker(game, buffer, "encoder", t("Encoder"), labeled(&ENCODERS), cx),
             self.game_tile_picker(game, buffer, "container", "Format", labeled(&CONTAINERS), cx),
             self.game_tile_picker(
                 game,
                 buffer,
                 "audio_codec",
-                "Audio",
+                t("Audio"),
                 AUDIO_CODECS.iter().map(|(v, l, _)| (l.to_string(), Value::from(*v))).collect(),
                 cx,
             ),
@@ -181,7 +181,7 @@ impl CapcoveApp {
                 .when(active && value.is_none(), |s| s.bg(c(STONE_700)).text_color(c(STONE_200)))
                 .when(active && value.is_some(), |s| s.bg(a(ACCENT_500, 0.2)).text_color(c(ACCENT_300)))
                 .when(!active, |s| s.text_color(c(STONE_600)).hover(|s| s.text_color(c(STONE_400))))
-                .child(label)
+                .child(t(label))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let value = value.map_or(Value::Null, Value::from);
                     this.update_games(|prefs| prefs.set_override(&name, false, "game_detect_mode", value));
@@ -202,11 +202,11 @@ impl CapcoveApp {
             &game.name,
             false,
             "youtube_live",
-            "YT Stream",
+            t("YT Stream"),
             vec![("On".into(), Value::Bool(true)), ("Off".into(), Value::Bool(false))],
             cx,
         ));
-        main.push(self.game_tile_picker(&game.name, false, "folder_id", "Folder", folders, cx));
+        main.push(self.game_tile_picker(&game.name, false, "folder_id", t("Folder"), folders, cx));
         let reset_name = game.name.clone();
         div()
             .child(
@@ -320,11 +320,11 @@ impl CapcoveApp {
         let name = game.name.clone();
         Some(
             section()
-                .child(sub_label("Executable name (without .exe)"))
+                .child(sub_label(t("Executable name (without .exe)")))
                 .children(rows)
                 .when(game.custom, |s| {
                     s.child(
-                        text_button("exe-add", "add", "Add another .exe", ACCENT_400, ACCENT_300)
+                        text_button("exe-add", "add", t("Add another .exe"), ACCENT_400, ACCENT_300)
                             .h(px(34.))
                             .on_click(cx.listener(move |_, _, _, cx| {
                                 let name = name.clone();
@@ -393,7 +393,7 @@ impl CapcoveApp {
                     .into_any_element(),
             },
         };
-        let played = game.last_played.map(|secs| format!("played {}", crate::format::relative(secs * 1000)));
+        let played = game.last_played.map(|secs| tf("played {}", &[&crate::format::relative(secs * 1000)]));
         let remove_name = game.name.clone();
         let header = div()
             .flex_none()
@@ -465,7 +465,7 @@ impl CapcoveApp {
                     .when(game.custom, |s| {
                         s.child(
                             section().pt(px(12.)).child(
-                                text_button("game-remove", "close", "Delete", STONE_500, RED_400).on_click(cx.listener(
+                                text_button("game-remove", "close", t("Delete"), STONE_500, RED_400).on_click(cx.listener(
                                     move |this, _, _, cx| {
                                         this.update_games(|prefs| prefs.remove_custom_game(&remove_name));
                                         this.close_game_detail(cx);
@@ -515,7 +515,7 @@ impl CapcoveApp {
     }
 
     pub(super) fn add_game_button(&self, cx: &mut Context<Self>) -> AnyElement {
-        text_button("games-add-toggle", "add", "Add game", ACCENT_400, ACCENT_300)
+        text_button("games-add-toggle", "add", t("Add game"), ACCENT_400, ACCENT_300)
             .text_size(px(12.))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.new_game = match this.new_game {
@@ -647,10 +647,10 @@ impl CapcoveApp {
                                 .flex()
                                 .flex_col()
                                 .gap(px(4.))
-                                .child(label("Executable name (without .exe)"))
+                                .child(label(t("Executable name (without .exe)")))
                                 .child(self.new_game_field(NewGameField::Exe, &self.new_game_exe_focus, &new_game.exe, "gta5", window, cx)),
                         )
-                        .child(button("new-game-browse", "Browse .exe…", false).on_click(cx.listener(|_, _, _, cx| {
+                        .child(button("new-game-browse", t("Browse .exe…"), false).on_click(cx.listener(|_, _, _, cx| {
                             pick_exe(cx, |this, path| {
                                 let Some(new_game) = &mut this.new_game else { return };
                                 new_game.exe = games::exe_stem(&path);
@@ -690,7 +690,7 @@ impl CapcoveApp {
                                 .flex()
                                 .flex_col()
                                 .gap(px(4.))
-                                .child(label("Display name"))
+                                .child(label(t("Display name")))
                                 .child(self.new_game_field(
                                     NewGameField::Name,
                                     &self.new_game_name_focus,
@@ -700,7 +700,7 @@ impl CapcoveApp {
                                     cx,
                                 )),
                         )
-                        .child(button("new-game-add", "Add", true).on_click(cx.listener(|this, _, _, cx| {
+                        .child(button("new-game-add", t("Add"), true).on_click(cx.listener(|this, _, _, cx| {
                             this.add_new_game();
                             cx.notify();
                         }))),

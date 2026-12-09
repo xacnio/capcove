@@ -69,7 +69,7 @@ pub(super) fn bitrate_label(rate_control: &str) -> &'static str {
     match rate_control {
         "vbr" => "Bitrate (avg, ~1.5× max)",
         "vbr_cq" => "Bitrate (cap only — Quality drives it)",
-        _ => "Bitrate",
+        _ => t("Bitrate"),
     }
 }
 
@@ -377,7 +377,7 @@ impl CapcoveApp {
             .and_then(|value| options.iter().find(|(_, v)| v == value))
             .map(|(label, _)| label.clone());
         let mut list: Vec<SelectOption> = vec![(
-            "Default".into(),
+            t("Default").into(),
             current.is_none(),
             Rc::new({
                 let set = set.clone();
@@ -425,7 +425,7 @@ impl CapcoveApp {
                             .text_size(px(11.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(c(if overridden { ACCENT_300 } else { STONE_500 }))
-                            .child(display.unwrap_or_else(|| "Default".into())),
+                            .child(display.unwrap_or_else(|| t("Default").into())),
                     )
             },
             move || option_list(entity, list, 180.),
@@ -444,12 +444,12 @@ impl CapcoveApp {
         let mut tiles = vec![
             self.override_tile(
                 "fps",
-                "Frame rate",
+                t("Frame rate"),
                 FPS_OPTIONS.iter().map(|fps| (format!("{fps} FPS"), Value::from(*fps))).collect(),
                 cx,
             ),
-            self.override_tile("resolution", "Resolution", pairs(&RESOLUTIONS), cx),
-            self.override_tile("rate_control", "Rate control", pairs(&RATE_CONTROLS), cx),
+            self.override_tile("resolution", t("Resolution"), pairs(&RESOLUTIONS), cx),
+            self.override_tile("rate_control", t("Rate control"), pairs(&RATE_CONTROLS), cx),
         ];
         if uses_bitrate(&rate_control) {
             tiles.push(self.override_tile(
@@ -462,16 +462,16 @@ impl CapcoveApp {
         if uses_quality(&rate_control) {
             tiles.push(self.override_tile(
                 "quality",
-                "Quality",
+                t("Quality"),
                 QUALITIES.iter().map(|q| (q.to_string(), Value::from(*q))).collect(),
                 cx,
             ));
         }
-        tiles.push(self.override_tile("encoder", "Encoder", pairs(&ENCODERS), cx));
+        tiles.push(self.override_tile("encoder", t("Encoder"), pairs(&ENCODERS), cx));
         tiles.push(self.override_tile("container", "Format", pairs(&CONTAINERS), cx));
         tiles.push(self.override_tile(
             "audio_codec",
-            "Audio",
+            t("Audio"),
             AUDIO_CODECS.iter().map(|(value, label, _)| (label.to_string(), Value::from(*value))).collect(),
             cx,
         ));
@@ -506,7 +506,7 @@ impl CapcoveApp {
                             .child(div().child(t("How much footage to keep available to save at any time")))
                             .child(div().child(self.buffer_estimate()))
                             .child(div().child(
-                                "Only bitrate, rate control, and audio drive this — fps/resolution/encoder change quality per frame, not the total data rate",
+                                t("Only bitrate, rate control, and audio drive this — fps/resolution/encoder change quality per frame, not the total data rate"),
                             )),
                     ),
             )
@@ -531,28 +531,28 @@ impl CapcoveApp {
 
         let mut rows = vec![
             row(
-                "Also record desktop",
-                Some("Keeps the buffer running on the primary monitor even when no game is detected — games are buffered automatically via Recording Mode either way"),
+                t("Also record desktop"),
+                Some(t("Keeps the buffer running on the primary monitor even when no game is detected — games are buffered automatically via Recording Mode either way")),
                 vec![self.toggle(&["video", "replay_buffer", "enabled"], false, cx)],
             ),
             row(
-                "Hide game while alt-tabbed (privacy)",
+                t("Hide game while alt-tabbed (privacy)"),
                 Some("Off: the game keeps being recorded normally while you're in other apps. On: an \"Alt-tabbed\" card is written instead of the game window's contents"),
                 vec![self.toggle(&["video", "replay_buffer", "alt_tab_privacy"], false, cx)],
             ),
             row(
-                "Ask before discarding when the game closes",
-                Some("Clips mode only: when the detected game closes, ask whether to keep the last buffered footage as a clip instead of silently discarding it"),
+                t("Ask before discarding when the game closes"),
+                Some(t("Clips mode only: when the detected game closes, ask whether to keep the last buffered footage as a clip instead of silently discarding it")),
                 vec![self.toggle(&["video", "replay_buffer", "confirm_save_on_close"], true, cx)],
             ),
             row(
-                "Buffer storage",
-                Some("Disk: rotating segment files in the temp folder. Memory: buffered footage stays in RAM — nothing touches the disk until you save a clip (uses roughly bitrate × buffer length of RAM)"),
+                t("Buffer storage"),
+                Some(t("Disk: rotating segment files in the temp folder. Memory: buffered footage stays in RAM — nothing touches the disk until you save a clip (uses roughly bitrate × buffer length of RAM)")),
                 vec![self.segmented(&["video", "replay_buffer", "storage"], &storage, STORAGE, cx)],
             ),
             length,
             row(
-                "Custom video settings for the buffer",
+                t("Custom video settings for the buffer"),
                 Some("Run the buffer's own encode at different quality settings than full recordings (e.g. lighter, so it can't fall behind under heavy game load) — anything left as \"Default\" still follows the main video settings"),
                 vec![self.toggle(&["video", "replay_buffer", "use_custom_video"], false, cx)],
             ),
@@ -560,7 +560,7 @@ impl CapcoveApp {
         if custom {
             rows.push(self.override_grid(cx));
         }
-        vec![card(Some("Replay Buffer"), rows).into_any_element()]
+        vec![card(Some(t("Replay Buffer")), rows).into_any_element()]
     }
 }
 

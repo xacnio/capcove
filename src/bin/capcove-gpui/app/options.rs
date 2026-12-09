@@ -1,5 +1,6 @@
 use std::cmp::Ordering;
 
+use crate::i18n::t;
 use crate::format;
 use crate::library::{Tag, VideoItem};
 
@@ -29,14 +30,14 @@ impl Sort {
 
     pub fn label(self) -> &'static str {
         match self {
-            Sort::DateDesc => "Date ↓",
-            Sort::DateAsc => "Date ↑",
-            Sort::NameAsc => "Name A→Z",
-            Sort::NameDesc => "Name Z→A",
-            Sort::SizeDesc => "Size ↓",
-            Sort::SizeAsc => "Size ↑",
-            Sort::AppAsc => "App A→Z",
-            Sort::AppDesc => "App Z→A",
+            Sort::DateDesc => t("Date ↓"),
+            Sort::DateAsc => t("Date ↑"),
+            Sort::NameAsc => t("Name A→Z"),
+            Sort::NameDesc => t("Name Z→A"),
+            Sort::SizeDesc => t("Size ↓"),
+            Sort::SizeAsc => t("Size ↑"),
+            Sort::AppAsc => t("App A→Z"),
+            Sort::AppDesc => t("App Z→A"),
         }
     }
 
@@ -80,13 +81,13 @@ impl Group {
 
     pub fn label(self) -> &'static str {
         match self {
-            Group::None => "None",
-            Group::Day => "By Day",
-            Group::Month => "By Month",
-            Group::Year => "By Year",
-            Group::App => "By App",
-            Group::Source => "By Source",
-            Group::Tag => "By Tag",
+            Group::None => t("None"),
+            Group::Day => t("By Day"),
+            Group::Month => t("By Month"),
+            Group::Year => t("By Year"),
+            Group::App => t("By App"),
+            Group::Source => t("By Source"),
+            Group::Tag => t("By Tag"),
         }
     }
 
@@ -97,7 +98,7 @@ impl Group {
             Group::Day => vec![format::date_label(item.modified_ms, "%B %-d, %Y")],
             Group::Month => vec![format::date_label(item.modified_ms, "%B %Y")],
             Group::Year => vec![format::date_label(item.modified_ms, "%Y")],
-            Group::App => vec![item.app.as_deref().unwrap_or("General").to_uppercase()],
+            Group::App => vec![item.app.as_deref().unwrap_or(t("General")).to_uppercase()],
             Group::Source => vec!["LOCAL ONLY".into()],
             Group::Tag => {
                 let names: Vec<String> = item

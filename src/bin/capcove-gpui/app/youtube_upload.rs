@@ -139,7 +139,7 @@ impl CapcoveApp {
 
     fn upload_input(&self, state: &YoutubeUpload, field: Field, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let (handle, text, placeholder) = match field {
-            Field::Title => (&state.title_focus, &state.title, "Video title"),
+            Field::Title => (&state.title_focus, &state.title, t("Video title")),
             Field::Description => (&state.description_focus, &state.description, "Optional description"),
         };
         let focused = handle.is_focused(window);
@@ -240,9 +240,9 @@ impl CapcoveApp {
             .flex()
             .flex_col()
             .gap(px(12.))
-            .child(div().child(label("Title")).child(self.upload_input(state, Field::Title, window, cx)))
-            .child(div().child(label("Description")).child(self.upload_input(state, Field::Description, window, cx)))
-            .child(div().child(label("Privacy")).child(privacy))
+            .child(div().child(label(t("Title"))).child(self.upload_input(state, Field::Title, window, cx)))
+            .child(div().child(label(t("Description"))).child(self.upload_input(state, Field::Description, window, cx)))
+            .child(div().child(label(t("Privacy"))).child(privacy))
             .when_some(
                 match &state.status {
                     Status::Error(err) => Some(err.clone()),
@@ -277,12 +277,12 @@ impl CapcoveApp {
                     .gap(px(8.))
                     .when(!busy, |s| {
                         s.child(
-                            button("yt-cancel", "Cancel", false)
+                            button("yt-cancel", t("Cancel"), false)
                                 .on_click(cx.listener(|this, _, _, cx| this.close_youtube_upload(cx))),
                         )
                     })
                     .child(
-                        button("yt-upload", if busy { "Uploading…" } else { "Upload" }, true)
+                        button("yt-upload", if busy { t("Uploading…") } else { t("Upload") }, true)
                             .when(busy, |s| s.opacity(0.6))
                             .on_click(cx.listener(|this, _, _, cx| this.start_youtube_upload(cx))),
                     ),
@@ -309,8 +309,8 @@ impl CapcoveApp {
                         .flex()
                         .justify_end()
                         .gap(px(8.))
-                        .child(button("yt-cancel", "Cancel", false).on_click(cx.listener(|this, _, _, cx| this.close_youtube_upload(cx))))
-                        .child(button("yt-settings", "Open Settings", true).on_click(cx.listener(|this, _, _, cx| {
+                        .child(button("yt-cancel", t("Cancel"), false).on_click(cx.listener(|this, _, _, cx| this.close_youtube_upload(cx))))
+                        .child(button("yt-settings", t("Open Settings"), true).on_click(cx.listener(|this, _, _, cx| {
                             this.youtube_upload = None;
                             this.view = View::Settings;
                             this.settings_page = Page::Drive;
@@ -336,12 +336,12 @@ impl CapcoveApp {
                                 .justify_center()
                                 .on_click(move |_, _, cx| cx.open_url(&open_url)),
                         )
-                        .child(button("yt-copy", "Copy link", false).on_click(move |_, _, cx| {
+                        .child(button("yt-copy", t("Copy link"), false).on_click(move |_, _, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(copy_url.clone()))
                         })),
                 )
                 .child(
-                    button("yt-close", "Close", true)
+                    button("yt-close", t("Close"), true)
                         .flex()
                         .justify_center()
                         .on_click(cx.listener(|this, _, _, cx| this.close_youtube_upload(cx))),

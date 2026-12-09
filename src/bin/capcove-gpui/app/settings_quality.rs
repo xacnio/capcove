@@ -59,21 +59,21 @@ const AUTO_TIP: &str = "Tries the hardware encoders in order (NVENC → AMF → 
 
 fn vendor_tip(vendor: &str) -> &'static str {
     match vendor {
-        "nvenc" => "NVIDIA graphics cards' built-in encoder — recording barely affects game performance.",
-        "amf" => "AMD graphics cards' built-in encoder — recording barely affects game performance.",
-        "qsv" => "Intel chips' built-in encoder — light on the system, great on Intel-powered laptops.",
-        "x264" => "The classic software encoder. Runs on the CPU, so it works on any PC but can cost FPS while gaming.",
-        "x265" => "Software HEVC encoding on the CPU — heavy; only worth it without a hardware encoder.",
-        "svt" => "Fast software AV1 encoder on the CPU — the practical choice for AV1 without a new GPU.",
-        _ => "The reference AV1 encoder — highest CPU cost of all; prefer SVT-AV1 for live recording.",
+        "nvenc" => t("NVIDIA graphics cards' built-in encoder — recording barely affects game performance."),
+        "amf" => t("AMD graphics cards' built-in encoder — recording barely affects game performance."),
+        "qsv" => t("Intel chips' built-in encoder — light on the system, great on Intel-powered laptops."),
+        "x264" => t("The classic software encoder. Runs on the CPU, so it works on any PC but can cost FPS while gaming."),
+        "x265" => t("Software HEVC encoding on the CPU — heavy; only worth it without a hardware encoder."),
+        "svt" => t("Fast software AV1 encoder on the CPU — the practical choice for AV1 without a new GPU."),
+        _ => t("The reference AV1 encoder — highest CPU cost of all; prefer SVT-AV1 for live recording."),
     }
 }
 
 fn codec_tip(codec: &str) -> &'static str {
     match codec {
-        "h264" => "H.264 video plays everywhere; the safest choice for sharing.",
-        "hevc" => "HEVC video is ~30% smaller at the same quality, but some older apps and devices can't play it.",
-        _ => "AV1 video gives the smallest files at a given quality. On a hardware encoder it costs no more game FPS than H.264/HEVC — the real trade-off is that playback support, while growing fast, is still behind. On a software (CPU) encoder it's a much heavier hit than H.264.",
+        "h264" => t("H.264 video plays everywhere; the safest choice for sharing."),
+        "hevc" => t("HEVC video is ~30% smaller at the same quality, but some older apps and devices can't play it."),
+        _ => t("AV1 video gives the smallest files at a given quality. On a hardware encoder it costs no more game FPS than H.264/HEVC — the real trade-off is that playback support, while growing fast, is still behind. On a software (CPU) encoder it's a much heavier hit than H.264."),
     }
 }
 
@@ -268,7 +268,7 @@ impl CapcoveApp {
                 .cursor_pointer()
                 .when(on, |s| s.bg(c(STONE_700)).text_color(c(STONE_100)))
                 .when(!on, |s| s.text_color(c(STONE_500)).hover(|s| s.text_color(c(STONE_300))))
-                .child(label)
+                .child(t(label))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.set_setting(&["video", "fps"], Value::from(fps));
                     this.set_setting(&["video", "bitrate_kbps"], Value::from(bitrate));
@@ -311,7 +311,7 @@ impl CapcoveApp {
                 div()
                     .text_size(px(12.))
                     .text_color(c(STONE_500))
-                    .child(active.map_or("Your own mix of settings", |p| p.2)),
+                    .child(active.map_or(t("Your own mix of settings"), |p| t(p.2))),
             )
             .into_any_element()
     }
@@ -344,7 +344,7 @@ impl CapcoveApp {
             .gap(px(8.))
             .child(self.stat_tile(
                 "resolution",
-                "Resolution",
+                t("Resolution"),
                 label_of(&RESOLUTIONS, &resolution),
                 None,
                 true,
@@ -354,7 +354,7 @@ impl CapcoveApp {
             ))
             .child(self.stat_tile(
                 "fps",
-                "Frame rate",
+                t("Frame rate"),
                 fps.to_string(),
                 Some("FPS"),
                 true,
@@ -366,7 +366,7 @@ impl CapcoveApp {
         let mut encoding = vec![
             self.stat_tile(
                 "encoder",
-                "Encoder",
+                t("Encoder"),
                 label_of(&ENCODERS, &encoder),
                 None,
                 false,
@@ -376,7 +376,7 @@ impl CapcoveApp {
             ),
             self.stat_tile(
                 "rate_control",
-                "Rate control",
+                t("Rate control"),
                 label_of(&RATE_CONTROLS, &rate_control),
                 None,
                 false,
@@ -403,7 +403,7 @@ impl CapcoveApp {
         if uses_quality(&rate_control) {
             encoding.push(self.stat_tile(
                 "quality",
-                "Quality",
+                t("Quality"),
                 quality.to_string(),
                 None,
                 false,
@@ -432,7 +432,7 @@ impl CapcoveApp {
             ))
             .child(self.stat_tile(
                 "audio_codec",
-                "Audio",
+                t("Audio"),
                 label_of(&audio_pairs, &audio),
                 None,
                 false,
@@ -442,11 +442,11 @@ impl CapcoveApp {
             ));
 
         vec![
-            section_label("Video"),
+            section_label(t("Video")),
             video.into_any_element(),
-            section_label("Encoding"),
+            section_label(t("Encoding")),
             div().grid().grid_cols(3).gap(px(8.)).children(encoding).into_any_element(),
-            section_label("Output"),
+            section_label(t("Output")),
             output.into_any_element(),
         ]
     }
@@ -454,13 +454,13 @@ impl CapcoveApp {
     fn codec_guide(&self, cx: &mut Context<Self>) -> AnyElement {
         let tab = self.guide_tab;
         let (key, current, columns): (&'static str, String, [&str; 3]) = match tab {
-            GuideTab::Encoder => ("encoder", self.video_str("encoder", "auto"), ["Game FPS", "Small files", "Compatibility"]),
-            GuideTab::Container => ("container", self.video_str("container", "mp4"), ["Compatibility", "Crash-proof", "Editing"]),
-            GuideTab::Audio => ("audio_codec", self.video_str("audio_codec", "aac"), ["Quality", "Small files", "Compatibility"]),
+            GuideTab::Encoder => ("encoder", self.video_str("encoder", "auto"), [t("Game FPS"), t("Small files"), t("Compatibility")]),
+            GuideTab::Container => ("container", self.video_str("container", "mp4"), [t("Compatibility"), t("Crash-proof"), t("Editing")]),
+            GuideTab::Audio => ("audio_codec", self.video_str("audio_codec", "aac"), [t("Quality"), t("Small files"), t("Compatibility")]),
         };
         let rows: Vec<(String, GuideRow)> = match tab {
             GuideTab::Encoder => std::iter::once((
-                "Auto".to_owned(),
+                t("Auto").to_owned(),
                 GuideRow { value: "auto", tag: None, recommended: true, scores: [10, 4, 10], tip: AUTO_TIP.into() },
             ))
             .chain(ENCODER_SCORES.iter().map(|&(value, tag, vendor, codec, scores)| {
@@ -511,7 +511,7 @@ impl CapcoveApp {
                 )
             }));
 
-        let tabs = [(GuideTab::Encoder, "Encoder"), (GuideTab::Container, "Format"), (GuideTab::Audio, "Audio")];
+        let tabs = [(GuideTab::Encoder, t("Encoder")), (GuideTab::Container, "Format"), (GuideTab::Audio, t("Audio"))];
         div()
             .mt(px(16.))
             .overflow_hidden()
@@ -660,25 +660,25 @@ impl CapcoveApp {
             })
             .collect();
         let rows = vec![
-            row("Capture cursor", None, vec![self.toggle(&["video", "capture_cursor"], true, cx)]),
+            row(t("Capture cursor"), None, vec![self.toggle(&["video", "capture_cursor"], true, cx)]),
             row(
-                "Exclude overlay windows",
-                Some("Window recordings only. Hides overlays that render as their own separate window — overlays hooked directly into the game's own rendering (most in-game HUD notifications) can't be filtered out this way."),
+                t("Exclude overlay windows"),
+                Some(t("Window recordings only. Hides overlays that render as their own separate window — overlays hooked directly into the game's own rendering (most in-game HUD notifications) can't be filtered out this way.")),
                 vec![self.toggle(&["video", "exclude_overlay_windows"], false, cx)],
             ),
             row(
-                "Crop title bar",
-                Some("Window recordings only. Crops the OS title bar off the top of the capture — has no effect on borderless/fullscreen windows, which don't have one."),
+                t("Crop title bar"),
+                Some(t("Window recordings only. Crops the OS title bar off the top of the capture — has no effect on borderless/fullscreen windows, which don't have one.")),
                 vec![self.toggle(&["video", "crop_titlebar"], true, cx)],
             ),
             row(
-                "When the window is minimized",
-                Some("A minimized window can't be captured at all — pick what the recording shows instead"),
+                t("When the window is minimized"),
+                Some(t("A minimized window can't be captured at all — pick what the recording shows instead")),
                 vec![self.select("minimized-behavior".into(), 260., label_of(&MINIMIZED, &minimized).into(), options, cx)],
             ),
             row(
-                "Hide overlays from other capture software",
-                Some("Keeps the wheel, notifications, and recording indicator out of OBS/Discord/Zoom/etc. too, not just your own recording. Turn off if you want them visible on your own stream."),
+                t("Hide overlays from other capture software"),
+                Some(t("Keeps the wheel, notifications, and recording indicator out of OBS/Discord/Zoom/etc. too, not just your own recording. Turn off if you want them visible on your own stream.")),
                 vec![self.toggle(&["hide_overlays_from_capture"], true, cx)],
             ),
         ];
@@ -700,7 +700,7 @@ impl CapcoveApp {
             .child(
                 div()
                     .mt(px(16.))
-                    .child(disclosure("guide-toggle", "info-outline", "Compare encoders & formats", guide_open).on_click(
+                    .child(disclosure("guide-toggle", "info-outline", t("Compare encoders & formats"), guide_open).on_click(
                         cx.listener(|this, _, _, cx| {
                             this.quality_guide_open = !this.quality_guide_open;
                             cx.notify();
@@ -711,7 +711,7 @@ impl CapcoveApp {
             .into_any_element();
         let capture = div()
             .py(px(12.))
-            .child(disclosure("capture-toggle", "desktop-windows", "Capture & behavior", capture_open).on_click(
+            .child(disclosure("capture-toggle", "desktop-windows", t("Capture & behavior"), capture_open).on_click(
                 cx.listener(|this, _, _, cx| {
                     this.quality_capture_open = !this.quality_capture_open;
                     cx.notify();
@@ -764,6 +764,6 @@ impl CapcoveApp {
                     .on_click(cx.listener(|this, _, window, cx| this.open_size_calculator(window, cx))),
             )
             .into_any_element();
-        vec![tools, card(Some("Recording Quality"), vec![body, capture]).into_any_element()]
+        vec![tools, card(Some(t("Recording Quality")), vec![body, capture]).into_any_element()]
     }
 }

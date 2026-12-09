@@ -1,6 +1,6 @@
 //! Settings → Games page.
 
-use crate::i18n::t;
+use crate::i18n::{t, tf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -126,8 +126,8 @@ impl CapcoveApp {
 
     fn games_actions(&self, cx: &mut Context<Self>) -> AnyElement {
         let label = match self.games_sync {
-            None => "Sync".to_owned(),
-            Some((_, 0)) => "Syncing…".to_owned(),
+            None => t("Sync").to_owned(),
+            Some((_, 0)) => t("Syncing…").to_owned(),
             Some((done, total)) => format!("{done}/{total}"),
         };
         let busy = self.games_sync.is_some();
@@ -225,7 +225,7 @@ impl CapcoveApp {
                 None => placeholder(36., 18.).into_any_element(),
             },
         };
-        let subtitle = game.last_played.map(|secs| format!("played {}", crate::format::relative(secs * 1000)));
+        let subtitle = game.last_played.map(|secs| tf("played {}", &[&crate::format::relative(secs * 1000)]));
         div()
             .id(SharedString::from(format!("{list}-{}", game.name)))
             .w_full()
@@ -469,7 +469,7 @@ impl CapcoveApp {
                         .child("STORE DETECTION"),
                 )
                 .child(div().mb(px(8.)).text_size(px(11.)).text_color(c(STONE_500)).child(
-                    "Detect games by their store install (Steam/Epic/Xbox) when the executable name isn't in the catalog.",
+                    t("Detect games by their store install (Steam/Epic/Xbox) when the executable name isn't in the catalog."),
                 ))
                 .children(STORES.map(|(key, label)| {
                     let on = prefs.store_detection(key);
@@ -505,7 +505,7 @@ impl CapcoveApp {
                 .text_color(c(STONE_600))
                 .child("Loading games…")
                 .into_any_element();
-            return vec![card_with(Some("Games"), None, vec![loading]).into_any_element()];
+            return vec![card_with(Some(t("Games")), None, vec![loading]).into_any_element()];
         };
 
         let mut mine: Vec<usize> = (0..rows.len()).filter(|&ix| rows[ix].custom || rows[ix].last_played.is_some()).collect();
@@ -522,7 +522,7 @@ impl CapcoveApp {
                 .justify_center()
                 .text_size(px(12.))
                 .text_color(c(STONE_600))
-                .child(if rows.is_empty() { "The game catalog hasn't been downloaded yet — hit Sync." } else { "No matches." })
+                .child(if rows.is_empty() { t("The game catalog hasn't been downloaded yet — hit Sync.") } else { "No matches." })
                 .into_any_element()
         } else {
             self.all_games_list(rows.clone(), matching, cx)
@@ -534,7 +534,7 @@ impl CapcoveApp {
                 .border_color(a(STONE_800, 0.5))
                 .pt(px(4.))
                 .pb(px(12.))
-                .child(section_label("My Games"))
+                .child(section_label(t("My Games")))
                 .child(
                     div()
                         .id("my-games")
@@ -550,7 +550,7 @@ impl CapcoveApp {
         });
         let all_games = div()
             .py(px(12.))
-            .child(section_label("All Games"))
+            .child(section_label(t("All Games")))
             .child(
                 div()
                     .mb(px(8.))
@@ -567,6 +567,6 @@ impl CapcoveApp {
 
         let form = self.add_game_form(window, cx);
         let rows = form.into_iter().chain(my_games).chain([all_games]).collect();
-        vec![card_with(Some("Games"), Some(self.games_actions(cx)), rows).into_any_element()]
+        vec![card_with(Some(t("Games")), Some(self.games_actions(cx)), rows).into_any_element()]
     }
 }

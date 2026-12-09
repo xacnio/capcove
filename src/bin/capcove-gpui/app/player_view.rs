@@ -930,7 +930,7 @@ impl PlayerView {
                                 .p(px(2.))
                                 .text_size(px(11.))
                                 .font_weight(FontWeight::MEDIUM)
-                                .child(pill("play-full", "Full Video", !self.play_selection).on_click(cx.listener(
+                                .child(pill("play-full", t("Full Video"), !self.play_selection).on_click(cx.listener(
                                     |this, _, _, cx| {
                                         this.play_selection = false;
                                         cx.notify();
@@ -964,11 +964,11 @@ impl PlayerView {
                             .p(px(2.))
                             .text_size(px(11.))
                             .font_weight(FontWeight::MEDIUM)
-                            .child(pill("fit", "Fit", !self.original_size).on_click(cx.listener(|this, _, _, cx| {
+                            .child(pill("fit", t("Fit"), !self.original_size).on_click(cx.listener(|this, _, _, cx| {
                                 this.original_size = false;
                                 cx.notify();
                             })))
-                            .child(pill("original", "Original Size", self.original_size).on_click(cx.listener(
+                            .child(pill("original", t("Original Size"), self.original_size).on_click(cx.listener(
                                 |this, _, _, cx| {
                                     this.original_size = true;
                                     cx.notify();
@@ -993,8 +993,8 @@ impl PlayerView {
         let idle = progress.is_none();
         let label = match progress {
             Some(p) => format!("Saving clip… {}%", (p * 100.).round() as u32),
-            None if trimmed => "Save Clip".to_owned(),
-            None => "Compress".to_owned(),
+            None if trimmed => t("Save Clip").to_owned(),
+            None => t("Compress").to_owned(),
         };
         let main = div()
             .id("save-clip")

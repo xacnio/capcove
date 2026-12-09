@@ -291,7 +291,7 @@ impl CapcoveApp {
 
     pub(super) fn drive_account_row(&self, account: &drive::Account) -> AnyElement {
         let initial = account.name.as_deref().or(account.email.as_deref()).and_then(|s| s.chars().next()).unwrap_or('G');
-        let title = account.name.clone().or_else(|| account.email.clone()).unwrap_or_else(|| "Connected".into());
+        let title = account.name.clone().or_else(|| account.email.clone()).unwrap_or_else(|| t("Connected").into());
         div()
             .flex()
             .items_center()
@@ -328,16 +328,16 @@ impl CapcoveApp {
         let base = div().flex().items_center().gap(px(12.)).py(px(10.)).child(icon("youtube", 17., RED_500));
         if !account.youtube {
             return base
-                .child(text("No YouTube channel connected".into(), "Connect a channel to upload or stream — pick your main account or a brand channel"))
-                .child(connect("yt-connect", "Connect Channel", true))
+                .child(text("No YouTube channel connected".into(), t("Connect a channel to upload or stream — pick your main account or a brand channel")))
+                .child(connect("yt-connect", t("Connect Channel"), true))
                 .into_any_element();
         }
         let (title, thumb) = match &self.drive.channel {
             Some((title, thumb)) => (title.clone(), thumb.clone()),
-            None => ("Channel info unavailable — reconnect to see it".into(), None),
+            None => (t("Channel info unavailable — reconnect to see it").into(), None),
         };
         base.when_some(thumb, |s, thumb| s.child(img(thumb).size(px(28.)).flex_none().rounded_full().object_fit(ObjectFit::Cover)))
-            .child(text(title, "YouTube uploads and streams go to this channel"))
+            .child(text(title, t("YouTube uploads and streams go to this channel")))
             .child(
                 div()
                     .id("yt-disconnect")
@@ -354,7 +354,7 @@ impl CapcoveApp {
                         cx.notify();
                     })),
             )
-            .child(connect("yt-change", "Change Channel", false))
+            .child(connect("yt-change", t("Change Channel"), false))
             .into_any_element()
     }
 
@@ -428,7 +428,7 @@ impl CapcoveApp {
                     .text_color(c(STONE_300))
                     .cursor_pointer()
                     .hover(|s| s.bg(c(STONE_700)))
-                    .child(if loading { "…" } else { "Browse" })
+                    .child(if loading { "…" } else { t("Browse") })
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.load_drive_folders(false, cx);
                         cx.notify();
@@ -436,7 +436,7 @@ impl CapcoveApp {
                     .into_any_element(),
             );
         }
-        row("Drive folder name", None, controls)
+        row(t("Drive folder name"), None, controls)
     }
 
     fn folder_badge(folder: &drive::Folder, post_connect: bool) -> Option<Div> {
@@ -459,7 +459,7 @@ impl CapcoveApp {
                 "drive-manual",
                 &self.drive.manual_focus,
                 self.drive.manual.clone(),
-                "e.g. Capcove",
+                t("e.g. Capcove"),
                 false,
                 window,
                 cx,
@@ -590,7 +590,7 @@ impl CapcoveApp {
                 .child(t("Loading your Drive folders…"))
                 .into_any_element(),
             Some(list) => {
-                let default_label = if list.is_empty() { "New folder · Capcove" } else { "Use default (Capcove)" };
+                let default_label = if list.is_empty() { t("New folder · Capcove") } else { t("Use default (Capcove)") };
                 div()
                     .id("post-connect-list")
                     .max_h(px(208.))
@@ -671,11 +671,11 @@ impl CapcoveApp {
 
     fn drive_actions(&self, cx: &mut Context<Self>) -> AnyElement {
         let connecting = self.drive.connecting.is_some();
-        let waiting = "Waiting for browser approval…";
+        let waiting = t("Waiting for browser approval…");
         let mut buttons: Vec<AnyElement> = Vec::new();
         if self.drive.account.is_some() {
             buttons.push(
-                danger_button("drive-disconnect", "Disconnect")
+                danger_button("drive-disconnect", t("Disconnect"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         drive::disconnect();
                         this.drive.folders = None;
@@ -685,7 +685,7 @@ impl CapcoveApp {
                     .into_any_element(),
             );
             buttons.push(
-                button("drive-reconnect", if connecting { waiting } else { "Reconnect" }, true)
+                button("drive-reconnect", if connecting { waiting } else { t("Reconnect") }, true)
                     .when(connecting, |s| s.opacity(0.6))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if connecting {
@@ -701,7 +701,7 @@ impl CapcoveApp {
             );
         } else {
             buttons.push(
-                button("drive-connect", if connecting { waiting } else { "Connect Google account" }, true)
+                button("drive-connect", if connecting { waiting } else { t("Connect Google account") }, true)
                     .when(connecting, |s| s.opacity(0.6))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if !connecting {
@@ -714,13 +714,13 @@ impl CapcoveApp {
         }
         if let Some(cancel) = self.drive.connecting.clone() {
             buttons.push(
-                button("drive-cancel", "Cancel", false)
+                button("drive-cancel", t("Cancel"), false)
                     .on_click(move |_, _, _| cancel.store(true, Ordering::Relaxed))
                     .into_any_element(),
             );
         }
         buttons.push(
-            button("drive-sync-now", "Sync now", false)
+            button("drive-sync-now", t("Sync now"), false)
                 .on_click(cx.listener(|this, _, _, cx| this.sync_now(cx)))
                 .into_any_element(),
         );
@@ -802,13 +802,13 @@ impl CapcoveApp {
         let secret = self.str_at(&[], "google_client_secret").unwrap_or_default();
         let custom = !builtin || self.drive.custom_creds.unwrap_or(!id.trim().is_empty());
         let hint = if builtin {
-            "By default Capcove uses its own credentials. You can supply your own Google Cloud OAuth client to use a personal quota."
+            t("By default Capcove uses its own credentials. You can supply your own Google Cloud OAuth client to use a personal quota.")
         } else {
-            "No built-in credentials. Enter your own Google Cloud OAuth client to enable Drive sync."
+            t("No built-in credentials. Enter your own Google Cloud OAuth client to enable Drive sync.")
         };
         let mut rows = vec![div().py(px(12.)).text_size(px(12.)).text_color(c(STONE_500)).child(hint).into_any_element()];
         if builtin {
-            let options: Vec<SelectOption> = [("Capcove (built-in)", false), ("Custom", true)]
+            let options: Vec<SelectOption> = [(t("Capcove (built-in)"), false), (t("Custom"), true)]
                 .into_iter()
                 .map(|(label, value)| {
                     let pick: Rc<dyn Fn(&mut CapcoveApp)> = Rc::new(move |this| {
@@ -821,8 +821,8 @@ impl CapcoveApp {
                     (SharedString::from(label), custom == value, pick)
                 })
                 .collect();
-            let current = if custom { "Custom" } else { "Capcove (built-in)" };
-            rows.push(row("Credentials mode", None, vec![self.select("drive-creds".into(), 176., current.into(), options, cx)]));
+            let current = if custom { t("Custom") } else { t("Capcove (built-in)") };
+            rows.push(row(t("Credentials mode"), None, vec![self.select("drive-creds".into(), 176., current.into(), options, cx)]));
         }
         if custom {
             let id_input = self
@@ -854,7 +854,7 @@ impl CapcoveApp {
             rows.push(row("Client ID", None, vec![id_input.into_any_element()]));
             rows.push(row("Client Secret", None, vec![secret_input.into_any_element()]));
         }
-        card(Some("Google OAuth Credentials"), rows).into_any_element()
+        card(Some(t("Google OAuth Credentials")), rows).into_any_element()
     }
 
     pub(super) fn drive_page(&mut self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -869,14 +869,14 @@ impl CapcoveApp {
             .text_size(px(12.))
             .font_weight(FontWeight::MEDIUM)
             .text_color(c(if connected { EMERALD_500 } else { STONE_500 }))
-            .child(if connected { "Connected" } else { "Not connected" })
+            .child(if connected { t("Connected") } else { t("Not connected") })
             .into_any_element();
         let mut rows = Vec::new();
         if let Some(account) = &account {
             rows.push(self.drive_account_row(account));
             rows.push(self.drive_youtube_row(account, cx));
         }
-        rows.push(row("Sync", None, vec![self.toggle(&["sync_enabled"], true, cx)]));
+        rows.push(row(t("Sync"), None, vec![self.toggle(&["sync_enabled"], true, cx)]));
         rows.push(self.sync_modes(cx));
         rows.push(self.folder_row(connected, window, cx));
 

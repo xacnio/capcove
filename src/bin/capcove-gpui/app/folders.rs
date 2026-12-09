@@ -1,6 +1,6 @@
 //! Folder explorer: game and folder tiles, navigation history and breadcrumb.
 
-use crate::i18n::t;
+use crate::i18n::{t, tf};
 use std::path::PathBuf;
 
 use gpui::{
@@ -258,7 +258,7 @@ impl CapcoveApp {
                     .w(px(150.))
                     .flex_none()
                     .text_color(c(STONE_600))
-                    .child(format!("{count} {}", if count == 1 { "video" } else { "videos" })),
+                    .child(if count == 1 { tf("{} video", &[&count]) } else { tf("{} videos", &[&count]) }),
             )
             .child(div().w(px(110. + 76. + 64. + 32. + 36.)).flex_none())
             .on_mouse_down(MouseButton::Right, {
@@ -354,7 +354,7 @@ impl CapcoveApp {
         };
         if self.view != View::Folders {
             return row
-                .child(label(icon("layout-grid", 13., ACCENT_400).into_any_element(), "All Videos".into()))
+                .child(label(icon("layout-grid", 13., ACCENT_400).into_any_element(), t("All Videos").into()))
                 .into_any_element();
         }
 

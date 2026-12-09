@@ -19,6 +19,26 @@ pub fn set_language(code: &str) {
     TURKISH.store(code == "tr", Ordering::Relaxed);
 }
 
+pub fn is_turkish() -> bool {
+    TURKISH.load(Ordering::Relaxed)
+}
+
+/// Translates `template` and fills its `{}` slots in order.
+pub fn tf(template: &'static str, args: &[&dyn std::fmt::Display]) -> String {
+    let mut out = String::new();
+    let mut args = args.iter();
+    let mut parts = t(template).split("{}").peekable();
+    while let Some(part) = parts.next() {
+        out.push_str(part);
+        if parts.peek().is_some() {
+            if let Some(arg) = args.next() {
+                out.push_str(&arg.to_string());
+            }
+        }
+    }
+    out
+}
+
 /// Translates a fixed UI string, falling back to the English text.
 pub fn t(text: &'static str) -> &'static str {
     if !TURKISH.load(Ordering::Relaxed) {
@@ -52,5 +72,10 @@ mod tests {
     fn table_parses() {
         assert!(table().len() > 500);
         assert_eq!(table().get("Cancel").map(String::as_str), Some("İptal"));
+    }
+
+    #[test]
+    fn fills_slots() {
+        assert_eq!(tf("{} of {}", &[&1, &"x"]), "1 of x");
     }
 }

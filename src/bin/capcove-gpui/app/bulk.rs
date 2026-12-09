@@ -1,6 +1,6 @@
 //! Multi-selection: floating action bar, right-click bulk menu and the delete confirmation.
 
-use crate::i18n::t;
+use crate::i18n::{t, tf, upper};
 use std::path::{Path, PathBuf};
 
 use gpui::{anchored, deferred, div, prelude::*, px, AnyElement, Context, FontWeight, Pixels, Point};
@@ -205,7 +205,7 @@ impl CapcoveApp {
                 this.removed_drive_ids.extend(removed_ids);
                 if failed > 0 {
                     this.show_toast(
-                        format!("{failed} file{} could not be deleted", if failed == 1 { "" } else { "s" }),
+                        if failed == 1 { tf("{} file could not be deleted", &[&failed]) } else { tf("{} files could not be deleted", &[&failed]) },
                         cx,
                     );
                 } else if let Some(err) = drive_error {
@@ -264,15 +264,15 @@ impl CapcoveApp {
                             .text_size(px(12.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(c(STONE_200))
-                            .child(format!("{count} selected")),
+                            .child(tf("{} selected", &[&count])),
                     ),
             )
             .children(
                 [
-                    (BulkAction::Upload, "cloud-upload", "Upload to Drive", false),
-                    (BulkAction::Download, "download", "Download", false),
-                    (BulkAction::RemoveDrive, "cloud", "Remove Drive backup", false),
-                    (BulkAction::DeleteAll, "delete-outline", "Delete", true),
+                    (BulkAction::Upload, "cloud-upload", t("Upload to Drive"), false),
+                    (BulkAction::Download, "download", t("Download"), false),
+                    (BulkAction::RemoveDrive, "cloud", t("Remove Drive backup"), false),
+                    (BulkAction::DeleteAll, "delete-outline", t("Delete"), true),
                 ]
                 .into_iter()
                 .filter(|(action, ..)| !self.selection_for(*action).is_empty())
@@ -314,13 +314,13 @@ impl CapcoveApp {
         let menu = self.bulk_menu.as_ref()?;
         let groups: [&[(BulkAction, &str, &str, u32)]; 2] = [
             &[
-                (BulkAction::Upload, "cloud-upload", "Upload to Drive", STONE_200),
-                (BulkAction::Download, "download", "Download", STONE_200),
+                (BulkAction::Upload, "cloud-upload", t("Upload to Drive"), STONE_200),
+                (BulkAction::Download, "download", t("Download"), STONE_200),
             ],
             &[
-                (BulkAction::DeleteLocal, "hard-drive", "Delete local copy", RED_400),
-                (BulkAction::RemoveDrive, "cloud", "Remove Drive backup", RED_400),
-                (BulkAction::DeleteAll, "delete-outline", "Delete everywhere", RED_400),
+                (BulkAction::DeleteLocal, "hard-drive", t("Delete local copy"), RED_400),
+                (BulkAction::RemoveDrive, "cloud", t("Remove Drive backup"), RED_400),
+                (BulkAction::DeleteAll, "delete-outline", t("Delete everywhere"), RED_400),
             ],
         ];
         let mut rows: Vec<AnyElement> = Vec::new();
@@ -370,7 +370,7 @@ impl CapcoveApp {
                                 .text_size(px(11.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(c(STONE_500))
-                                .child(format!("{} SELECTED", self.selected.len())),
+                                .child(upper(&tf("{} selected", &[&self.selected.len()]))),
                         )
                         .children(rows)
                         .on_mouse_down_out(cx.listener(|this, _, _, cx| {
@@ -388,7 +388,7 @@ impl CapcoveApp {
         let confirm = self.confirm_delete.as_ref()?;
         let place = match confirm.target {
             DeleteTarget::Local => "local",
-            DeleteTarget::Drive => "Drive",
+            DeleteTarget::Drive => t("Drive"),
             DeleteTarget::Both => {
                 let items: Vec<_> = self
                     .library
@@ -399,8 +399,8 @@ impl CapcoveApp {
                 let local = items.iter().any(|item| item.hosted.is_none());
                 let drive = items.iter().any(|item| item.drive_id.is_some());
                 match (local, drive) {
-                    (true, true) => "local and Drive",
-                    (false, true) => "Drive",
+                    (true, true) => t("local and Drive"),
+                    (false, true) => t("Drive"),
                     _ => "local",
                 }
             }
@@ -408,9 +408,9 @@ impl CapcoveApp {
         let message = match confirm.names.as_slice() {
             [name] => {
                 let file = name.rsplit('/').next().unwrap_or(name);
-                format!("\"{file}\" will be deleted from {place}. Are you sure?")
+                tf("\"{}\" will be deleted from {}. Are you sure?", &[&file, &place])
             }
-            names => format!("{} items will be deleted from {place}. Are you sure?", names.len()),
+            names => tf("{} items will be deleted from {}. Are you sure?", &[&names.len(), &place]),
         };
         let close = || {
             cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _: &mut gpui::Window, cx: &mut Context<Self>| {

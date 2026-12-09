@@ -70,12 +70,12 @@ impl CapcoveApp {
         let line = |text: String, color: u32| div().text_size(px(12.)).text_color(c(color)).child(text);
         let body = match &self.update_status {
             UpdateStatus::Idle => check_button(cx),
-            UpdateStatus::Checking => line("Checking for updates…".into(), STONE_500).into_any_element(),
+            UpdateStatus::Checking => line(t("Checking for updates…").into(), STONE_500).into_any_element(),
             UpdateStatus::UpToDate => div()
                 .flex()
                 .flex_col()
                 .gap(px(8.))
-                .child(line("You're up to date".into(), EMERALD_500))
+                .child(line(t("You're up to date").into(), EMERALD_500))
                 .child(check_button(cx))
                 .into_any_element(),
             UpdateStatus::Error(err) => div()

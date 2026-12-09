@@ -358,7 +358,7 @@ impl CapcoveApp {
         if preset {
             return card
                 .p(px(16.))
-                .when(item.popular, |s| s.child(div().absolute().top(px(12.)).right(px(12.)).child(badge("Popular", item.tint))))
+                .when(item.popular, |s| s.child(div().absolute().top(px(12.)).right(px(12.)).child(badge(t("Popular"), item.tint))))
                 .child(
                     div()
                         .size(px(36.))
@@ -378,7 +378,7 @@ impl CapcoveApp {
             .py(px(20.))
             .text_center()
             .when(item.popular, |s| {
-                s.child(div().absolute().top(px(-10.)).left_0().right_0().flex().justify_center().child(badge("Popular", item.tint)))
+                s.child(div().absolute().top(px(-10.)).left_0().right_0().flex().justify_center().child(badge(t("Popular"), item.tint)))
             })
             .child(
                 icon(item.icon, 24., if selected { fg } else { STONE_500 })
@@ -413,7 +413,7 @@ impl CapcoveApp {
         };
         let bitrate = patch.bitrate_kbps.map_or("—".into(), |kbps| format!("~{:.0} Mbps", kbps as f64 / 1000.));
         let note = if patch.encoder == "x264_software" {
-            Some("Pinned to software x264 — it's the one encoder here that's genuinely bit-exact lossless, not just a very-high-quality approximation.")
+            Some(t("Pinned to software x264 — it's the one encoder here that's genuinely bit-exact lossless, not just a very-high-quality approximation."))
         } else if patch.encoder.contains("hevc") || patch.encoder.contains("av1") {
             Some("This device has a more efficient encoder than plain H.264, so it's picked explicitly — \"Automatic\" never reaches for it on its own.")
         } else {
@@ -427,12 +427,12 @@ impl CapcoveApp {
                     .flex_col()
                     .gap(px(8.))
                     .child(pair(
-                        stat_chip("aspect-ratio", "Resolution", label_of(&RESOLUTIONS, &resolution)),
+                        stat_chip("aspect-ratio", t("Resolution"), label_of(&RESOLUTIONS, &resolution)),
                         stat_chip("speed", "Frame rate", format!("{fps} FPS")),
                     ))
-                    .child(pair(stat_chip("graphic-eq", "Rate control", rate_control), stat_chip("tune", "Bitrate", bitrate)))
+                    .child(pair(stat_chip("graphic-eq", t("Rate control"), rate_control), stat_chip("tune", t("Bitrate"), bitrate)))
                     .child(pair(
-                        stat_chip("memory", "Encoder", label_of(&ENCODERS, patch.encoder)),
+                        stat_chip("memory", t("Encoder"), label_of(&ENCODERS, patch.encoder)),
                         stat_chip("verified", "Audio codec", patch.audio_codec.to_uppercase()),
                     )),
             )
@@ -456,7 +456,7 @@ impl CapcoveApp {
             })
             .when(patch.rate_control == "lossless", |s| {
                 s.child(div().mt(px(12.)).text_size(px(11.)).line_height(px(17.)).text_color(c(STONE_600)).child(
-                    "Lossless files are enormous (can run into hundreds of Mbps) and need a capable CPU — only use this if you specifically need pixel-perfect footage.",
+                    t("Lossless files are enormous (can run into hundreds of Mbps) and need a capable CPU — only use this if you specifically need pixel-perfect footage."),
                 ))
             })
             .child(
@@ -505,12 +505,12 @@ impl CapcoveApp {
         let wizard = self.wizard.as_ref()?;
         let step = wizard.step;
         let title = match step {
-            Step::Priority => "Question 1 of 4",
-            Step::Content => "Question 2 of 4",
-            Step::Resolution => "Question 3 of 4",
-            Step::Audio => "Question 4 of 4",
-            Step::Review => "All set — review and apply",
-            Step::Presets => "Or just pick a preset",
+            Step::Priority => t("Question 1 of 4"),
+            Step::Content => t("Question 2 of 4"),
+            Step::Resolution => t("Question 3 of 4"),
+            Step::Audio => t("Question 4 of 4"),
+            Step::Review => t("All set — review and apply"),
+            Step::Presets => t("Or just pick a preset"),
         };
         let progress = match step {
             Step::Priority => 0.2,
@@ -522,7 +522,7 @@ impl CapcoveApp {
         };
         let body = match step {
             Step::Priority => self
-                .question("What matters most to you?", &PRIORITIES, wizard.priority, 3, cx)
+                .question(t("What matters most to you?"), &PRIORITIES, wizard.priority, 3, cx)
                 .child(
                     div()
                         .id("wizard-presets")
@@ -551,11 +551,11 @@ impl CapcoveApp {
                             cx.notify();
                         })),
                 ),
-            Step::Content => self.question("Which games do you mostly play?", &CONTENTS, wizard.content, 3, cx),
+            Step::Content => self.question(t("Which games do you mostly play?"), &CONTENTS, wizard.content, 3, cx),
             Step::Resolution => {
-                self.question("What resolution should recordings be?", &RESOLUTION_CHOICES, wizard.resolution, 3, cx)
+                self.question(t("What resolution should recordings be?"), &RESOLUTION_CHOICES, wizard.resolution, 3, cx)
             }
-            Step::Audio => self.question("How important is audio quality?", &AUDIO_CHOICES, None, 2, cx),
+            Step::Audio => self.question(t("How important is audio quality?"), &AUDIO_CHOICES, None, 2, cx),
             Step::Presets => grid(2, PRESETS.iter().map(|item| self.option_card(item, false, true, cx)).collect()),
             Step::Review => match &wizard.patch {
                 Some(patch) => self.review(patch, cx),

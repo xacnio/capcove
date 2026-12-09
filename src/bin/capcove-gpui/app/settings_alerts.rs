@@ -1,5 +1,6 @@
 //! Settings → Alerts: recording indicator, notifications and sound effects.
 
+use crate::i18n::t;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -202,7 +203,7 @@ impl CapcoveApp {
 
     pub(super) fn indicator_page(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut rows = vec![row(
-            "Recording indicator",
+            t("Recording indicator"),
             Some("Corner of the screen for the on-screen \"recording\" dot"),
             vec![self.corner_picker(&["video", "hud_corner"], cx)],
         )];
@@ -219,19 +220,19 @@ impl CapcoveApp {
                     .into_any_element()],
             ));
         }
-        vec![card(Some("Recording Indicator"), rows).into_any_element()]
+        vec![card(Some(t("Recording Indicator")), rows).into_any_element()]
     }
 
     pub(super) fn notifications_page(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut rows = vec![row(
-            "Notifications",
-            Some("Corner of the screen for on-screen notifications (recording started/stopped, errors)"),
+            t("Notifications"),
+            Some(t("Corner of the screen for on-screen notifications (recording started/stopped, errors)")),
             vec![self.corner_picker(&["video", "toast_corner"], cx)],
         )];
         for &(label, hint, path) in &TOASTS {
             rows.push(row(label, Some(hint), vec![self.toggle(path, true, cx)]));
         }
-        vec![card(Some("Notifications"), rows).into_any_element()]
+        vec![card(Some(t("Notifications")), rows).into_any_element()]
     }
 
     fn sound_row(&self, key: &'static str, label: &'static str, hint: &'static str, cx: &mut Context<Self>) -> AnyElement {
@@ -256,26 +257,26 @@ impl CapcoveApp {
 
         let first_windows = self.windows_sounds.first().map(|(_, file)| file.to_string_lossy().into_owned());
         let mut kinds: Vec<SelectOption> = vec![(
-            "Preset".into(),
+            t("Preset").into(),
             kind == SoundKind::Preset,
             Rc::new(move |this: &mut CapcoveApp| write(this, enabled, json!({ "kind": "preset", "preset": PRESETS[0].0 }))),
         )];
         if let Some(first) = first_windows {
             kinds.push((
-                "Windows sound".into(),
+                t("Windows sound").into(),
                 kind == SoundKind::Windows,
                 Rc::new(move |this: &mut CapcoveApp| write(this, enabled, json!({ "kind": "custom", "path": first }))),
             ));
         }
         kinds.push((
-            "Custom file…".into(),
+            t("Custom file…").into(),
             kind == SoundKind::Custom,
             Rc::new(move |this: &mut CapcoveApp| write(this, enabled, json!({ "kind": "custom", "path": "" }))),
         ));
         let kind_label = match kind {
-            SoundKind::Preset => "Preset",
-            SoundKind::Windows => "Windows sound",
-            SoundKind::Custom => "Custom file…",
+            SoundKind::Preset => t("Preset"),
+            SoundKind::Windows => t("Windows sound"),
+            SoundKind::Custom => t("Custom file…"),
         };
         let kind_select = self.select(SharedString::from(format!("sound-kind-{key}")), 128., kind_label.into(), kinds, cx);
 
@@ -317,7 +318,7 @@ impl CapcoveApp {
                     .file_name()
                     .map(|name| name.to_string_lossy().into_owned())
                     .filter(|_| !path.is_empty())
-                    .unwrap_or_else(|| "Browse".into());
+                    .unwrap_or_else(|| t("Browse").into());
                 div()
                     .id(SharedString::from(format!("sound-browse-{key}")))
                     .w(px(176.))
@@ -390,6 +391,6 @@ impl CapcoveApp {
             .iter()
             .map(|&(key, label, hint)| self.sound_row(key, label, hint, cx))
             .collect();
-        vec![card(Some("Sound Effects"), rows).into_any_element()]
+        vec![card(Some(t("Sound Effects")), rows).into_any_element()]
     }
 }

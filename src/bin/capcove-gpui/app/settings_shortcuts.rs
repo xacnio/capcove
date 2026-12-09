@@ -209,7 +209,7 @@ impl CapcoveApp {
                     .truncate()
                     .text_color(c(if empty { STONE_500 } else { STONE_100 }))
                     .child(if empty {
-                        "Click a shortcut field and press keys. Backspace to clear.".to_owned()
+                        t("Click a shortcut field and press keys. Backspace to clear.").to_owned()
                     } else {
                         combo.to_owned()
                     }),
@@ -309,9 +309,9 @@ impl CapcoveApp {
             .child(div().flex().flex_wrap().gap(px(4.)).children(icons))
             .into_any_element()];
         if kind == "record_window" {
-            rows.push(toggle_row("Multi-monitor", "multi_monitor", multi_monitor, cx));
+            rows.push(toggle_row(t("Multi-monitor"), "multi_monitor", multi_monitor, cx));
         }
-        rows.push(toggle_row("Show in tray menu", "show_in_menu", show_in_menu, cx));
+        rows.push(toggle_row(t("Show in tray menu"), "show_in_menu", show_in_menu, cx));
         if show_in_menu {
             let slot_id = id.to_owned();
             rows.push(
@@ -495,6 +495,6 @@ impl CapcoveApp {
                 .children(slots.iter().filter_map(Value::as_object).map(|slot| self.shortcut_card(slot, window, cx)))
                 .into_any_element()
         };
-        vec![card_with(Some("Shortcuts"), Some(header), vec![body]).into_any_element()]
+        vec![card_with(Some(t("Shortcuts")), Some(header), vec![body]).into_any_element()]
     }
 }

@@ -1,5 +1,6 @@
 //! Window title bar and the left icon rail.
 
+use crate::i18n::t;
 use std::f32::consts::{FRAC_PI_2, TAU};
 
 use gpui::{
@@ -307,7 +308,7 @@ impl CapcoveApp {
         )
         .size(px(42.));
 
-        let limit_label = limit.map_or_else(|| "No limit".to_string(), format::bytes_rail);
+        let limit_label = limit.map_or_else(|| t("No limit").to_string(), format::bytes_rail);
         Some(
             div()
                 .w_full()

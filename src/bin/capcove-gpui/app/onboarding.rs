@@ -41,29 +41,29 @@ const STEPS: [Step; 9] = [
 impl Step {
     fn title(self) -> &'static str {
         match self {
-            Step::Welcome => "Welcome to Capcove",
-            Step::Language => "Choose Your Language",
-            Step::RecordingMode => "Recording Mode",
-            Step::Video => "Video Quality",
-            Step::Audio => "Audio Sources",
-            Step::Shortcuts => "Keyboard Shortcuts",
-            Step::Drive => "Google Drive Backup",
-            Step::Startup => "Startup Options",
-            Step::Finish => "You're all set!",
+            Step::Welcome => t("Welcome to Capcove"),
+            Step::Language => t("Choose Your Language"),
+            Step::RecordingMode => t("Recording Mode"),
+            Step::Video => t("Video Quality"),
+            Step::Audio => t("Audio Sources"),
+            Step::Shortcuts => t("Keyboard Shortcuts"),
+            Step::Drive => t("Google Drive Backup"),
+            Step::Startup => t("Startup Options"),
+            Step::Finish => t("You're all set!"),
         }
     }
 
     fn body(self) -> &'static str {
         match self {
-            Step::Welcome => "Let's get you set up in a few quick steps. You can change any of these settings later from the Settings menu.",
-            Step::Language => "Select the language you'd like Capcove to use.",
-            Step::RecordingMode => "This is Capcove's Instant Replay — decide what happens automatically the moment you start playing a fullscreen game. Fine-tune it anytime from Settings → Record.",
-            Step::Video => "Set the recording resolution, frame rate, and encoder. You can fine-tune everything later from Settings → Record.",
-            Step::Audio => "Choose which system audio and microphone to capture. Adjust these anytime from Settings → Audio.",
-            Step::Shortcuts => "Customize the keyboard shortcuts for recording and clipping. You can add multiple shortcuts with different capture modes and actions.",
-            Step::Drive => "Capcove can automatically back up your recordings to Google Drive. Connect your account to enable cloud sync — you can skip this and set it up later.",
-            Step::Startup => "Both are off by default. You can change either of these anytime from Settings → Startup.",
-            Step::Finish => "Capcove is ready to use. Start recording with your shortcut keys or the radial Wheel (Alt+F2), or open the gallery to see your recordings.",
+            Step::Welcome => t("Let's get you set up in a few quick steps. You can change any of these settings later from the Settings menu."),
+            Step::Language => t("Select the language you'd like Capcove to use."),
+            Step::RecordingMode => t("This is Capcove's Instant Replay — decide what happens automatically the moment you start playing a fullscreen game. Fine-tune it anytime from Settings → Record."),
+            Step::Video => t("Set the recording resolution, frame rate, and encoder. You can fine-tune everything later from Settings → Record."),
+            Step::Audio => t("Choose which system audio and microphone to capture. Adjust these anytime from Settings → Audio."),
+            Step::Shortcuts => t("Customize the keyboard shortcuts for recording and clipping. You can add multiple shortcuts with different capture modes and actions."),
+            Step::Drive => t("Capcove can automatically back up your recordings to Google Drive. Connect your account to enable cloud sync — you can skip this and set it up later."),
+            Step::Startup => t("Both are off by default. You can change either of these anytime from Settings → Startup."),
+            Step::Finish => t("Capcove is ready to use. Start recording with your shortcut keys or the radial Wheel (Alt+F2), or open the gallery to see your recordings."),
         }
     }
 }
@@ -118,8 +118,8 @@ impl CapcoveApp {
                         card(
                             None,
                             vec![row(
-                                "Buffer length",
-                                Some("How much footage to keep available to save at any time"),
+                                t("Buffer length"),
+                                Some(t("How much footage to keep available to save at any time")),
                                 vec![
                                     self.slider("onboarding-buffer", minutes, (1., 30.), 128., set, cx),
                                     div()
@@ -153,10 +153,10 @@ impl CapcoveApp {
             Step::Startup => vec![card(
                 None,
                 vec![
-                    row("Start on system startup", None, vec![self.toggle(&["autostart"], false, cx)]),
+                    row(t("Start on system startup"), None, vec![self.toggle(&["autostart"], false, cx)]),
                     row(
-                        "Run as administrator",
-                        Some("Required for shortcuts to work with programs that run elevated"),
+                        t("Run as administrator"),
+                        Some(t("Required for shortcuts to work with programs that run elevated")),
                         vec![self.toggle(&["run_as_admin"], false, cx)],
                     ),
                 ],
@@ -197,9 +197,9 @@ impl CapcoveApp {
                             .text_size(px(12.))
                             .text_color(c(STONE_500))
                             .child(t("By continuing, you agree to the"))
-                            .child(link("onboarding-terms", "Terms of Service", LegalDoc::Terms))
+                            .child(link("onboarding-terms", t("Terms of Service"), LegalDoc::Terms))
                             .child("&")
-                            .child(link("onboarding-privacy", "Privacy Policy", LegalDoc::Privacy)),
+                            .child(link("onboarding-privacy", t("Privacy Policy"), LegalDoc::Privacy)),
                     )
                     .into_any_element()]
             }
@@ -210,7 +210,7 @@ impl CapcoveApp {
         if !self.drive_loaded() {
             self.refresh_drive();
         }
-        let sync = card(None, vec![row("Enable Drive sync", None, vec![self.toggle(&["sync_enabled"], true, cx)])]);
+        let sync = card(None, vec![row(t("Enable Drive sync"), None, vec![self.toggle(&["sync_enabled"], true, cx)])]);
         let account = match self.drive_account() {
             Some(account) => {
                 let who = account.email.clone().or_else(|| account.name.clone()).unwrap_or_default();
@@ -238,7 +238,7 @@ impl CapcoveApp {
                     .flex_col()
                     .gap(px(8.))
                     .child(
-                        button("onboarding-connect", if connecting { "Waiting for browser…" } else { "Connect Google Account" }, true)
+                        button("onboarding-connect", if connecting { t("Waiting for browser…") } else { t("Connect Google Account") }, true)
                             .flex()
                             .justify_center()
                             .when(connecting, |s| s.opacity(0.5))
@@ -355,14 +355,14 @@ impl CapcoveApp {
                     .children(content),
             );
 
-        let back = button("onboarding-back", "Back", false)
+        let back = button("onboarding-back", t("Back"), false)
             .when(ix == 0, |s| s.opacity(0.4).cursor_default())
             .on_click(cx.listener(move |this, _, _, cx| {
                 if ix > 0 {
                     this.go_to_step(ix - 1, cx);
                 }
             }));
-        let next = button("onboarding-next", if last { "Get Started" } else { "Next" }, true).on_click(cx.listener(
+        let next = button("onboarding-next", if last { t("Get Started") } else { t("Next") }, true).on_click(cx.listener(
             move |this, _, _, cx| {
                 if last {
                     this.finish_onboarding(cx);

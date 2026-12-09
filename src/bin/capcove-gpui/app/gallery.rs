@@ -1,6 +1,6 @@
 //! Gallery toolbar, breadcrumb and the card grid.
 
-use crate::i18n::t;
+use crate::i18n::{t, tf, upper};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -109,7 +109,7 @@ impl CapcoveApp {
             .bg(c(STONE_900))
             .p(px(2.))
             .children(
-                [(None, "All", "kind-all"), (Some(Kind::Video), "Videos", "kind-video"), (Some(Kind::Clip), "Clips", "kind-clip")]
+                [(None, t("All"), "kind-all"), (Some(Kind::Video), t("Videos"), "kind-video"), (Some(Kind::Clip), t("Clips"), "kind-clip")]
                     .into_iter()
                     .map(|(kind, label, id)| {
                         let active = kind_filter == kind;
@@ -190,7 +190,7 @@ impl CapcoveApp {
         let tags = self.library.as_ref().map(|l| l.tags.as_slice()).unwrap_or_default();
         let tag_filter = self.tag_filter.clone();
         let mut tag_items = vec![MenuItem {
-            label: "All Tags".into(),
+            label: t("All Tags").into(),
             color: None,
             selected: tag_filter.is_none(),
             select: Rc::new(|this: &mut CapcoveApp| this.tag_filter = None),
@@ -277,7 +277,7 @@ impl CapcoveApp {
                             .text_size(px(12.))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(c(STONE_300))
-                            .child(format!("{count} {}", if count == 1 { "clip" } else { "clips" })),
+                            .child(if count == 1 { tf("{} clip", &[&count]) } else { tf("{} clips", &[&count]) }),
                     )
                     .child(modes)
                     .child(sort_menu)
@@ -311,7 +311,7 @@ impl CapcoveApp {
                         .justify_center()
                         .text_size(px(13.))
                         .text_color(c(STONE_500))
-                        .child("No recordings yet."),
+                        .child(t("No recordings yet.")),
                 )
                 .into_any_element();
         }
@@ -349,7 +349,7 @@ impl CapcoveApp {
                 rows.extend((0..tiles.len()).map(Row::TileItem));
             } else {
                 rows.push(Row::Header {
-                    label: "FOLDERS".into(),
+                    label: upper(t("Folders")),
                     count: tiles.len(),
                     first: true,
                 });
@@ -404,8 +404,10 @@ impl CapcoveApp {
                             .text_color(c(STONE_600))
                             .child(if mode == ViewMode::List {
                                 count.to_string()
+                            } else if count == 1 {
+                                tf("{} item", &[&count])
                             } else {
-                                format!("{count} {}", if count == 1 { "item" } else { "items" })
+                                tf("{} items", &[&count])
                             }),
                     )
                     .into_any_element(),
@@ -560,7 +562,7 @@ impl CapcoveApp {
                         .text_size(px(9.))
                         .font_weight(FontWeight::BOLD)
                         .text_color(c(STONE_950))
-                        .child("CLIP"),
+                        .child(upper(t("Clip"))),
                 )
             })
             .when(item.hosted == Some(Hosted::Live), |s| {
@@ -580,7 +582,7 @@ impl CapcoveApp {
                         .font_weight(FontWeight::BOLD)
                         .text_color(c(WHITE))
                         .child(icon("youtube", 9., WHITE))
-                        .child("YOUTUBE LIVE"),
+                        .child(upper(t("YouTube Live"))),
                 )
             })
             .child({
@@ -1007,11 +1009,11 @@ fn list_header() -> AnyElement {
         .border_color(c(STONE_800))
         .child(div().w(px(28.)).flex_none())
         .child(div().w(px(64.)).flex_none())
-        .child(cell("Title", None))
-        .child(cell("App", Some(150.)))
-        .child(cell("Date", Some(110.)))
-        .child(cell("Size", Some(76.)))
-        .child(cell("Source", Some(64.)))
+        .child(cell(t("Title"), None))
+        .child(cell(t("App"), Some(150.)))
+        .child(cell(t("Date"), Some(110.)))
+        .child(cell(t("Size"), Some(76.)))
+        .child(cell(t("Source"), Some(64.)))
         .child(div().w(px(32.)).flex_none())
         .into_any_element()
 }

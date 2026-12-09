@@ -277,11 +277,11 @@ impl CapcoveApp {
             .bg(a(BLACK, 0.2))
             .p(px(16.))
             .child(field(
-                "Frame rate",
+                t("Frame rate"),
                 self.pills("calc-fps", FPS_OPTIONS.iter().map(|f| (*f, f.to_string())).collect(), calc.fps, |c, v| c.fps = v, cx),
             ))
             .child(field(
-                "Rate control",
+                t("Rate control"),
                 self.pills(
                     "calc-rc",
                     RATE_CONTROLS.iter().map(|(v, l)| (v.to_string(), l.to_string())).collect(),
@@ -291,7 +291,7 @@ impl CapcoveApp {
                 ),
             ))
             .child(field(
-                "Encoder",
+                t("Encoder"),
                 self.encoder_dropdown(
                     "calc-encoder",
                     &calc.encoder,
@@ -300,7 +300,7 @@ impl CapcoveApp {
                 ),
             ))
             .child(field(
-                "Audio",
+                t("Audio"),
                 self.pills(
                     "calc-audio",
                     AUDIO_CODECS.iter().map(|(v, l, _)| (v.to_string(), l.to_string())).collect(),
@@ -310,7 +310,7 @@ impl CapcoveApp {
                 ),
             ))
             .child(field(
-                "Audio tracks",
+                t("Audio tracks"),
                 div()
                     .pt(px(6.))
                     .flex()
@@ -327,7 +327,7 @@ impl CapcoveApp {
                     ),
             ))
             .child(field(
-                "Duration",
+                t("Duration"),
                 div()
                     .flex()
                     .flex_wrap()
@@ -381,7 +381,7 @@ impl CapcoveApp {
                     .flex()
                     .border_b_1()
                     .border_color(a(WHITE, 0.1))
-                    .child(label_cell().py(px(6.)).child(header_cell("Resolution", STONE_500)))
+                    .child(label_cell().py(px(6.)).child(header_cell(t("Resolution"), STONE_500)))
                     .children([30, 60].map(|_| {
                         div().flex_1().flex().border_l_1().border_color(a(WHITE, 0.1)).children(FAMILIES.map(|(name, _)| {
                             div().flex_1().flex().justify_center().py(px(6.)).child(header_cell(name, STONE_600))
@@ -416,7 +416,7 @@ impl CapcoveApp {
         let cell = |resolution: &str, tier: (&str, f64, f64)| -> (String, String) {
             let (width, height) = dimensions(resolution);
             let (video_kbps, sub) = if lossless {
-                (lossless_kbps(width, height, fps), "Lossless".to_owned())
+                (lossless_kbps(width, height, fps), t("Lossless").to_owned())
             } else if quality_driven {
                 (quality_kbps(width, height, fps, tier.2, &calc.encoder), format!("CRF/QP {}", tier.2))
             } else {
@@ -427,7 +427,7 @@ impl CapcoveApp {
             let bytes = (video_kbps + audio_kbps) * 1000. / 8. * calc.minutes as f64 * 60.;
             (fmt_size(bytes), sub)
         };
-        let tiers: Vec<(&str, f64, f64)> = if lossless { vec![("Lossless", 1., 0.)] } else { TIERS.to_vec() };
+        let tiers: Vec<(&str, f64, f64)> = if lossless { vec![(t("Lossless"), 1., 0.)] } else { TIERS.to_vec() };
         let label_cell = || div().w(px(120.)).flex_none().px(px(12.));
         table()
             .text_size(px(14.))
@@ -436,7 +436,7 @@ impl CapcoveApp {
                     .flex()
                     .border_b_1()
                     .border_color(a(WHITE, 0.1))
-                    .child(label_cell().py(px(8.)).child(header_cell("Resolution", STONE_500)))
+                    .child(label_cell().py(px(8.)).child(header_cell(t("Resolution"), STONE_500)))
                     .children(tiers.iter().map(|tier| {
                         div()
                             .flex_1()
@@ -536,7 +536,7 @@ impl CapcoveApp {
                                     .child(t("Size Calculator")),
                             )
                             .child(div().mt(px(2.)).text_size(px(12.)).line_height(px(17.)).text_color(c(STONE_500)).child(
-                                "A what-if tool — try any encoder/rate-control/duration combination and compare every resolution and quality tier at once, independent of your actual recording settings.",
+                                t("A what-if tool — try any encoder/rate-control/duration combination and compare every resolution and quality tier at once, independent of your actual recording settings."),
                             )),
                     )
                     .child(
@@ -559,12 +559,12 @@ impl CapcoveApp {
                     .px(px(24.))
                     .py(px(20.))
                     .child(self.calc_toolbar(calc, window, cx))
-                    .child(section_title("Recommended bitrate reference"))
+                    .child(section_title(t("Recommended bitrate reference")))
                     .child(Self::reference_table())
-                    .child(section_title("Estimated size"))
+                    .child(section_title(t("Estimated size")))
                     .child(Self::estimate_table(calc))
                     .child(div().mt(px(12.)).text_size(px(11.)).line_height(px(18.)).text_color(c(STONE_600)).child(if rough {
-                        "Constant Quality and Lossless have no bitrate target at all, so these are rough estimates for typical game-recording content (moderate-to-high motion) — actual size depends heavily on what's on screen."
+                        t("Constant Quality and Lossless have no bitrate target at all, so these are rough estimates for typical game-recording content (moderate-to-high motion) — actual size depends heavily on what's on screen.")
                     } else {
                         "\"Recommended\" is a starting point for game-recording content (moderate-to-high motion) — Low/High/Ultra are that same bitrate at 0.5×/1.5×/2×. Every column is only an average target for VBR/VBR + Target Quality, capped around 1.5× higher."
                     })),

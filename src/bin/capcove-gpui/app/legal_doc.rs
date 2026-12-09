@@ -22,9 +22,9 @@ pub(super) enum LegalDoc {
 impl LegalDoc {
     fn title(self) -> &'static str {
         match self {
-            LegalDoc::Terms => "Terms of Service",
-            LegalDoc::Privacy => "Privacy Policy",
-            LegalDoc::License => "License",
+            LegalDoc::Terms => t("Terms of Service"),
+            LegalDoc::Privacy => t("Privacy Policy"),
+            LegalDoc::License => t("License"),
         }
     }
 }
@@ -160,7 +160,7 @@ impl CapcoveApp {
                             .child(t("Terms & Privacy Policy updated")),
                     )
                     .child(div().mt(px(4.)).text_size(px(14.)).text_color(c(STONE_400)).child(
-                        "Capcove's Terms of Service and/or Privacy Policy have changed since you last accepted them. Please review and accept to continue.",
+                        t("Capcove's Terms of Service and/or Privacy Policy have changed since you last accepted them. Please review and accept to continue."),
                     )),
             )
             .child(

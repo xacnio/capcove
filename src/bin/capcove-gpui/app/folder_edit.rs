@@ -293,7 +293,7 @@ impl CapcoveApp {
                 .child(icon(icon_name, 13., ACCENT_400))
                 .child(label)
         };
-        let settings_label = if folder_id.is_some() { "Folder settings" } else { "Game settings" };
+        let settings_label = if folder_id.is_some() { t("Folder settings") } else { t("Game settings") };
         Some(
             deferred(
                 anchored().position(menu.position).snap_to_window_with_margin(px(8.)).child(
@@ -358,7 +358,7 @@ impl CapcoveApp {
 
     fn folder_rules(&self, state: &FolderEdit, cx: &mut Context<Self>) -> AnyElement {
         let days_label = |days: Option<u64>| match days {
-            None => "Never".to_owned(),
+            None => t("Never").to_owned(),
             Some(n) => format!("{n} day{}", if n == 1 { "" } else { "s" }),
         };
         let options: Vec<SelectOption> = std::iter::once(None)
@@ -393,18 +393,18 @@ impl CapcoveApp {
             .border_color(c(STONE_800))
             .pt(px(12.))
             .child(Self::folder_rule(
-                "Auto-delete after",
+                t("Auto-delete after"),
                 "Applies regardless of the global storage limit — a folder-specific rule you set on purpose.",
                 auto_delete,
             ))
             .child(Self::folder_rule(
-                "Don't auto-upload to Drive",
-                "Recordings in this folder aren't uploaded automatically — you can still upload any of them manually whenever you want.",
+                t("Don't auto-upload to Drive"),
+                t("Recordings in this folder aren't uploaded automatically — you can still upload any of them manually whenever you want."),
                 toggle("folder-never-upload", state.never_upload, |s| s.never_upload = !s.never_upload),
             ))
             .child(Self::folder_rule(
-                "Always keep",
-                "Exempts this folder from every auto-delete — the global storage limit and its own auto-delete-after-days alike.",
+                t("Always keep"),
+                t("Exempts this folder from every auto-delete — the global storage limit and its own auto-delete-after-days alike."),
                 toggle("folder-always-keep", state.always_keep, |s| s.always_keep = !s.always_keep),
             ))
             .into_any_element()
@@ -512,7 +512,7 @@ impl CapcoveApp {
                             .on_click(close_cancel),
                     )
                     .child(
-                        button("folder-save", if creating { "Create" } else { "Save" }, true)
+                        button("folder-save", if creating { t("Create") } else { t("Save") }, true)
                             .when(!ready, |s| s.opacity(0.5))
                             .on_click(cx.listener(|this, _, _, cx| this.submit_folder_edit(cx))),
                     ),
@@ -539,7 +539,7 @@ impl CapcoveApp {
                             .text_size(px(14.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(c(STONE_100))
-                            .child(if creating { "New folder" } else { "Edit folder" }),
+                            .child(if creating { t("New folder") } else { t("Edit folder") }),
                     )
                     .child(
                         div()

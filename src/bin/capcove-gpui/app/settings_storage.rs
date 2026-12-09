@@ -209,7 +209,7 @@ impl CapcoveApp {
         });
 
         vec![card(
-            Some("Recording Mode"),
+            Some(t("Recording Mode")),
             vec![div().py(px(12.)).child(tabs).child(info).children(youtube).into_any_element()],
         )
         .into_any_element()]
@@ -246,10 +246,10 @@ impl CapcoveApp {
                             .text_size(px(14.))
                             .text_color(c(if root.is_some() { STONE_100 } else { STONE_600 }))
                             .child(div().truncate().child(
-                                root.as_ref().map_or_else(|| "Loading…".to_owned(), |root| root.display().to_string()),
+                                root.as_ref().map_or_else(|| t("Loading…").to_owned(), |root| root.display().to_string()),
                             )),
                     )
-                    .child(button("browse-recordings", "Browse", false).on_click(cx.listener(|_, _, _, cx| {
+                    .child(button("browse-recordings", t("Browse"), false).on_click(cx.listener(|_, _, _, cx| {
                         let picked = cx.prompt_for_paths(PathPromptOptions {
                             files: false,
                             directories: true,
@@ -276,7 +276,7 @@ impl CapcoveApp {
 
         let limit_mb = self.settings.get(&["storage_limit_mb"]).and_then(Value::as_u64);
         let mut options: Vec<SelectOption> = vec![(
-            "Unlimited".into(),
+            t("Unlimited").into(),
             limit_mb.is_none(),
             Rc::new(|this: &mut CapcoveApp| this.set_storage_limit(Value::Null)),
         )];
@@ -287,7 +287,7 @@ impl CapcoveApp {
         let limit_select = self.select(
             "storage-limit".into(),
             120.,
-            limit_mb.map_or_else(|| "Unlimited".into(), |mb| limit_label(mb).into()),
+            limit_mb.map_or_else(|| t("Unlimited").into(), |mb| limit_label(mb).into()),
             options,
             cx,
         );
@@ -375,9 +375,9 @@ impl CapcoveApp {
             .into_any_element();
 
         let drive = row(
-            "Google Drive backup",
-            Some("Manage automatic uploads and your connected account from Drive settings."),
-            vec![button("open-drive", "Open Drive Settings", false)
+            t("Google Drive backup"),
+            Some(t("Manage automatic uploads and your connected account from Drive settings.")),
+            vec![button("open-drive", t("Open Drive Settings"), false)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.settings_page = Page::Drive;
                     cx.notify();
@@ -385,7 +385,7 @@ impl CapcoveApp {
                 .into_any_element()],
         );
 
-        card(Some("Local Storage"), vec![folder, usage, drive]).into_any_element()
+        card(Some(t("Local Storage")), vec![folder, usage, drive]).into_any_element()
     }
 
     fn set_storage_limit(&mut self, value: Value) {
@@ -397,39 +397,39 @@ impl CapcoveApp {
 
     fn cleanup_rules_card(&self, cx: &mut Context<Self>) -> AnyElement {
         let has_limit = self.settings.get(&["storage_limit_mb"]).is_some_and(|v| !v.is_null());
-        let set_limit_hint = "Set a limit above to enable this.";
+        let set_limit_hint = t("Set a limit above to enable this.");
         let auto_delete_hint = if !has_limit {
             set_limit_hint
         } else if self.settings.bool(&["auto_delete_oldest"], false) && !self.settings.bool(&["use_recycle_bin"], true) {
-            "Recycle Bin is off below — deleted files won't be recoverable."
+            t("Recycle Bin is off below — deleted files won't be recoverable.")
         } else {
-            "Removes the oldest local files first, without asking, until usage drops back under the limit."
+            t("Removes the oldest local files first, without asking, until usage drops back under the limit.")
         };
         card(
-            Some("Automatic Cleanup"),
+            Some(t("Automatic Cleanup")),
             vec![
                 row(
-                    "Delete oldest recordings when over the limit",
+                    t("Delete oldest recordings when over the limit"),
                     Some(auto_delete_hint),
                     vec![self.toggle(&["auto_delete_oldest"], false, cx)],
                 ),
                 row(
-                    "Skip clips when cleaning up",
+                    t("Skip clips when cleaning up"),
                     Some(if has_limit {
-                        "Automatic cleanup removes full recordings only; clips are never touched."
+                        t("Automatic cleanup removes full recordings only; clips are never touched.")
                     } else {
                         set_limit_hint
                     }),
                     vec![self.toggle(&["only_delete_long_recordings"], false, cx)],
                 ),
                 row(
-                    "Send deleted videos to Recycle Bin",
-                    Some("Applies to manual deletes too, not just automatic cleanup."),
+                    t("Send deleted videos to Recycle Bin"),
+                    Some(t("Applies to manual deletes too, not just automatic cleanup.")),
                     vec![self.toggle(&["use_recycle_bin"], true, cx)],
                 ),
                 row(
-                    "Never auto-delete favorites",
-                    Some("Applies to this limit cleanup and every folder's own auto-delete-after-days rule alike."),
+                    t("Never auto-delete favorites"),
+                    Some(t("Applies to this limit cleanup and every folder's own auto-delete-after-days rule alike.")),
                     vec![self.toggle(&["keep_favorites"], false, cx)],
                 ),
             ],
@@ -459,7 +459,7 @@ impl CapcoveApp {
                             entry.reason.get("folder").and_then(Value::as_str).unwrap_or_default(),
                             entry.reason.get("days").and_then(Value::as_u64).unwrap_or_default()
                         ),
-                        _ => "Over storage limit".to_owned(),
+                        _ => t("Over storage limit").to_owned(),
                     };
                     div()
                         .flex()
@@ -495,6 +495,6 @@ impl CapcoveApp {
                 }))
                 .into_any_element()
         };
-        card(Some("Auto-delete log"), vec![body]).into_any_element()
+        card(Some(t("Auto-delete log")), vec![body]).into_any_element()
     }
 }

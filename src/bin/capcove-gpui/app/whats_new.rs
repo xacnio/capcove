@@ -214,7 +214,7 @@ impl CapcoveApp {
             )
             .child(
                 div().flex_none().px(px(24.)).py(px(16.)).border_t_1().border_color(a(STONE_800, 0.6)).child(
-                    button("whats-new-close", "Got it", true)
+                    button("whats-new-close", t("Got it"), true)
                         .flex()
                         .justify_center()
                         .on_click(cx.listener(|this, _, _, cx| this.close_whats_new(cx))),

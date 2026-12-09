@@ -260,7 +260,7 @@ impl CapcoveApp {
             .px(px(20.))
             .py(px(20.))
             .child(field(
-                "Resolution",
+                t("Resolution"),
                 self.export_pills("export-res", &RESOLUTIONS, &export.resolution, |e, v| e.resolution = v, cx),
             ))
             .child(
@@ -270,7 +270,7 @@ impl CapcoveApp {
                     .gap_x(px(16.))
                     .gap_y(px(12.))
                     .child(field(
-                        "Encoder",
+                        t("Encoder"),
                         self.encoder_dropdown(
                             "export-encoder",
                             &export.encoder,
@@ -294,7 +294,7 @@ impl CapcoveApp {
                     )),
             )
             .child(field(
-                "Rate control",
+                t("Rate control"),
                 self.export_pills("export-rc", &rate_controls, &export.rate_control, |e, v| e.rate_control = v, cx),
             ))
             .when(uses_bitrate(&export.rate_control), |s| {
@@ -312,7 +312,7 @@ impl CapcoveApp {
             })
             .when(uses_quality(&export.rate_control), |s| {
                 s.child(field(
-                    "Quality",
+                    t("Quality"),
                     self.export_slider("export-quality", export.quality, (15., 51.), format!("{}", export.quality), set_quality, cx),
                 ))
             })
@@ -463,7 +463,7 @@ impl CapcoveApp {
                     .text_color(c(STONE_950))
                     .when(busy, |s| s.opacity(0.6))
                     .when(!busy, |s| s.cursor_pointer().hover(|s| s.bg(c(ACCENT_400))))
-                    .child(if busy { "Exporting…" } else { "Export" })
+                    .child(if busy { t("Exporting…") } else { t("Export") })
                     .on_click(cx.listener(|this, _, _, cx| this.run_advanced_export(cx))),
             );
 

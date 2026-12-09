@@ -60,19 +60,19 @@ impl CapcoveApp {
         let hosted = item.hosted.is_some();
         let drive_only = item.hosted == Some(Hosted::Drive);
         if item.youtube_id.is_none() && !drive_only {
-            entries.push(Some(("youtube", "Upload to YouTube", ACCENT_300, Action::UploadYoutube)));
+            entries.push(Some(("youtube", t("Upload to YouTube"), ACCENT_300, Action::UploadYoutube)));
             entries.push(None);
         }
         if let Some(id) = &item.youtube_id {
             entries.push(Some((
                 "youtube",
-                "Open on YouTube",
+                t("Open on YouTube"),
                 ACCENT_300,
                 Action::OpenUrl(format!("https://youtube.com/watch?v={id}")),
             )));
             entries.push(Some((
                 "youtube",
-                "Open in YT Studio",
+                t("Open in YT Studio"),
                 STONE_200,
                 Action::OpenUrl(format!("https://studio.youtube.com/video/{id}/edit")),
             )));
@@ -80,41 +80,41 @@ impl CapcoveApp {
         }
         let busy = self.transfers.contains_key(&item.name);
         if drive_only && !busy {
-            entries.push(Some(("download", "Download to device", ACCENT_300, Action::DownloadDrive)));
+            entries.push(Some(("download", t("Download to device"), ACCENT_300, Action::DownloadDrive)));
         }
         if !hosted && item.drive_id.is_none() && self.drive_connected && !busy {
-            entries.push(Some(("cloud-upload", "Upload to Drive", STONE_200, Action::UploadDrive)));
+            entries.push(Some(("cloud-upload", t("Upload to Drive"), STONE_200, Action::UploadDrive)));
         }
         if let Some(url) = item.drive_url() {
-            entries.push(Some(("external", "Open in Drive", STONE_200, Action::OpenUrl(url.clone()))));
-            entries.push(Some(("link", "Copy Drive link", STONE_200, Action::Copy(url))));
+            entries.push(Some(("external", t("Open in Drive"), STONE_200, Action::OpenUrl(url.clone()))));
+            entries.push(Some(("link", t("Copy Drive link"), STONE_200, Action::Copy(url))));
         }
         if matches!(entries.last(), Some(Some(_))) {
             entries.push(None);
         }
         if item.on_youtube_only() {
-            entries.push(Some(("delete-outline", "Remove from list", RED_400, Action::RemoveFromList)));
+            entries.push(Some(("delete-outline", t("Remove from list"), RED_400, Action::RemoveFromList)));
             entries.push(None);
         }
-        entries.push(Some(("tag", "Assign Tags", STONE_200, Action::Tags)));
-        entries.push(Some(("info", "Details", STONE_200, Action::Details)));
+        entries.push(Some(("tag", t("Tags"), STONE_200, Action::Tags)));
+        entries.push(Some(("info", t("Details"), STONE_200, Action::Details)));
         if !hosted {
             entries.push(None);
-            entries.push(Some(("folder", "Show in Folder", STONE_200, Action::Reveal)));
+            entries.push(Some(("folder", t("Show in Folder"), STONE_200, Action::Reveal)));
             if self.view == View::Gallery {
-                entries.push(Some(("folders", "Show in Folder View", STONE_200, Action::ShowInFolderView)));
+                entries.push(Some(("folders", t("Show in Folder View"), STONE_200, Action::ShowInFolderView)));
             }
             entries.push(None);
-            entries.push(Some(("hard-drive", "Delete local copy", RED_400, Action::Delete)));
+            entries.push(Some(("hard-drive", t("Delete local copy"), RED_400, Action::Delete)));
             if item.drive_id.is_some() && !busy {
-                entries.push(Some(("cloud", "Remove Drive backup", RED_400, Action::DeleteFrom(DeleteTarget::Drive))));
+                entries.push(Some(("cloud", t("Remove Drive backup"), RED_400, Action::DeleteFrom(DeleteTarget::Drive))));
                 entries.push(None);
-                entries.push(Some(("delete-outline", "Delete everywhere", RED_400, Action::DeleteFrom(DeleteTarget::Both))));
+                entries.push(Some(("delete-outline", t("Delete everywhere"), RED_400, Action::DeleteFrom(DeleteTarget::Both))));
             }
         }
         if drive_only && !busy {
             entries.push(None);
-            entries.push(Some(("delete-outline", "Delete from Drive", RED_400, Action::DeleteFrom(DeleteTarget::Drive))));
+            entries.push(Some(("delete-outline", t("Delete from Drive"), RED_400, Action::DeleteFrom(DeleteTarget::Drive))));
         }
 
         let tags_top = 6.
@@ -285,7 +285,7 @@ impl CapcoveApp {
                     .cursor_pointer()
                     .hover(|s| s.bg(c(STONE_800)).text_color(c(STONE_200)))
                     .child(icon("pencil", 13., STONE_500))
-                    .child("Manage tags")
+                    .child(t("Manage Tags"))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.card_menu = None;
                         this.open_tag_manage(window, cx);
@@ -372,19 +372,19 @@ impl CapcoveApp {
 
         let mut rows = Vec::new();
         if let Some(app) = &item.app {
-            rows.push(row("Game / App", text(app.clone())));
+            rows.push(row(t("Game / App"), text(app.clone())));
         }
         if let Some(folder) = &item.folder {
-            rows.push(row("Folder", text(folder.clone())));
+            rows.push(row(t("Folder"), text(folder.clone())));
         }
         rows.push(row(
-            "Type",
+            t("Type"),
             text(if item.kind == Kind::Clip { "Clip" } else { "Recording" }.into()),
         ));
         if let Some(ms) = item.modified_ms {
-            rows.push(row("Date", text(format::full_date(ms))));
+            rows.push(row(t("Date"), text(format::full_date(ms))));
         }
-        rows.push(row("Size", text(format::bytes_card(item.size))));
+        rows.push(row(t("Size"), text(format::bytes_card(item.size))));
         let resolution = item
             .resolution
             .or_else(|| self.probed.get(&item.name).and_then(|p| p.resolution));
@@ -392,11 +392,11 @@ impl CapcoveApp {
             rows.push(row("Resolution", text(format!("{w}×{h}"))));
         }
         let location = match (item.hosted, &item.drive_id) {
-            (Some(Hosted::Drive), _) => "Drive only",
-            (None, Some(_)) => "Local + Drive",
-            _ => "Local only",
+            (Some(Hosted::Drive), _) => t("Drive only"),
+            (None, Some(_)) => t("Local + Drive"),
+            _ => t("Local only"),
         };
-        rows.push(row("Location", text(location.into())));
+        rows.push(row(t("Location"), text(location.into())));
         let tags: Vec<_> = item
             .tags
             .iter()
@@ -404,7 +404,7 @@ impl CapcoveApp {
             .collect();
         if !tags.is_empty() {
             rows.push(row(
-                "Tags",
+                t("Tags"),
                 div()
                     .flex()
                     .flex_wrap()
@@ -429,7 +429,7 @@ impl CapcoveApp {
             ));
         }
         rows.push(row(
-            "Path",
+            t("Path"),
             div()
                 .text_size(px(11.))
                 .text_color(c(STONE_400))

@@ -64,20 +64,20 @@ const CREDITS: &[(&str, &str, &str)] = &[
 impl Page {
     fn label(self) -> &'static str {
         match self {
-            Page::General => "General",
-            Page::Shortcuts => "Shortcuts",
-            Page::About => "About",
-            Page::Mode => "Recording Mode",
-            Page::Quality => "Recording Quality",
-            Page::Replay => "Replay Buffer",
-            Page::Youtube => "YouTube Streaming",
-            Page::Audio => "Recording Audio",
-            Page::Games => "Games",
-            Page::Indicator => "Recording Indicator",
-            Page::Notifications => "Notifications",
-            Page::Sounds => "Sound Effects",
+            Page::General => t("General"),
+            Page::Shortcuts => t("Shortcuts"),
+            Page::About => t("About"),
+            Page::Mode => t("Recording Mode"),
+            Page::Quality => t("Recording Quality"),
+            Page::Replay => t("Replay Buffer"),
+            Page::Youtube => t("YouTube Streaming"),
+            Page::Audio => t("Recording Audio"),
+            Page::Games => t("Games"),
+            Page::Indicator => t("Recording Indicator"),
+            Page::Notifications => t("Notifications"),
+            Page::Sounds => t("Sound Effects"),
             Page::Drive => "Google Drive",
-            Page::Storage => "Storage",
+            Page::Storage => t("Storage"),
         }
     }
 
@@ -102,20 +102,20 @@ impl Page {
 
     fn desc(self) -> &'static str {
         match self {
-            Page::General => "Language, startup behavior and admin mode.",
-            Page::Shortcuts => "Customize hotkeys for recording windows, areas, full screen and replay saves.",
-            Page::About => "Version, updates and licenses.",
-            Page::Mode => "What Capcove does automatically when it detects a fullscreen game.",
-            Page::Quality => "Resolution, encoder, bitrate and output format for your recordings.",
-            Page::Replay => "Keep the last few minutes buffered so you can save them after the fact.",
-            Page::Youtube => "Settings for streaming your gameplay live to YouTube.",
-            Page::Audio => "Pick which system outputs and microphones get recorded.",
-            Page::Games => "Which games auto-detection reacts to — toggle games on or off, sync the catalog, add your own.",
-            Page::Indicator => "Corner for the on-screen recording/replay/mic badges.",
-            Page::Notifications => "Corner and which on-screen alerts Capcove shows you.",
-            Page::Sounds => "Sound effects for recording and replay-buffer start/stop/save, each on its own switch.",
-            Page::Drive => "Back your recordings and screenshots up to Google Drive.",
-            Page::Storage => "Choose where Capcove stores the gameplay it captures and how Capcove should use space on your PC.",
+            Page::General => t("Language, startup behavior and admin mode."),
+            Page::Shortcuts => t("Customize hotkeys for recording windows, areas, full screen and replay saves."),
+            Page::About => t("Version, updates and licenses."),
+            Page::Mode => t("What Capcove does automatically when it detects a fullscreen game."),
+            Page::Quality => t("Resolution, encoder, bitrate and output format for your recordings."),
+            Page::Replay => t("Keep the last few minutes buffered so you can save them after the fact."),
+            Page::Youtube => t("Settings for streaming your gameplay live to YouTube."),
+            Page::Audio => t("Pick which system outputs and microphones get recorded."),
+            Page::Games => t("Which games auto-detection reacts to — toggle games on or off, sync the catalog, add your own."),
+            Page::Indicator => t("Corner for the on-screen recording/replay/mic badges."),
+            Page::Notifications => t("Corner and which on-screen alerts Capcove shows you."),
+            Page::Sounds => t("Sound effects for recording and replay-buffer start/stop/save, each on its own switch."),
+            Page::Drive => t("Back your recordings and screenshots up to Google Drive."),
+            Page::Storage => t("Choose where Capcove stores the gameplay it captures and how Capcove should use space on your PC."),
         }
     }
 
@@ -639,23 +639,23 @@ impl CapcoveApp {
             .font_weight(FontWeight::MEDIUM)
             .when(self.elevated, |s| s.bg(a(EMERALD_500, 0.2)).text_color(c(EMERALD_500)))
             .when(!self.elevated, |s| s.bg(c(STONE_800)).text_color(c(STONE_500)))
-            .child(if self.elevated { "Administrator" } else { "Standard user" })
+            .child(if self.elevated { t("Administrator") } else { t("Standard user") })
             .into_any_element();
 
         let mut startup = vec![
-            row("Start on system startup", None, vec![self.toggle(&["autostart"], false, cx)]),
-            row("Open gallery on start", None, vec![self.toggle(&["start_with_gallery"], false, cx)]),
+            row(t("Start on system startup"), None, vec![self.toggle(&["autostart"], false, cx)]),
+            row(t("Open gallery on start"), None, vec![self.toggle(&["start_with_gallery"], false, cx)]),
             row(
-                "Run as administrator",
-                Some("Required for shortcuts to work with programs that run elevated"),
+                t("Run as administrator"),
+                Some(t("Required for shortcuts to work with programs that run elevated")),
                 vec![badge, self.toggle(&["run_as_admin"], false, cx)],
             ),
         ];
         if run_as_admin && !self.elevated {
             startup.push(row(
-                "Restart required to activate administrator mode",
+                t("Restart required to activate administrator mode"),
                 None,
-                vec![button("restart-admin", "Restart as Administrator", true)
+                vec![button("restart-admin", t("Restart as Administrator"), true)
                     .on_click(cx.listener(|_, _, _, cx| restart_elevated(cx)))
                     .into_any_element()],
             ));
@@ -672,14 +672,14 @@ impl CapcoveApp {
         }
 
         vec![
-            card(Some("Language"), vec![languages]).into_any_element(),
-            card(Some("Startup"), startup).into_any_element(),
+            card(Some(t("Language")), vec![languages]).into_any_element(),
+            card(Some(t("Startup")), startup).into_any_element(),
             card(
-                Some("Logs"),
+                Some(t("Logs")),
                 vec![row(
-                    "Open the app log file to diagnose recording issues.",
+                    t("Open the app log file to diagnose recording issues."),
                     None,
-                    vec![button("open-logs", "Open Logs", false)
+                    vec![button("open-logs", t("Open Logs"), false)
                         .on_click(cx.listener(|_, _, _, cx| {
                             if let Some(path) = log_file().filter(|path| path.exists()) {
                                 cx.open_with_system(&path);
@@ -759,7 +759,7 @@ impl CapcoveApp {
                     .text_color(c(STONE_400))
                     .cursor_pointer()
                     .hover(|s| s.bg(a(STONE_800, 0.5)).text_color(c(STONE_200)))
-                    .child(if self.release_history_loading { "Loading history…" } else { "Release history" })
+                    .child(if self.release_history_loading { t("Loading history…") } else { t("Release history") })
                     .on_click(cx.listener(|this, _, _, cx| this.open_release_history(cx))),
             );
 
@@ -774,9 +774,9 @@ impl CapcoveApp {
             .on_click(cx.listener(|this, _, window, cx| this.open_legal_doc(LegalDoc::License, window, cx)))
             .into_any_element();
         let facts = panel()
-            .child(info_row("Developer", value("Alperen Çetin (xacnio)"), false))
+            .child(info_row(t("Developer"), value("Alperen Çetin (xacnio)"), false))
             .child(info_row("Platform", value("Windows (GPUI)"), false))
-            .child(info_row("License", license, true));
+            .child(info_row(t("License"), license, true));
 
         let credits = div()
             .w_full()
@@ -871,10 +871,10 @@ impl CapcoveApp {
                     .w_full()
                     .flex()
                     .gap(px(8.))
-                    .child(outline_button("terms", None, "Terms of Service").on_click(cx.listener(|this, _, window, cx| {
+                    .child(outline_button("terms", None, t("Terms of Service")).on_click(cx.listener(|this, _, window, cx| {
                         this.open_legal_doc(LegalDoc::Terms, window, cx)
                     })))
-                    .child(outline_button("privacy", None, "Privacy Policy").on_click(cx.listener(|this, _, window, cx| {
+                    .child(outline_button("privacy", None, t("Privacy Policy")).on_click(cx.listener(|this, _, window, cx| {
                         this.open_legal_doc(LegalDoc::Privacy, window, cx)
                     }))),
             )
@@ -918,8 +918,8 @@ impl CapcoveApp {
                         div()
                             .flex()
                             .gap(px(8.))
-                            .child(link("repo", Some("repo"), "Repository", REPO))
-                            .child(link("issues", Some("issue"), "Issues", "https://github.com/xacnio/capcove/issues")),
+                            .child(link("repo", Some("repo"), t("Repository"), REPO))
+                            .child(link("issues", Some("issue"), t("Issues"), "https://github.com/xacnio/capcove/issues")),
                     ),
             )
             .child(credits)

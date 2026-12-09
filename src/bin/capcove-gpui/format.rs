@@ -1,4 +1,19 @@
-use chrono::{Datelike, Local, TimeZone};
+use chrono::{DateTime, Datelike, Local, TimeZone};
+
+use crate::i18n::is_turkish;
+
+const TR_MONTHS: [&str; 12] =
+    ["Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"];
+
+/// `strftime` with Turkish month names when Turkish is active.
+fn localized(time: &DateTime<Local>, pattern: &str) -> String {
+    if !is_turkish() {
+        return time.format(pattern).to_string();
+    }
+    let month = TR_MONTHS[time.month0() as usize];
+    let short: String = month.chars().take(3).collect();
+    time.format(&pattern.replace("%B", month).replace("%b", &short)).to_string()
+}
 
 pub fn duration(secs: f64) -> String {
     let total = secs.round() as u64;
@@ -32,8 +47,9 @@ fn scaled(bytes: u64, units: &[&str]) -> String {
 pub fn relative(ms: i64) -> String {
     let now = Local::now();
     let mut diff = ((now.timestamp_millis() - ms).max(0) as f64) / 1000.0;
+    let tr = is_turkish();
     if diff < 5.0 {
-        return "just now".into();
+        return if tr { "az önce" } else { "just now" }.into();
     }
     let start_of_today = Local
         .with_ymd_and_hms(now.year(), now.month(), now.day(), 0, 0, 0)
@@ -42,23 +58,26 @@ pub fn relative(ms: i64) -> String {
         .unwrap_or(0);
     const DAY_MS: i64 = 24 * 60 * 60 * 1000;
     if ms >= start_of_today && diff >= 3600.0 {
-        return "Today".into();
+        return if tr { "Bugün" } else { "Today" }.into();
     }
     if ms >= start_of_today - DAY_MS && ms < start_of_today {
-        return "Yesterday".into();
+        return if tr { "Dün" } else { "Yesterday" }.into();
     }
-    const UNITS: [(f64, &str, &str); 7] = [
-        (60.0, "second", "seconds"),
-        (60.0, "minute", "minutes"),
-        (24.0, "hour", "hours"),
-        (7.0, "day", "days"),
-        (4.345, "week", "weeks"),
-        (12.0, "month", "months"),
-        (f64::INFINITY, "year", "years"),
+    const UNITS: [(f64, &str, &str, &str); 7] = [
+        (60.0, "second", "seconds", "saniye"),
+        (60.0, "minute", "minutes", "dakika"),
+        (24.0, "hour", "hours", "saat"),
+        (7.0, "day", "days", "gün"),
+        (4.345, "week", "weeks", "hafta"),
+        (12.0, "month", "months", "ay"),
+        (f64::INFINITY, "year", "years", "yıl"),
     ];
-    for (size, one, many) in UNITS {
+    for (size, one, many, turkish) in UNITS {
         if diff < size {
             let value = (diff.floor() as u64).max(1);
+            if tr {
+                return format!("{value} {turkish} önce");
+            }
             return format!("{value} {} ago", if value == 1 { one } else { many });
         }
         diff /= size;
@@ -68,7 +87,7 @@ pub fn relative(ms: i64) -> String {
 
 pub fn when(ms: i64) -> String {
     let Some(time) = Local.timestamp_millis_opt(ms).single() else { return String::new() };
-    let clock = time.format("%I:%M %p").to_string();
+    let clock = time.format(if is_turkish() { "%H:%M" } else { "%I:%M %p" }).to_string();
     match relative(ms) {
         rel if rel.is_empty() => clock,
         rel => format!("{rel}, {clock}"),
@@ -80,15 +99,19 @@ pub fn full_date(ms: i64) -> String {
     Local
         .timestamp_millis_opt(ms)
         .single()
-        .map(|time| time.format("%B %-d, %Y at %-I:%M:%S %p").to_string())
+        .map(|time| localized(&time, if is_turkish() { "%-d %B %Y %H:%M:%S" } else { "%B %-d, %Y at %-I:%M:%S %p" }))
         .unwrap_or_default()
 }
 
 /// Date group label in the given `strftime` pattern, e.g. "DECEMBER 9, 2026".
 pub fn date_label(ms: Option<i64>, pattern: &str) -> String {
+    let pattern = match pattern {
+        "%B %-d, %Y" if is_turkish() => "%-d %B %Y",
+        other => other,
+    };
     ms.and_then(|ms| Local.timestamp_millis_opt(ms).single())
-        .map(|time| time.format(pattern).to_string().to_uppercase())
-        .unwrap_or_else(|| "UNKNOWN DATE".into())
+        .map(|time| crate::i18n::upper(&localized(&time, pattern)))
+        .unwrap_or_else(|| crate::i18n::upper(crate::i18n::t("Unknown date")))
 }
 
 /// Playback time, e.g. "3:01" or "1:02:03".
@@ -105,6 +128,12 @@ pub fn clock(secs: f64) -> String {
 /// "Today, 03:45 PM" for the last two days, else "Dec 3, 2026, 1:35 AM".
 pub fn player_when(ms: i64) -> String {
     let Some(time) = Local.timestamp_millis_opt(ms).single() else { return String::new() };
+    if is_turkish() {
+        return match relative(ms).as_str() {
+            rel @ ("Bugün" | "Dün") => format!("{rel}, {}", time.format("%H:%M")),
+            _ => localized(&time, "%-d %b %Y, %H:%M"),
+        };
+    }
     match relative(ms).as_str() {
         rel @ ("Today" | "Yesterday") => format!("{rel}, {}", time.format("%I:%M %p")),
         _ => time.format("%b %-d, %Y, %-I:%M %p").to_string(),

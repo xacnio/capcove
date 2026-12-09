@@ -116,13 +116,13 @@ impl CapcoveApp {
                     .child(div().flex_none().text_color(c(STONE_500)).child(fmt_bytes(entry.size)))
             }));
         let note = if state.recycle_bin {
-            "These went to the Recycle Bin — you can still restore them from there."
+            t("These went to the Recycle Bin — you can still restore them from there.")
         } else {
-            "The Recycle Bin was off, so these are gone for good."
+            t("The Recycle Bin was off, so these are gone for good.")
         };
         section(
             icon("cleaning", 24., ACCENT_400),
-            "Storage cleanup",
+            t("Storage cleanup"),
             div()
                 .flex()
                 .flex_col()
@@ -167,7 +167,7 @@ impl CapcoveApp {
         let over_limit = state.over_limit.map(|(used, limit)| {
             section(
                 icon("warning", 24., AMBER_400),
-                "Over your storage limit",
+                t("Over your storage limit"),
                 div().mt(px(4.)).text_size(px(14.)).text_color(c(STONE_300)).child(format!(
                     "Using {} of your {} limit, and auto-delete is off — nothing will be cleaned up automatically.",
                     fmt_bytes(used),
@@ -204,7 +204,7 @@ impl CapcoveApp {
                         })),
                 )
             })
-            .child(button("storage-summary-close", "Got it", true).on_click(cx.listener(|this, _, _, cx| this.ack_storage_summary(cx))));
+            .child(button("storage-summary-close", t("Got it"), true).on_click(cx.listener(|this, _, _, cx| this.ack_storage_summary(cx))));
         let dialog = div()
             .id("storage-summary")
             .w(px(480.))
