@@ -96,6 +96,11 @@ impl MetaStore {
         });
     }
 
+    /// JSON view of `update`, for callers that edit the file's raw form.
+    pub fn edit_json(&self, f: impl FnOnce(&mut serde_json::Value)) -> std::io::Result<serde_json::Value> {
+        self.store.edit_json(f)
+    }
+
     /// Applies `f` to the latest map and saves; used by sync merges so
     /// entries written meanwhile are kept.
     pub fn update<R>(&self, f: impl FnOnce(&mut HashMap<String, VideoMeta>) -> R) -> R {

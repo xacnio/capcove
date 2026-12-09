@@ -72,10 +72,19 @@ impl Settings {
         }
         insert(&mut self.values, path, value.clone());
         let Some(file) = &self.path else { return Ok(()) };
-        let mut fresh = crate::jsonfile::read_object(file)?;
-        insert(&mut fresh, path, value);
-        crate::jsonfile::write(file, &Value::Object(fresh.clone()))?;
-        self.values = fresh;
+        if let Some(store) = crate::engine::store::<capcove_engine::config::ConfigStore>() {
+            let saved = store.edit_json(|json| {
+                if let Value::Object(map) = json {
+                    insert(map, path, value);
+                }
+            })?;
+            self.values = saved.as_object().cloned().unwrap_or_default();
+        } else {
+            let mut fresh = crate::jsonfile::read_object(file)?;
+            insert(&mut fresh, path, value);
+            crate::jsonfile::write(file, &Value::Object(fresh.clone()))?;
+            self.values = fresh;
+        }
         GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Ok(())
     }

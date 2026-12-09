@@ -325,6 +325,15 @@ impl GamesDb {
         db
     }
 
+    /// `games_prefs.json` as JSON, for callers that edit its raw form.
+    pub fn prefs_json(&self) -> std::io::Result<serde_json::Value> {
+        self.prefs.read_json()
+    }
+
+    pub fn edit_prefs_json(&self, f: impl FnOnce(&mut serde_json::Value)) -> std::io::Result<serde_json::Value> {
+        self.prefs.edit_json(f)
+    }
+
     pub fn is_disabled(&self, exe: &str) -> bool {
         self.prefs.lock().disabled.contains(&exe.to_ascii_lowercase())
     }

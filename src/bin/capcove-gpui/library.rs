@@ -69,6 +69,9 @@ pub fn save_tags(tags: &[Tag]) -> std::io::Result<()> {
             })
         })
         .collect();
+    if let Some(store) = crate::engine::store::<capcove_engine::tag::TagStore>() {
+        return store.edit_json(|json| *json = Value::Array(list)).map(drop);
+    }
     let path = dirs.config.join("tags.json");
     crate::jsonfile::read(&path)?;
     crate::jsonfile::write(&path, &Value::Array(list))
@@ -76,6 +79,15 @@ pub fn save_tags(tags: &[Tag]) -> std::io::Result<()> {
 
 /// Applies `change` to `metadata.json` (keyed by relative name) and saves it.
 pub fn edit_metadata(change: impl FnOnce(&mut serde_json::Map<String, Value>)) -> std::io::Result<()> {
+    if let Some(store) = crate::engine::store::<capcove_engine::meta::MetaStore>() {
+        return store
+            .edit_json(|json| {
+                if let Value::Object(map) = json {
+                    change(map);
+                }
+            })
+            .map(drop);
+    }
     let dirs = dirs().ok_or_else(|| std::io::Error::other("no config folder"))?;
     let path = dirs.config.join("metadata.json");
     let mut map = crate::jsonfile::read_object(&path)?;

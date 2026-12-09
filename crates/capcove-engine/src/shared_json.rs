@@ -149,6 +149,23 @@ impl<T: Serialize + DeserializeOwned + Default> SharedJson<T> {
         self.try_edit(f).0
     }
 
+    /// Latest contents as JSON.
+    pub fn read_json(&self) -> std::io::Result<serde_json::Value> {
+        self.read(|value| serde_json::to_value(value).map_err(std::io::Error::other))
+    }
+
+    /// Edits the latest contents as JSON and saves. Nothing changes when the
+    /// result no longer fits the stored type. Returns the saved contents.
+    pub fn edit_json(&self, f: impl FnOnce(&mut serde_json::Value)) -> std::io::Result<serde_json::Value> {
+        let mut inner = self.inner.lock().unwrap();
+        self.refresh(&mut inner);
+        let mut json = serde_json::to_value(&inner.value).map_err(std::io::Error::other)?;
+        f(&mut json);
+        inner.value = serde_json::from_value(json).map_err(std::io::Error::other)?;
+        self.save(&mut inner)?;
+        serde_json::to_value(&inner.value).map_err(std::io::Error::other)
+    }
+
     pub fn try_edit<R>(&self, f: impl FnOnce(&mut T) -> R) -> (R, std::io::Result<()>) {
         let mut inner = self.inner.lock().unwrap();
         self.refresh(&mut inner);
@@ -208,6 +225,17 @@ mod tests {
         store.edit(|m| m.insert("c".into(), 3));
         let saved: HashMap<String, i32> = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(saved.len(), 3);
+    }
+
+    #[test]
+    fn json_edit_keeps_the_file_when_it_no_longer_fits() {
+        let path = temp("json-edit.json");
+        let store: SharedJson<HashMap<String, i32>> = SharedJson::load(path.clone());
+        store.edit_json(|v| v["a"] = 1.into()).unwrap();
+        assert!(store.edit_json(|v| v["b"] = "text".into()).is_err());
+        let saved: HashMap<String, i32> = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved, HashMap::from([("a".to_string(), 1)]));
+        assert_eq!(store.read(|m| m.len()), 1);
     }
 
     #[test]

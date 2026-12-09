@@ -136,7 +136,7 @@ pub fn sync(progress: impl Fn(usize, usize) + Sync) -> Result<(usize, usize), St
     let games = Catalog::parse(&bytes).ok_or("Catalog response did not parse")?.by_exe.len();
     let dir = config_dir().ok_or("No config folder")?;
     let _ = std::fs::create_dir_all(dir.join("cache"));
-    let _ = std::fs::write(dir.join("cache").join("games_db.json"), &bytes);
+    let _ = capcove_engine::shared_json::write_atomic(&dir.join("cache").join("games_db.json"), &bytes);
 
     let icons_dir = dir.join("icon_cache_catalog");
     let _ = std::fs::create_dir_all(&icons_dir);
@@ -209,13 +209,20 @@ impl Prefs {
     /// Re-reads the file before a change so the recorder's edits since load
     /// are kept; fails instead of starting from empty when it can't be parsed.
     fn reload(&mut self) -> std::io::Result<()> {
-        if let Some(path) = &self.path {
+        if let Some(games) = crate::engine::store::<capcove_engine::games_db::GamesDb>() {
+            self.value = games.prefs_json()?.as_object().cloned().unwrap_or_default();
+        } else if let Some(path) = &self.path {
             self.value = crate::jsonfile::read_object(path)?;
         }
         Ok(())
     }
 
-    fn save(&self) -> std::io::Result<()> {
+    fn save(&mut self) -> std::io::Result<()> {
+        if let Some(games) = crate::engine::store::<capcove_engine::games_db::GamesDb>() {
+            let value = Value::Object(self.value.clone());
+            self.value = games.edit_prefs_json(|json| *json = value)?.as_object().cloned().unwrap_or_default();
+            return Ok(());
+        }
         let Some(path) = &self.path else { return Ok(()) };
         crate::jsonfile::write(path, &Value::Object(self.value.clone()))
     }

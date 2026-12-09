@@ -26,6 +26,13 @@ pub fn handle() -> Option<&'static AppHandle> {
     ENGINE.get()
 }
 
+/// One of the engine's shared stores. Files the engine owns are written
+/// through these so its cached copy and the file never drift apart.
+pub fn store<T: Send + Sync + 'static>() -> Option<std::sync::Arc<T>> {
+    use capcove_engine::host::Manager;
+    Some(handle()?.state::<std::sync::Arc<T>>().inner().clone())
+}
+
 /// Lets the engine pick up a sign-in change made in the settings.
 pub fn reload_drive() {
     use capcove_engine::host::Manager;
