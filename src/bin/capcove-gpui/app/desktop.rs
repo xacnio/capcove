@@ -22,10 +22,23 @@ pub enum Command {
     Show,
     Menu(String),
     Hotkey(String),
+    Play(String),
+    /// Window picker when true, area picker otherwise.
+    Pick(bool),
 }
 
 thread_local! {
     static TRAY: RefCell<Option<TrayIcon>> = const { RefCell::new(None) };
+    static SENDER: RefCell<Option<Sender<Command>>> = const { RefCell::new(None) };
+}
+
+/// Queues a command for the main window.
+pub fn send(command: Command) {
+    SENDER.with(|sender| {
+        if let Some(sender) = sender.borrow().as_ref() {
+            let _ = sender.send(command);
+        }
+    });
 }
 
 pub struct Desktop {
@@ -38,6 +51,7 @@ pub struct Desktop {
 pub fn init(window: &mut Window, cx: &mut Context<CapcoveApp>) -> Option<Desktop> {
     let engine = crate::engine::handle()?;
     let (sender, receiver) = channel::<Command>();
+    SENDER.with(|slot| *slot.borrow_mut() = Some(sender.clone()));
     let hotkeys = match Hotkeys::new(sender.clone()) {
         Ok(hotkeys) => Some(hotkeys),
         Err(e) => {
@@ -104,6 +118,12 @@ impl CapcoveApp {
         match command {
             Command::Show => reveal(window, cx),
             Command::Hotkey(id) => self.run_shortcut(&id, cx),
+            Command::Play(name) => {
+                self.view = View::Gallery;
+                reveal(window, cx);
+                self.open_player(&name, window, cx);
+            }
+            Command::Pick(windows) => self.pick(windows, windows, cx),
             Command::Menu(id) => match id.as_str() {
                 "gallery" => {
                     self.view = View::Gallery;
@@ -136,12 +156,21 @@ impl CapcoveApp {
         let Some(engine) = crate::engine::handle() else { return };
         match shortcuts::run_slot_id(engine, slot) {
             None => {}
-            Some(Request::Wheel) => {
-                self.toast_with(crate::i18n::t("Not available yet").into(), true, cx);
-            }
+            Some(Request::Wheel) => super::wheel::toggle(self.recent_clips(), cx),
             Some(Request::PickWindow { multi_monitor }) => self.pick(true, multi_monitor, cx),
             Some(Request::PickArea) => self.pick(false, false, cx),
         }
+    }
+
+    fn recent_clips(&self) -> Vec<super::wheel::Clip> {
+        let Some(library) = &self.library else { return Vec::new() };
+        let mut items: Vec<_> = library.items.iter().filter(|item| item.hosted.is_none()).collect();
+        items.sort_by_key(|item| std::cmp::Reverse(item.modified_ms));
+        items
+            .into_iter()
+            .take(5)
+            .map(|item| super::wheel::Clip { name: item.name.clone(), thumb: item.thumb.clone() })
+            .collect()
     }
 
     fn pick(&mut self, windows: bool, every_monitor: bool, cx: &mut Context<Self>) {

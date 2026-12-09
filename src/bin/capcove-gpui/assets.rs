@@ -27,6 +27,10 @@ icons!(
     "hud-history", "hud-rewind", "hud-bolt", "hud-sparkle", "hud-hourglass", "hud-mic",
     "hud-mic-alt", "hud-speaker", "hud-headset", "hud-star", "hud-heart", "hud-diamond",
     "hud-crown", "hud-shield", "hud-trophy", "hud-rocket", "hud-skull", "hud-ghost", "hud-swords",
+    "wheel-save", "wheel-record", "wheel-stop", "wheel-buffer", "wheel-window", "wheel-area", "wheel-gallery",
+    "wheel-settings", "wheel-back", "wheel-cursor", "wheel-speaker", "wheel-mic", "wheel-youtube", "wheel-live",
+    "wheel-target", "wheel-gauge", "wheel-signal", "wheel-chip", "wheel-file", "wheel-folder", "wheel-globe",
+    "wheel-controller",
 );
 
 pub const LOGO: &[u8] = include_bytes!("../../assets/logo.png");

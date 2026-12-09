@@ -190,3 +190,95 @@ pub fn tray_menu(app: &AppHandle) -> Vec<MenuEntry> {
     ]);
     entries
 }
+
+fn spawn_result<F>(app: &AppHandle, task: impl FnOnce(AppHandle) -> F + Send + 'static)
+where
+    F: std::future::Future<Output = Result<(), String>> + Send + 'static,
+{
+    let app = app.clone();
+    async_runtime::spawn(async move {
+        if let Err(e) = task(app.clone()).await {
+            crate::notify_error(&app, &e);
+        }
+    });
+}
+
+fn is_recording(app: &AppHandle) -> bool {
+    app.state::<Arc<RecordingManager>>().is_recording()
+}
+
+/// Runs a wheel wedge. `folder` overrides the recording folder for actions
+/// that start a recording directly.
+pub fn wheel_action(app: &AppHandle, action: &str, folder: Option<String>) -> Option<Request> {
+    use crate::games_db::GamesDb;
+    use crate::recording::{self, replay_buffer};
+    let target = || app.state::<Arc<GamesDb>>().current_target();
+    match action {
+        "save_replay" => {
+            let app = app.clone();
+            async_runtime::spawn_blocking(move || {
+                if let Err(e) = replay_buffer::save_replay(&app) {
+                    crate::notify_error(&app, &e);
+                }
+            });
+        }
+        "toggle_recording" if is_recording(app) => stop_recording(app),
+        "toggle_recording" => spawn_result(app, |app| async move {
+            recording::start_monitor_recording(&app).await.map(drop)
+        }),
+        "toggle_local_recording" => spawn_result(app, |app| async move {
+            recording::toggle_local_recording(&app).await.map(drop)
+        }),
+        "toggle_live_streaming" => spawn_result(app, |app| async move {
+            recording::toggle_live_streaming(&app).await.map(drop)
+        }),
+        "toggle_buffer" => {
+            if app.state::<Arc<replay_buffer::ReplayBufferManager>>().is_running() {
+                let app = app.clone();
+                async_runtime::spawn_blocking(move || {
+                    let _ = replay_buffer::stop_replay_buffer(&app);
+                });
+            } else {
+                // The detected game wins over the default target; the wheel has focus now.
+                let target = target().map(|t| crate::config::ReplayBufferTarget::SpecificWindow {
+                    hwnd: t.hwnd,
+                    title: t.title,
+                    app: t.app,
+                });
+                spawn_result(app, |app| async move { replay_buffer::start_replay_buffer_with_target(&app, target).await });
+            }
+        }
+        "record_window" => return Some(Request::PickWindow { multi_monitor: true }),
+        "record_area" => return Some(Request::PickArea),
+        "record_monitor_live" | "record_monitor_stream_only" if !is_recording(app) => {
+            let local = action == "record_monitor_live";
+            spawn_result(app, move |app| async move {
+                let live = recording::try_start_live_broadcast(&app, None).await;
+                // Stream only: without a broadcast nothing starts.
+                if live.is_none() && !local {
+                    return Ok(());
+                }
+                recording::start_monitor_recording_live(&app, live, folder, local).await.map(drop)
+            });
+        }
+        "record_session" | "record_session_live" | "record_session_stream_only" => {
+            let Some(t) = target() else { return None };
+            if action != "record_session" && is_recording(app) {
+                return None;
+            }
+            let stream = action != "record_session";
+            let local = action != "record_session_stream_only";
+            spawn_result(app, move |app| async move {
+                let live = if stream { recording::try_start_live_broadcast(&app, Some(&t.app)).await } else { None };
+                if stream && live.is_none() && !local {
+                    return Ok(());
+                }
+                recording::start_window_recording_live(&app, t.hwnd, t.title, t.app, live, folder, local, false)
+                    .await
+                    .map(drop)
+            });
+        }
+        _ => {}
+    }
+    None
+}

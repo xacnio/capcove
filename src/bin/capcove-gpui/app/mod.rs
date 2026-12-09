@@ -4,6 +4,7 @@ mod card_menu;
 mod chrome;
 mod desktop;
 mod picker;
+mod wheel;
 mod drive_sync;
 mod folder_edit;
 mod folders;
@@ -349,6 +350,16 @@ impl CapcoveApp {
                 match event.name.as_str() {
                     "video-saved" | "library-changed" => reload = true,
                     "show-main" => show = true,
+                    "recording-stats" | "live-stats" => {
+                        let kbps = serde_json::from_str::<serde_json::Value>(event.payload()).ok().and_then(|v| v["bitrate_kbps"].as_u64());
+                        let target = if event.name == "live-stats" { &wheel::STREAM_KBPS } else { &wheel::LOCAL_KBPS };
+                        target.store(kbps.unwrap_or(0) as u32, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    "tray-recording" if event.payload() != "true" => {
+                        wheel::LOCAL_KBPS.store(0, std::sync::atomic::Ordering::Relaxed);
+                        wheel::STREAM_KBPS.store(0, std::sync::atomic::Ordering::Relaxed);
+                        desktop_events.push(event);
+                    }
                     "tray-refresh" | "tray-recording" | "tray-buffering" | "settings-changed" => desktop_events.push(event),
                     _ => {}
                 }

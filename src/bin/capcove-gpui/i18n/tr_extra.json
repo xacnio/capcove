@@ -47,9 +47,10 @@
  "{} selected": "{} öğe seçildi",
  "{} video": "{} video",
  "{} videos": "{} video",
-  "Not available yet": "Henüz kullanılamıyor",
  "Screen frozen — select window · Middle mouse for live · Esc to cancel": "Ekran donduruldu — pencere seçin · Orta tuş ile canlı moda geç · İptal için Esc",
  "Live screen — select window · Esc to cancel": "Canlı ekran — pencere seçin · İptal için Esc",
  "Screen frozen — select area · Middle mouse for live · Esc to cancel": "Ekran donduruldu — alan seçin · Orta tuş ile canlı moda geç · İptal için Esc",
- "Live screen — select area · Esc to cancel": "Canlı ekran — alan seçin · İptal için Esc"
+ "Live screen — select area · Esc to cancel": "Canlı ekran — alan seçin · İptal için Esc",
+ "Format": "Format",
+ "Folder: {}": "Klasör: {}"
 }

@@ -186,7 +186,7 @@ fn bgra(image: &RgbaImage) -> Arc<RenderImage> {
 }
 
 /// Puts the window exactly over the monitor, above everything, and focuses it.
-fn cover(window: &mut Window, info: &MonitorInfo, cx: &mut App) {
+pub(super) fn cover(window: &mut Window, info: &MonitorInfo, cx: &mut App) {
     let (x, y, w, h) = (info.x, info.y, info.w as i32, info.h as i32);
     window.defer(cx, move |window, _| {
         use windows::Win32::UI::WindowsAndMessaging::{
