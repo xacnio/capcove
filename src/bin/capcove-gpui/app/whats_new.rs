@@ -49,7 +49,7 @@ pub(super) fn rich(id: ElementId, inline: &Inline) -> AnyElement {
         .into_any_element()
 }
 
-fn notes(version: &str, body: &str) -> AnyElement {
+pub(super) fn notes(version: &str, body: &str) -> AnyElement {
     let blocks = releases::parse(releases::changelog(body));
     div()
         .flex()

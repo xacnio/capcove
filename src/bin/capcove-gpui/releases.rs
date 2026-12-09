@@ -35,6 +35,32 @@ pub fn fetch() -> Result<Vec<Release>, String> {
         .collect())
 }
 
+#[derive(Clone)]
+pub struct Update {
+    pub version: String,
+    pub notes: String,
+}
+
+/// The newer release the installer feed points at, if any.
+pub fn check_update() -> Result<Option<Update>, String> {
+    let resp = ureq::get("https://github.com/xacnio/capcove/releases/latest/download/latest.json")
+        .set("User-Agent", "capcove-app")
+        .timeout(std::time::Duration::from_secs(20))
+        .call()
+        .map_err(|err| err.to_string())?;
+    let text = resp.into_string().map_err(|err| err.to_string())?;
+    let feed: Value = serde_json::from_str(&text).map_err(|err| err.to_string())?;
+    let version = feed["version"].as_str().ok_or("Missing version in update feed")?.trim_start_matches('v');
+    Ok((compare(version, CURRENT) == Ordering::Greater).then(|| Update {
+        version: version.to_owned(),
+        notes: feed["notes"].as_str().unwrap_or_default().to_owned(),
+    }))
+}
+
+pub fn release_page(version: &str) -> String {
+    format!("https://github.com/xacnio/capcove/releases/tag/v{}", version.trim_start_matches('v'))
+}
+
 /// Numeric dotted-version compare ("1.0.2" < "1.0.10").
 pub fn compare(a: &str, b: &str) -> Ordering {
     let parts = |v: &str| -> Vec<u64> { v.trim_start_matches('v').split('.').map(|p| p.parse().unwrap_or(0)).collect() };

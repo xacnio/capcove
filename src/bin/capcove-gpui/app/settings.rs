@@ -743,6 +743,7 @@ impl CapcoveApp {
                     )
                     .child(self.toggle(&["auto_update"], true, cx)),
             )
+            .child(self.update_section(cx))
             .child(
                 div()
                     .id("release-history")

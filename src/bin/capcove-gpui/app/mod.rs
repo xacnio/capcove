@@ -24,6 +24,7 @@ mod settings_youtube;
 mod size_calculator;
 mod storage_summary;
 mod tag_manage;
+mod update;
 mod whats_new;
 mod youtube_upload;
 
@@ -166,6 +167,9 @@ pub struct CapcoveApp {
     _advanced_export: Task<()>,
     whats_new_task: Task<()>,
     release_history_loading: bool,
+    update_status: update::UpdateStatus,
+    update_modal: Option<crate::releases::Update>,
+    update_task: Task<()>,
     confirm_delete: Option<bulk::ConfirmDelete>,
     /// Items whose files are being deleted.
     deleting: HashSet<String>,
@@ -267,6 +271,9 @@ impl CapcoveApp {
             _advanced_export: Task::ready(()),
             whats_new_task: Task::ready(()),
             release_history_loading: false,
+            update_status: update::UpdateStatus::Idle,
+            update_modal: None,
+            update_task: Task::ready(()),
             confirm_delete: None,
             deleting: HashSet::new(),
             storage_summary_checked: false,
@@ -317,6 +324,9 @@ impl CapcoveApp {
                 if !this.storage_summary_checked {
                     this.check_storage_summary();
                     this.check_whats_new(cx);
+                    if this.settings.bool(&["auto_update"], true) {
+                        this.check_for_update(true, cx);
+                    }
                 }
                 cx.notify();
                 pending
@@ -412,6 +422,7 @@ impl Render for CapcoveApp {
             .children(self.confirm_delete_overlay(cx))
             .children(self.youtube_upload_overlay(window, cx))
             .children(self.advanced_export_overlay(cx))
+            .children(self.update_modal_overlay(cx))
             .children(self.whats_new_overlay(cx))
             .children(self.legal_doc_overlay(cx))
             .children(self.storage_summary_overlay(cx))
