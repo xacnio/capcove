@@ -26,7 +26,7 @@ pub fn ffmpeg() -> Option<PathBuf> {
     }
     #[cfg(debug_assertions)]
     {
-        let dev = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src-tauri/binaries/ffmpeg-x86_64-pc-windows-msvc.exe"));
+        let dev = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/packaging/binaries/ffmpeg-x86_64-pc-windows-msvc.exe"));
         if dev.is_file() {
             return Some(dev);
         }

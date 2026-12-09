@@ -22,7 +22,7 @@ fn resource(name: &str) -> Option<PathBuf> {
     }
     #[cfg(debug_assertions)]
     {
-        let dev = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src-tauri/resources")).join(name);
+        let dev = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/resources")).join(name);
         if dev.is_file() {
             return Some(dev);
         }

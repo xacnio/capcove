@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
     Packs the already-built Capcove release exe into a local .msix, without the
-    MSIX Packaging Tool GUI. Run `cargo build --release` / `npm run tauri build` first.
+    MSIX Packaging Tool GUI. Run `cargo build --release --features gpui-preview --bin capcove` first.
 
 .PARAMETER Arch
     "x64" or "arm64". Selects which release build to pack and sets the manifest's
@@ -26,11 +26,10 @@ param(
 $ErrorActionPreference = "Stop"
 
 $RepoRoot = Split-Path -Parent $PSScriptRoot
-$TauriDir = Join-Path $RepoRoot "src-tauri"
 $MsixDir = Join-Path $RepoRoot "scripts\msix"
 $CertDir = Join-Path $MsixDir ".cert"
-$StagingDir = Join-Path $TauriDir "target\msix-staging"
-$OutDir = Join-Path $TauriDir "target\msix-out"
+$StagingDir = Join-Path $RepoRoot "target\msix-staging"
+$OutDir = Join-Path $RepoRoot "target\msix-out"
 
 $ArchMsix = @{ x64 = "x64"; arm64 = "arm64" }
 $RustTarget = @{ x64 = "x86_64-pc-windows-msvc"; arm64 = "aarch64-pc-windows-msvc" }
@@ -61,21 +60,20 @@ function Find-SdkTool([string]$Name) {
     return $found.FullName
 }
 
-$tauriConf = Get-Content (Join-Path $TauriDir "tauri.conf.json") -Raw | ConvertFrom-Json
-$Version = $tauriConf.version
+$Version = (Select-String -Path (Join-Path $RepoRoot "Cargo.toml") -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
 $MsixVersion = "$Version.0"
 
 Write-Host "==> Capcove v$Version ($Arch)" -ForegroundColor Cyan
 
 # Host-arch builds land in target\release; cross-compiled builds land under
 # target\<triple>\release instead.
-$ExeSrc = Join-Path $TauriDir "target\$($RustTarget[$Arch])\release\capcove.exe"
+$ExeSrc = Join-Path $RepoRoot "target\$($RustTarget[$Arch])\release\capcove.exe"
 if (-not (Test-Path $ExeSrc)) {
-    $HostExeSrc = Join-Path $TauriDir "target\release\capcove.exe"
+    $HostExeSrc = Join-Path $RepoRoot "target\release\capcove.exe"
     if ($Arch -eq "x64" -and (Test-Path $HostExeSrc)) {
         $ExeSrc = $HostExeSrc
     } else {
-        throw "Build output not found at $ExeSrc. Build it first: cargo build --release --target $($RustTarget[$Arch]) (or npm run tauri build -- --target $($RustTarget[$Arch]))."
+        throw "Build output not found at $ExeSrc. Build it first: cargo build --release --features gpui-preview --bin capcove --target $($RustTarget[$Arch])."
     }
 }
 
@@ -90,10 +88,9 @@ New-Item -ItemType Directory -Path (Join-Path $StagingDir "Assets") | Out-Null
 
 Copy-Item $ExeSrc (Join-Path $VfsExeDir "capcove.exe")
 
-# ffmpeg/ffprobe sidecars: tauri-plugin-shell resolves them by bare name next
-# to the exe (ffmpeg.exe/ffprobe.exe), not by the triple-suffixed source
-# filename, so rename on copy the same way `tauri build` does.
-$BinariesSrcDir = Join-Path $TauriDir "binaries"
+# ffmpeg/ffprobe sidecars are found by bare name next to the exe, so drop the
+# target suffix on copy the same way the installer bundler does.
+$BinariesSrcDir = Join-Path $RepoRoot "packaginginaries"
 foreach ($tool in @("ffmpeg", "ffprobe")) {
     $toolSrc = Join-Path $BinariesSrcDir "$tool-$($RustTarget[$Arch]).exe"
     if (-not (Test-Path $toolSrc)) {
@@ -102,9 +99,9 @@ foreach ($tool in @("ffmpeg", "ffprobe")) {
     Copy-Item $toolSrc (Join-Path $VfsExeDir "$tool.exe")
 }
 
-# Resource packs (game icon/cover art), matching tauri.conf.json's
+# Resource packs (game icon/cover art), matching packaging/bundle.json's
 # bundle.resources mapping (resources/<file> next to the exe).
-$ResourcesSrcDir = Join-Path $TauriDir "resources"
+$ResourcesSrcDir = Join-Path $RepoRoot "resources"
 $VfsResourcesDir = Join-Path $VfsExeDir "resources"
 New-Item -ItemType Directory -Path $VfsResourcesDir -Force | Out-Null
 foreach ($pack in @("game_icons.pack", "game_covers.pack")) {

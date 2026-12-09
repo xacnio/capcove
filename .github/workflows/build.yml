@@ -1,0 +1,80 @@
+name: 'Build'
+
+# Called by build-artifacts.yml and release.yml.
+on:
+  workflow_call:
+
+env:
+  # .cargo/config.toml asks for sccache, a local convenience; rust-cache is used here.
+  RUSTC_WRAPPER: ''
+
+jobs:
+  build:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-pc-windows-msvc
+            ffmpeg: win64
+            name: win-x64
+          - target: aarch64-pc-windows-msvc
+            ffmpeg: winarm64
+            name: win-arm64
+    steps:
+      - uses: actions/checkout@v4
+      # ffmpeg/ffprobe are too big for the repo. Both the zip and the exes are
+      # hash-checked; bump these pins together with capcove-engine/src/integrity.rs.
+      - name: Download ffmpeg/ffprobe sidecars
+        shell: bash
+        run: |
+          TAG=autobuild-2026-07-12-13-16
+          BUILD=N-125551-ga09be9b91e
+          case "${{ matrix.target }}" in
+            x86_64-pc-windows-msvc)
+              ZIP_SHA256=b6caec1787d2083be5a6755adb7b650bc23e9fef954742608a241b2d87a0af2d
+              FFMPEG_SHA256=b6e37c0e4bf1c18bd019e8926c5809ecf734249bd48c227efacf019bd6528b92
+              FFPROBE_SHA256=fa86ff8d675b24b31979d65da1f569a9f0418e69db184ec6688f3c6d7f9ffa14
+              ;;
+            aarch64-pc-windows-msvc)
+              ZIP_SHA256=340c9361a286824839b25ece701389d8d4d94c01b0c4f85016f482ecae2456eb
+              FFMPEG_SHA256=dcb8e91a5dc0ed2cd29e8a4bf33fc5cf074996094818b0acc1bb2616b52381f9
+              FFPROBE_SHA256=0fdb93d7771e8db63ddc0469cf4e151e53a0ffb9f2dfe1e50a9654da6fa5d680
+              ;;
+          esac
+          BIN=packaging/binaries
+          curl -fL "https://github.com/BtbN/FFmpeg-Builds/releases/download/$TAG/ffmpeg-$BUILD-${{ matrix.ffmpeg }}-gpl.zip" -o ffmpeg.zip
+          echo "$ZIP_SHA256  ffmpeg.zip" | sha256sum -c -
+          7z x ffmpeg.zip -offmpeg_extract -y >/dev/null
+          DIR=$(dirname "$(find ffmpeg_extract -iname ffmpeg.exe)")
+          cp "$DIR/ffmpeg.exe" "$BIN/ffmpeg-${{ matrix.target }}.exe"
+          cp "$DIR/ffprobe.exe" "$BIN/ffprobe-${{ matrix.target }}.exe"
+          echo "$FFMPEG_SHA256  $BIN/ffmpeg-${{ matrix.target }}.exe" | sha256sum -c -
+          echo "$FFPROBE_SHA256  $BIN/ffprobe-${{ matrix.target }}.exe" | sha256sum -c -
+          rm -rf ffmpeg.zip ffmpeg_extract
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: swatinem/rust-cache@v2
+        with:
+          shared-key: ${{ matrix.name }}
+      - name: Compile
+        env:
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+        run: cargo build --release --locked --features gpui-preview --bin capcove --target ${{ matrix.target }}
+      - name: Package and sign
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: python packaging/package.py --ci --target ${{ matrix.target }} --bundles nsis,msi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: capcove-${{ matrix.name }}
+          path: |
+            target/*/release/bundle/*/*.msi*
+            target/*/release/bundle/*/*.exe*
+          if-no-files-found: error
