@@ -19,6 +19,7 @@ mod settings_shortcuts;
 mod settings_storage;
 mod settings_youtube;
 mod size_calculator;
+mod storage_summary;
 mod tag_manage;
 
 use std::collections::{HashMap, HashSet};
@@ -149,6 +150,8 @@ pub struct CapcoveApp {
     tag_manage: Option<tag_manage::TagManage>,
     tile_menu: Option<folder_edit::TileMenu>,
     folder_edit: Option<folder_edit::FolderEdit>,
+    storage_summary: Option<storage_summary::StorageSummary>,
+    storage_summary_checked: bool,
     game_detail: Option<String>,
     game_detail_focus: FocusHandle,
     new_game: Option<game_detail::NewGame>,
@@ -235,6 +238,8 @@ impl CapcoveApp {
             tag_manage: None,
             tile_menu: None,
             folder_edit: None,
+            storage_summary: None,
+            storage_summary_checked: false,
             game_detail: None,
             game_detail_focus: cx.focus_handle(),
             new_game: None,
@@ -279,6 +284,7 @@ impl CapcoveApp {
                     .clone()
                     .map(|bytes| Arc::new(Image::from_bytes(ImageFormat::Png, bytes)));
                 this.library = Some(library);
+                this.check_storage_summary();
                 cx.notify();
                 pending
             });
@@ -368,5 +374,6 @@ impl Render for CapcoveApp {
             .children(self.tag_manage_overlay(window, cx))
             .children(self.folder_edit_overlay(window, cx))
             .children(self.tile_menu_overlay(cx))
+            .children(self.storage_summary_overlay(cx))
     }
 }
