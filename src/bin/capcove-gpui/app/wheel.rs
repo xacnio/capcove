@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use capcove_engine::config::GameOverrides;
 use capcove_engine::games_db::GamesDb;
@@ -13,7 +13,7 @@ use capcove_engine::host::Manager;
 use capcove_engine::recording::replay_buffer::{ReplayBufferManager, ReplayBufferStatus};
 use capcove_engine::recording::{RecordTarget, RecordingManager, RecordingSession};
 use gpui::{
-    canvas, div, img, point, prelude::*, px, rgb, rgba, size, AnyElement, AnyWindowHandle, App, Bounds, Context,
+    canvas, div, img, linear_color_stop, linear_gradient, point, prelude::*, px, rgb, rgba, size, AnyElement, Background, AnyWindowHandle, App, Bounds, Context,
     FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, PathBuilder, Pixels,
     SharedString, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions,
 };
@@ -28,6 +28,55 @@ const C: f32 = SIZE / 2.;
 const R_OUTER: f32 = 258.;
 const R_INNER: f32 = 92.;
 const R_MID: f32 = (R_OUTER + R_INNER) / 2.;
+
+/// Opening and submenu transitions, in milliseconds.
+const OPEN_MS: f32 = 340.;
+const SWAP_MS: f32 = 240.;
+
+/// Thin light edge of glass surfaces.
+const EDGE: u32 = 0xffffff2b;
+
+fn ease(t: f32) -> f32 {
+    1. - (1. - t.clamp(0., 1.)).powi(4)
+}
+
+/// Progress of an animation started at `at`, eased.
+fn progress(at: Instant, delay_ms: f32, length_ms: f32) -> f32 {
+    ease((at.elapsed().as_secs_f32() * 1000. - delay_ms) / length_ms)
+}
+
+fn gradient(top: u32, bottom: u32) -> Background {
+    linear_gradient(180., linear_color_stop(rgba(top), 0.), linear_color_stop(rgba(bottom), 1.))
+}
+
+/// Translucent surface over the frosted backdrop.
+fn glass() -> Background {
+    gradient(0x2c2c34b8, 0x141418c7)
+}
+
+fn glass_lit() -> Background {
+    gradient(0x22d3ee59, 0x0e749033)
+}
+
+/// Whether Windows draws transparency effects, which the frosted backdrop needs.
+fn transparency_enabled() -> bool {
+    use windows::core::w;
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
+    let mut value = 0u32;
+    let mut size = std::mem::size_of::<u32>() as u32;
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Themes\Personalize"),
+            w!("EnableTransparency"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some(&mut value as *mut u32 as *mut _),
+            Some(&mut size),
+        )
+    };
+    status.is_ok() && value != 0
+}
 
 /// Measured bitrates from the encoders, in kbps (0 = none yet).
 pub static LOCAL_KBPS: AtomicU32 = AtomicU32::new(0);
@@ -66,13 +115,18 @@ pub fn toggle(recent: Vec<Clip>, cx: &mut App) {
         point(px(info.x as f32 / scale), px(info.y as f32 / scale)),
         size(px(info.w as f32 / scale), px(info.h as f32 / scale)),
     );
+    let frosted = transparency_enabled();
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(Default::default()),
         kind: WindowKind::PopUp,
         is_resizable: false,
         is_movable: false,
-        window_background: WindowBackgroundAppearance::Transparent,
+        window_background: if frosted {
+            WindowBackgroundAppearance::Blurred
+        } else {
+            WindowBackgroundAppearance::Transparent
+        },
         ..Default::default()
     };
     let hide = Settings::load().bool(&["hide_overlays_from_capture"], true);
@@ -83,7 +137,7 @@ pub fn toggle(recent: Vec<Clip>, cx: &mut App) {
             capcove_engine::win_util::set_capture_hidden(id, hide);
         }
         super::picker::cover(window, &info, cx);
-        cx.new(|cx| Wheel::new(recent, window, cx))
+        cx.new(|cx| Wheel::new(recent, frosted, window, cx))
     });
     match opened {
         Ok(handle) => OPEN.with(|open| *open.borrow_mut() = Some(handle.into())),
@@ -244,10 +298,15 @@ struct Wheel {
     editing_game: bool,
     recent: Vec<Clip>,
     ring: Rc<Cell<Bounds<Pixels>>>,
+    frosted: bool,
+    opened: Instant,
+    /// When the shown menu last changed, for its transition.
+    swapped: Option<Instant>,
+    shown_branch: Option<&'static str>,
 }
 
 impl Wheel {
-    fn new(recent: Vec<Clip>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(recent: Vec<Clip>, frosted: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus);
         // Closes on focus loss, but only after it has had focus once.
@@ -285,6 +344,10 @@ impl Wheel {
             editing_game: false,
             recent,
             ring: Rc::new(Cell::new(Bounds::default())),
+            frosted,
+            opened: Instant::now(),
+            swapped: None,
+            shown_branch: None,
         }
     }
 
@@ -644,10 +707,11 @@ fn panel(panel: Panel) -> impl IntoElement {
         .gap(px(3.))
         .min_w(px(148.))
         .max_w(px(260.))
-        .bg(rgba(0x141211eb))
+        .bg(glass())
         .border_1()
-        .border_color(rgba(0xffffff1a))
-        .rounded(px(8.))
+        .border_color(rgba(EDGE))
+        .rounded(px(14.))
+        .shadow_lg()
         .px(px(14.))
         .py(px(10.))
         .child(
@@ -704,9 +768,10 @@ fn round_button(on: bool, content: AnyElement, label: &'static str) -> gpui::Div
                 .justify_center()
                 .size(px(54.))
                 .rounded_full()
-                .bg(if on { rgba(0x06b6d438) } else { rgba(0x0c0c0cd1) })
-                .border_2()
-                .border_color(if on { rgba(0x22d3eed9) } else { rgba(0xffffff24) })
+                .bg(if on { glass_lit() } else { glass() })
+                .border_1()
+                .border_color(if on { rgba(0x22d3eeb3) } else { rgba(EDGE) })
+                .shadow_md()
                 .child(content),
         )
         .child(
@@ -731,7 +796,28 @@ fn date_line(now: &chrono::DateTime<chrono::Local>) -> String {
 }
 
 impl Render for Wheel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.branch != self.shown_branch {
+            self.shown_branch = self.branch;
+            self.swapped = Some(Instant::now());
+        }
+        let open = progress(self.opened, 0., OPEN_MS);
+        let swap = self.swapped.map_or(1., |at| progress(at, 0., SWAP_MS));
+        let label_delay = |i: usize| 90. + i as f32 * 22.;
+        let label_alpha = |i: usize| {
+            let opening = progress(self.opened, label_delay(i), 220.);
+            let swapping = self.swapped.map_or(1., |at| progress(at, 40. + i as f32 * 14., 180.));
+            opening.min(swapping)
+        };
+        let settled = self.opened.elapsed() > Duration::from_millis(900)
+            && self.swapped.is_none_or(|at| at.elapsed() > Duration::from_millis(600));
+        if !settled {
+            window.request_animation_frame();
+        }
+        // The ring grows into place, and dips slightly when its menu changes.
+        let scale = (0.84 + 0.16 * open) * (0.95 + 0.05 * swap);
+        let (r_outer, r_inner) = (R_OUTER * scale, R_INNER * scale);
+
         let actions = self.actions();
         let count = actions.len();
         let step = 360. / count.max(1) as f32;
@@ -810,20 +896,21 @@ impl Render for Wheel {
         }
 
         let hover = self.hover.filter(|i| actions.get(*i).is_some_and(|a| !a.disabled));
-        let fills: Vec<(f32, f32, gpui::Rgba)> = actions
+        let fills: Vec<(f32, f32, Background)> = actions
             .iter()
             .enumerate()
             .map(|(i, a)| {
                 let color = if hover == Some(i) {
-                    rgba(0x164e6373)
+                    glass_lit()
                 } else if a.active {
-                    rgba(0x06b6d429)
+                    gradient(0x06b6d433, 0x0e74901f)
                 } else {
-                    rgba(0x171412e6)
+                    glass()
                 };
                 (i as f32 * step, (i + 1) as f32 * step, color)
             })
             .collect();
+        let lit = hover.map(|i| (i as f32 * step, (i + 1) as f32 * step));
         let ring_cell = self.ring.clone();
         let ring = canvas(
             move |bounds, _, _| ring_cell.set(bounds),
@@ -831,11 +918,11 @@ impl Render for Wheel {
                 let o = bounds.origin;
                 for (start, end, color) in &fills {
                     let mut path = PathBuilder::fill();
-                    path.move_to(offset(o, polar(*start, R_OUTER)));
+                    path.move_to(offset(o, polar(*start, r_outer)));
                     let large = end - start > 180.;
-                    path.arc_to(point(px(R_OUTER), px(R_OUTER)), px(0.), large, true, offset(o, polar(*end, R_OUTER)));
-                    path.line_to(offset(o, polar(*end, R_INNER)));
-                    path.arc_to(point(px(R_INNER), px(R_INNER)), px(0.), large, false, offset(o, polar(*start, R_INNER)));
+                    path.arc_to(point(px(r_outer), px(r_outer)), px(0.), large, true, offset(o, polar(*end, r_outer)));
+                    path.line_to(offset(o, polar(*end, r_inner)));
+                    path.arc_to(point(px(r_inner), px(r_inner)), px(0.), large, false, offset(o, polar(*start, r_inner)));
                     path.close();
                     if let Ok(path) = path.build() {
                         window.paint_path(path, *color);
@@ -844,11 +931,21 @@ impl Render for Wheel {
                 if fills.len() > 1 {
                     for (start, _, _) in &fills {
                         let mut line = PathBuilder::stroke(px(1.));
-                        line.move_to(offset(o, polar(*start, R_INNER)));
-                        line.line_to(offset(o, polar(*start, R_OUTER)));
+                        line.move_to(offset(o, polar(*start, r_inner)));
+                        line.line_to(offset(o, polar(*start, r_outer)));
                         if let Ok(line) = line.build() {
-                            window.paint_path(line, rgba(0xffffff1a));
+                            window.paint_path(line, rgba(0xffffff1f));
                         }
+                    }
+                }
+                // A bright rim on the hovered wedge's outer edge.
+                if let Some((start, end)) = lit {
+                    let rim = r_outer - 1.5;
+                    let mut arc = PathBuilder::stroke(px(3.));
+                    arc.move_to(offset(o, polar(start + 0.6, rim)));
+                    arc.arc_to(point(px(rim), px(rim)), px(0.), end - start > 180., true, offset(o, polar(end - 0.6, rim)));
+                    if let Ok(arc) = arc.build() {
+                        window.paint_path(arc, rgba(0x67e8f9e6));
                     }
                 }
             },
@@ -857,7 +954,8 @@ impl Render for Wheel {
         .size_full();
 
         let labels = actions.iter().enumerate().map(|(i, a)| {
-            let center = polar(i as f32 * step + step / 2., R_MID);
+            let center = polar(i as f32 * step + step / 2., R_MID * scale);
+            let alpha = label_alpha(i);
             let hovered = hover == Some(i);
             let (glyph, text) = if a.disabled {
                 (0x57534e, 0x57534e)
@@ -879,6 +977,7 @@ impl Render for Wheel {
                 .flex_col()
                 .items_center()
                 .gap(px(6.))
+                .opacity(alpha)
                 .child(super::icon(a.icon, 24., glyph))
                 .child(
                     div()
@@ -890,6 +989,11 @@ impl Render for Wheel {
                 )
         });
 
+        // The dim behind the wheel fades in.
+        let dim = {
+            let full = if self.frosted { 0x70 } else { 0xb8 } as f32;
+            (full * progress(self.opened, 0., 200.)) as u32
+        };
         let editing = self.editing_game();
         let in_settings = self.branch.is_some_and(|b| b == "settings" || parent(b).is_some_and(|p| p != "record"));
         let hub_bottom: SharedString = match (&game, self.branch) {
@@ -903,9 +1007,11 @@ impl Render for Wheel {
             .top(px(C - (R_INNER - 8.)))
             .size(px(2. * (R_INNER - 8.)))
             .rounded_full()
-            .bg(rgb(if self.hub_hover { 0x1c1917 } else { 0x141210 }))
+            .bg(if self.hub_hover { gradient(0x3a3a44d9, 0x1c1c22e6) } else { gradient(0x30303ad1, 0x16161be0) })
             .border_1()
-            .border_color(rgba(0xffffff24))
+            .border_color(rgba(if self.hub_hover { 0xffffff47 } else { EDGE }))
+            .shadow_lg()
+            .opacity(open)
             .flex()
             .flex_col()
             .items_center()
@@ -1033,11 +1139,11 @@ impl Render for Wheel {
                         .id(SharedString::from(format!("clip-{}", clip.name)))
                         .w(px(76.))
                         .h(px(43.))
-                        .rounded(px(6.))
+                        .rounded(px(8.))
                         .overflow_hidden()
-                        .bg(rgba(0x0c0c0cd1))
+                        .bg(glass())
                         .border_1()
-                        .border_color(rgba(0xffffff24))
+                        .border_color(rgba(EDGE))
                         .cursor_pointer()
                         .hover(|s| s.border_color(rgba(0x22d3eed9)))
                         .when_some(clip.thumb.clone(), |el, thumb| el.child(img(thumb).size_full().object_fit(ObjectFit::Cover)))
@@ -1054,13 +1160,13 @@ impl Render for Wheel {
                     div()
                         .id("full-gallery")
                         .size(px(43.))
-                        .rounded(px(6.))
+                        .rounded(px(8.))
                         .flex()
                         .items_center()
                         .justify_center()
-                        .bg(rgba(0x0c0c0cd1))
+                        .bg(glass())
                         .border_1()
-                        .border_color(rgba(0xffffff24))
+                        .border_color(rgba(EDGE))
                         .cursor_pointer()
                         .child(super::icon("wheel-gallery", 18., 0xa8a29e))
                         .on_mouse_down(
@@ -1073,6 +1179,9 @@ impl Render for Wheel {
                 )
         });
 
+        let side = progress(self.opened, 60., 300.);
+        let lower = progress(self.opened, 120., 300.);
+        let clips_in = progress(self.opened, 170., 300.);
         div()
             .id("wheel")
             .size_full()
@@ -1082,7 +1191,7 @@ impl Render for Wheel {
             .items_center()
             .justify_center()
             .gap(px(26.))
-            .bg(rgba(0x000000b8))
+            .bg(rgba(dim))
             .text_color(rgb(0xe7e5e4))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
@@ -1119,29 +1228,42 @@ impl Render for Wheel {
                     cx.notify();
                 }
             }))
-            .child(div().absolute().top(px(28.)).left(px(28.)).flex().flex_col().gap(px(10.)).children(left.into_iter().map(panel)))
-            .when_some(right, |el, right| el.child(div().absolute().top(px(28.)).right(px(28.)).child(panel(right))))
+            .child(
+                div()
+                    .absolute()
+                    .top(px(28.))
+                    .left(px(28. - 24. * (1. - side)))
+                    .opacity(side)
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .children(left.into_iter().map(panel)),
+            )
+            .when_some(right, |el, right| {
+                el.child(div().absolute().top(px(28.)).right(px(28. - 24. * (1. - side))).opacity(side).child(panel(right)))
+            })
             .child(
                 div()
                     .relative()
                     .flex_none()
                     .size(px(SIZE))
                     .when(hover.is_some() || self.hub_hover, |el| el.cursor_pointer())
-                    .child(ring)
+                    .child(div().absolute().size_full().opacity(open).child(ring))
                     .child(
                         div()
                             .absolute()
-                            .left(px(C - R_OUTER - 3.))
-                            .top(px(C - R_OUTER - 3.))
-                            .size(px(2. * (R_OUTER + 3.)))
+                            .left(px(C - r_outer - 3.))
+                            .top(px(C - r_outer - 3.))
+                            .size(px(2. * (r_outer + 3.)))
                             .rounded_full()
                             .border_1()
-                            .border_color(rgba(0xffffff24)),
+                            .border_color(rgba(EDGE))
+                            .opacity(open),
                     )
                     .children(labels)
                     .child(hub),
             )
-            .children(settings_row)
-            .children(clips)
+            .children(settings_row.map(|row| div().relative().top(px(18. * (1. - lower))).opacity(lower).child(row)))
+            .children(clips.map(|row| div().relative().top(px(18. * (1. - clips_in))).opacity(clips_in).child(row)))
     }
 }
