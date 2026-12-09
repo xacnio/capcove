@@ -6,6 +6,7 @@ mod menus;
 mod options;
 mod settings;
 mod settings_alerts;
+mod settings_storage;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;

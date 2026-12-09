@@ -29,7 +29,7 @@ fn scaled(bytes: u64, units: &[&str]) -> String {
     }
 }
 
-fn relative(ms: i64) -> String {
+pub fn relative(ms: i64) -> String {
     let now = Local::now();
     let mut diff = ((now.timestamp_millis() - ms).max(0) as f64) / 1000.0;
     if diff < 5.0 {

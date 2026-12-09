@@ -21,6 +21,7 @@ fn read(path: &PathBuf) -> Map<String, Value> {
 }
 
 /// Writes `value` at `path`, creating intermediate objects as needed.
+/// `null` removes the key, matching how the desktop app omits unset options.
 fn insert(map: &mut Map<String, Value>, path: &[&str], value: Value) {
     let Some((last, parents)) = path.split_last() else { return };
     let mut node = map;
@@ -31,7 +32,11 @@ fn insert(map: &mut Map<String, Value>, path: &[&str], value: Value) {
         }
         node = entry.as_object_mut().expect("just made an object");
     }
-    node.insert((*last).to_owned(), value);
+    if value.is_null() {
+        node.shift_remove(*last);
+    } else {
+        node.insert((*last).to_owned(), value);
+    }
 }
 
 impl Settings {

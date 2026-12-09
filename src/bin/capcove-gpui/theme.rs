@@ -16,9 +16,11 @@ pub const STONE_100: u32 = 0xf5f5f5;
 pub const ACCENT_300: u32 = 0x67e8f9;
 pub const ACCENT_400: u32 = 0x22d3ee;
 pub const ACCENT_500: u32 = 0x06b6d4;
+pub const ACCENT_700: u32 = 0x0e7490;
 
 pub const AMBER_400: u32 = 0xfbbf24;
 pub const AMBER_500: u32 = 0xf59e0b;
+pub const RED_400: u32 = 0xf87171;
 pub const RED_500: u32 = 0xef4444;
 pub const EMERALD_500: u32 = 0x10b981;
 pub const WHITE: u32 = 0xffffff;

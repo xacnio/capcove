@@ -380,6 +380,8 @@ impl CapcoveApp {
             Page::Indicator => self.indicator_page(cx),
             Page::Notifications => self.notifications_page(cx),
             Page::Sounds => self.sounds_page(cx),
+            Page::Mode => self.mode_page(cx),
+            Page::Storage => self.storage_page(cx),
             _ => vec![card(
                 None,
                 vec![div()
