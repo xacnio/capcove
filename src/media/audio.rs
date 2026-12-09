@@ -1,6 +1,7 @@
 use std::{path::Path, time::Duration};
 
 use anyhow::{ensure, Context, Result};
+use windows::core::{GUID, PROPVARIANT};
 use windows::Win32::Media::MediaFoundation::{
     IMFSourceReader, MFAudioFormat_Float, MFMediaType_Audio, MF_MT_AUDIO_NUM_CHANNELS,
     MF_MT_AUDIO_SAMPLES_PER_SECOND, MF_MT_SUBTYPE, MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED,
@@ -38,6 +39,19 @@ impl AudioReader {
             channels,
             sample_rate,
         })
+    }
+
+    /// Moves the read position. The next frames may start slightly before
+    /// `position`; callers drop the samples they don't need.
+    pub fn seek(&mut self, position: Duration) -> Result<()> {
+        let ticks = i64::try_from(position.as_nanos() / 100).context("Audio seek out of range")?;
+        // SAFETY: GUID_NULL selects 100 ns ticks represented by VT_I8.
+        unsafe {
+            self.source
+                .reader
+                .SetCurrentPosition(&GUID::zeroed(), &PROPVARIANT::from(ticks))
+        }
+        .context("Seeking audio")
     }
 
     pub fn next_frame(&mut self) -> Result<Option<AudioFrame>> {

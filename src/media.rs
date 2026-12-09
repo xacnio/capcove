@@ -29,6 +29,8 @@ pub struct AudioTrack {
     pub stream_index: u32,
     pub channels: Option<u32>,
     pub sample_rate: Option<u32>,
+    /// Selected by default in the container.
+    pub default: bool,
 }
 
 pub struct VideoFrame {
@@ -210,6 +212,7 @@ unsafe fn audio_tracks(source: &IMFSourceReader) -> Result<Vec<AudioTrack>> {
                 stream_index,
                 channels: unsafe { format.GetUINT32(&MF_MT_AUDIO_NUM_CHANNELS) }.ok(),
                 sample_rate: unsafe { format.GetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND) }.ok(),
+                default: unsafe { source.GetStreamSelection(stream_index) }.is_ok_and(|on| on.as_bool()),
             });
         }
     }

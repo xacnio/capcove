@@ -1,0 +1,395 @@
+//! Video playback: a decoder thread for frames and one for the first audio track.
+
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use capcove::media::{AudioReader, AudioTrack, VideoReader};
+use gpui::RenderImage;
+use windows::Win32::Media::Audio::{
+    waveOutClose, waveOutOpen, waveOutPause, waveOutPrepareHeader, waveOutReset, waveOutRestart,
+    waveOutUnprepareHeader, waveOutWrite, CALLBACK_NULL, HWAVEOUT, WAVEFORMATEX, WAVEHDR, WAVE_MAPPER,
+};
+
+const IDLE_POLL: Duration = Duration::from_millis(15);
+
+/// Playback position: `base` plus the time since `started` while playing.
+#[derive(Clone, Copy)]
+struct Clock {
+    base: Duration,
+    started: Option<Instant>,
+}
+
+impl Clock {
+    fn position(self) -> Duration {
+        self.base + self.started.map_or(Duration::ZERO, |at| at.elapsed())
+    }
+}
+
+struct Shared {
+    clock: Mutex<Clock>,
+    duration: Duration,
+    frame: Mutex<Option<Arc<RenderImage>>>,
+    frame_seq: AtomicU64,
+    seek_seq: AtomicU64,
+    seek_target: Mutex<Duration>,
+    /// f32 bits; already includes mute.
+    volume: AtomicU32,
+    stop: AtomicBool,
+}
+
+pub struct Player {
+    shared: Arc<Shared>,
+    pub size: (u32, u32),
+}
+
+impl Player {
+    pub fn open(path: &Path, volume: f32) -> anyhow::Result<Self> {
+        let reader = VideoReader::open(path)?;
+        let info = reader.info();
+        let size = (info.width, info.height);
+        let audio_track = main_audio(&info.audio_tracks);
+        let shared = Arc::new(Shared {
+            clock: Mutex::new(Clock { base: Duration::ZERO, started: None }),
+            duration: info.duration.unwrap_or_default(),
+            frame: Mutex::new(None),
+            frame_seq: AtomicU64::new(0),
+            seek_seq: AtomicU64::new(0),
+            seek_target: Mutex::new(Duration::ZERO),
+            volume: AtomicU32::new(volume.to_bits()),
+            stop: AtomicBool::new(false),
+        });
+        // The reader is bound to the thread that opened it, so the decoder
+        // thread reopens the file.
+        drop(reader);
+        let video_path = path.to_path_buf();
+        let video_shared = shared.clone();
+        thread::spawn(move || {
+            if let Err(err) = video_loop(&video_path, &video_shared) {
+                eprintln!("video playback stopped: {err:#}");
+            }
+        });
+        if let Some(stream) = audio_track {
+            let audio_path: PathBuf = path.to_path_buf();
+            let audio_shared = shared.clone();
+            thread::spawn(move || {
+                if let Err(err) = audio_loop(&audio_path, stream, &audio_shared) {
+                    eprintln!("audio playback stopped: {err:#}");
+                }
+            });
+        }
+        Ok(Self { shared, size })
+    }
+
+    pub fn duration(&self) -> Duration {
+        self.shared.duration
+    }
+
+    pub fn position(&self) -> Duration {
+        self.shared.clock.lock().unwrap().position().min(self.shared.duration)
+    }
+
+    pub fn playing(&self) -> bool {
+        self.shared.clock.lock().unwrap().started.is_some()
+    }
+
+    pub fn play(&self) {
+        let mut clock = self.shared.clock.lock().unwrap();
+        if clock.started.is_some() {
+            return;
+        }
+        if clock.base >= self.shared.duration {
+            drop(clock);
+            self.seek(Duration::ZERO);
+            clock = self.shared.clock.lock().unwrap();
+        }
+        clock.started = Some(Instant::now());
+    }
+
+    pub fn pause(&self) {
+        let mut clock = self.shared.clock.lock().unwrap();
+        *clock = Clock { base: clock.position().min(self.shared.duration), started: None };
+    }
+
+    pub fn seek(&self, target: Duration) {
+        let target = target.min(self.shared.duration);
+        let mut clock = self.shared.clock.lock().unwrap();
+        clock.base = target;
+        if clock.started.is_some() {
+            clock.started = Some(Instant::now());
+        }
+        *self.shared.seek_target.lock().unwrap() = target;
+        self.shared.seek_seq.fetch_add(1, Ordering::SeqCst);
+    }
+
+    pub fn set_volume(&self, volume: f32) {
+        self.shared.volume.store(volume.clamp(0., 1.).to_bits(), Ordering::Relaxed);
+    }
+
+    /// The latest decoded frame and a counter that changes with it.
+    pub fn frame(&self) -> (u64, Option<Arc<RenderImage>>) {
+        (self.shared.frame_seq.load(Ordering::Acquire), self.shared.frame.lock().unwrap().clone())
+    }
+}
+
+impl Drop for Player {
+    fn drop(&mut self) {
+        self.shared.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+fn to_image(frame: capcove::media::VideoFrame) -> Option<Arc<RenderImage>> {
+    let buffer = image::RgbaImage::from_raw(frame.width, frame.height, frame.pixels)?;
+    Some(Arc::new(RenderImage::new(vec![image::Frame::new(buffer)])))
+}
+
+fn publish(shared: &Shared, frame: capcove::media::VideoFrame) {
+    if let Some(image) = to_image(frame) {
+        *shared.frame.lock().unwrap() = Some(image);
+        shared.frame_seq.fetch_add(1, Ordering::Release);
+    }
+}
+
+/// Stops the clock at the end of the video.
+fn finish(shared: &Shared) {
+    let mut clock = shared.clock.lock().unwrap();
+    *clock = Clock { base: shared.duration, started: None };
+}
+
+fn video_loop(path: &Path, shared: &Shared) -> anyhow::Result<()> {
+    let mut reader = VideoReader::open(path)?;
+    if let Some(frame) = reader.next_frame()? {
+        publish(shared, frame);
+    }
+    let mut seen_seek = 0;
+    let mut pending = None;
+    let mut ended = false;
+    while !shared.stop.load(Ordering::Relaxed) {
+        let seek = shared.seek_seq.load(Ordering::SeqCst);
+        if seek != seen_seek {
+            seen_seek = seek;
+            let target = *shared.seek_target.lock().unwrap();
+            pending = None;
+            ended = false;
+            if let Some(frame) = reader.seek(target)? {
+                publish(shared, frame);
+            }
+            continue;
+        }
+        let clock = *shared.clock.lock().unwrap();
+        if clock.started.is_none() || ended {
+            thread::sleep(IDLE_POLL);
+            continue;
+        }
+        if pending.is_none() {
+            pending = reader.next_frame()?;
+            if pending.is_none() {
+                ended = true;
+                finish(shared);
+                continue;
+            }
+        }
+        let due = pending.as_ref().map_or(Duration::ZERO, |frame| frame.timestamp);
+        let now = clock.position();
+        if due <= now {
+            if let Some(frame) = pending.take() {
+                publish(shared, frame);
+            }
+        } else {
+            thread::sleep((due - now).min(IDLE_POLL));
+        }
+    }
+    Ok(())
+}
+
+const BUFFERS: usize = 6;
+const WHDR_DONE: u32 = 1;
+const WAVE_FORMAT_IEEE_FLOAT: u16 = 3;
+
+struct Slot {
+    header: WAVEHDR,
+    data: Vec<f32>,
+    queued: bool,
+}
+
+struct Device {
+    handle: HWAVEOUT,
+    slots: Vec<Slot>,
+}
+
+impl Device {
+    fn open(channels: u32, rate: u32) -> anyhow::Result<Self> {
+        let format = WAVEFORMATEX {
+            wFormatTag: WAVE_FORMAT_IEEE_FLOAT,
+            nChannels: channels as u16,
+            nSamplesPerSec: rate,
+            nAvgBytesPerSec: rate * channels * 4,
+            nBlockAlign: (channels * 4) as u16,
+            wBitsPerSample: 32,
+            cbSize: 0,
+        };
+        let mut handle = HWAVEOUT::default();
+        let result = unsafe { waveOutOpen(Some(&mut handle), WAVE_MAPPER, &format, 0, 0, CALLBACK_NULL) };
+        anyhow::ensure!(result == 0, "waveOutOpen failed ({result})");
+        let slots = (0..BUFFERS)
+            .map(|_| Slot { header: WAVEHDR::default(), data: Vec::new(), queued: false })
+            .collect();
+        Ok(Self { handle, slots })
+    }
+
+    /// Unprepares finished buffers and returns the index of a free one.
+    fn free_slot(&mut self) -> Option<usize> {
+        for (ix, slot) in self.slots.iter_mut().enumerate() {
+            if slot.queued && slot.header.dwFlags & WHDR_DONE != 0 {
+                unsafe {
+                    waveOutUnprepareHeader(self.handle, &mut slot.header, size_of::<WAVEHDR>() as u32);
+                }
+                slot.queued = false;
+            }
+            if !slot.queued {
+                return Some(ix);
+            }
+        }
+        None
+    }
+
+    fn write(&mut self, ix: usize, samples: Vec<f32>) {
+        let slot = &mut self.slots[ix];
+        slot.data = samples;
+        slot.header = WAVEHDR {
+            lpData: windows::core::PSTR(slot.data.as_mut_ptr().cast()),
+            dwBufferLength: (slot.data.len() * 4) as u32,
+            ..Default::default()
+        };
+        unsafe {
+            waveOutPrepareHeader(self.handle, &mut slot.header, size_of::<WAVEHDR>() as u32);
+            waveOutWrite(self.handle, &mut slot.header, size_of::<WAVEHDR>() as u32);
+        }
+        slot.queued = true;
+    }
+
+    fn reset(&mut self) {
+        unsafe { waveOutReset(self.handle) };
+        for slot in &mut self.slots {
+            if slot.queued {
+                unsafe {
+                    waveOutUnprepareHeader(self.handle, &mut slot.header, size_of::<WAVEHDR>() as u32);
+                }
+                slot.queued = false;
+            }
+        }
+    }
+}
+
+impl Drop for Device {
+    fn drop(&mut self) {
+        self.reset();
+        unsafe { waveOutClose(self.handle) };
+    }
+}
+
+fn audio_loop(path: &Path, stream: u32, shared: &Shared) -> anyhow::Result<()> {
+    let mut reader = AudioReader::open(path, stream)?;
+    let Some(first) = reader.next_frame()? else { return Ok(()) };
+    let (channels, rate) = (first.channels, first.sample_rate);
+    let mut device = Device::open(channels, rate)?;
+    let chunk = (rate / 25 * channels) as usize;
+    let mut pending: VecDeque<f32> = first.samples.into();
+    let mut skip_until: Option<Duration> = None;
+    let mut seen_seek = 0;
+    let mut ended = false;
+    unsafe { waveOutPause(device.handle) };
+    let mut device_paused = true;
+
+    while !shared.stop.load(Ordering::Relaxed) {
+        let seek = shared.seek_seq.load(Ordering::SeqCst);
+        if seek != seen_seek {
+            seen_seek = seek;
+            let target = *shared.seek_target.lock().unwrap();
+            device.reset();
+            pending.clear();
+            reader.seek(target)?;
+            skip_until = Some(target);
+            ended = false;
+        }
+
+        let playing = shared.clock.lock().unwrap().started.is_some();
+        if playing == device_paused {
+            unsafe {
+                if playing {
+                    waveOutRestart(device.handle);
+                } else {
+                    waveOutPause(device.handle);
+                }
+            }
+            device_paused = !playing;
+        }
+
+        while !ended && pending.len() < chunk {
+            match reader.next_frame()? {
+                Some(frame) => {
+                    let mut samples = frame.samples.as_slice();
+                    if let Some(target) = skip_until {
+                        let frame_len = samples.len() / channels as usize;
+                        let end = frame.timestamp + Duration::from_secs_f64(frame_len as f64 / rate as f64);
+                        if end <= target {
+                            continue;
+                        }
+                        let skip = target.saturating_sub(frame.timestamp).as_secs_f64() * rate as f64;
+                        samples = &samples[(skip as usize * channels as usize).min(samples.len())..];
+                        skip_until = None;
+                    }
+                    pending.extend(samples);
+                }
+                None => ended = true,
+            }
+        }
+
+        match device.free_slot() {
+            Some(ix) if !pending.is_empty() => {
+                let volume = f32::from_bits(shared.volume.load(Ordering::Relaxed));
+                let take = chunk.min(pending.len());
+                let samples: Vec<f32> = pending.drain(..take).map(|s| s * volume).collect();
+                device.write(ix, samples);
+            }
+            _ => thread::sleep(Duration::from_millis(5)),
+        }
+    }
+    Ok(())
+}
+
+/// Peak level per column across the main audio track, scaled to 0..=1.
+pub fn waveform(path: &Path, columns: usize) -> anyhow::Result<Vec<f32>> {
+    let reader = VideoReader::open(path)?;
+    let duration = reader.info().duration.unwrap_or_default().as_secs_f64();
+    let Some(stream) = main_audio(&reader.info().audio_tracks) else {
+        return Ok(Vec::new());
+    };
+    drop(reader);
+    anyhow::ensure!(duration > 0., "unknown duration");
+    let mut audio = AudioReader::open(path, stream)?;
+    let mut peaks = vec![0f32; columns];
+    while let Some(frame) = audio.next_frame()? {
+        let channels = frame.channels as usize;
+        let start = frame.timestamp.as_secs_f64();
+        for (ix, chunk) in frame.samples.chunks(channels).enumerate() {
+            let at = start + ix as f64 / frame.sample_rate as f64;
+            let column = ((at / duration) * columns as f64) as usize;
+            if let Some(peak) = peaks.get_mut(column.min(columns - 1)) {
+                *peak = chunk.iter().fold(*peak, |peak, sample| peak.max(sample.abs()));
+            }
+        }
+    }
+    let max = peaks.iter().copied().fold(0f32, f32::max);
+    if max > 0. {
+        peaks.iter_mut().for_each(|peak| *peak = (*peak / max).sqrt());
+    }
+    Ok(peaks)
+}
+
+fn main_audio(tracks: &[AudioTrack]) -> Option<u32> {
+    tracks.iter().find(|track| track.default).or(tracks.first()).map(|track| track.stream_index)
+}

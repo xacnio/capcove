@@ -63,7 +63,7 @@ enum Row<'a> {
 }
 
 impl CapcoveApp {
-    fn visible(&self) -> Vec<&VideoItem> {
+    pub(super) fn visible(&self) -> Vec<&VideoItem> {
         let Some(library) = &self.library else { return Vec::new() };
         let needle = self.search.trim().to_lowercase();
         let mut items: Vec<&VideoItem> = library
@@ -429,7 +429,6 @@ impl CapcoveApp {
         let resolution = item.resolution.or(probed.and_then(|p| p.resolution));
         let probed_image = probed.and_then(|p| p.image.clone());
         let name = item.name.clone();
-        let path = item.path.clone();
 
         let thumb = div()
             .relative()
@@ -713,13 +712,13 @@ impl CapcoveApp {
                     this.open_card_menu(name.clone(), event.position, cx);
                 })
             })
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_click(cx.listener(move |this, _, window, cx| {
                 if has_selection {
                     this.selected.clear();
                     this.selected.insert(name.clone());
                     cx.notify();
                 } else {
-                    cx.open_with_system(&path);
+                    this.open_player(&name, window, cx);
                 }
             }))
             .into_any_element()
@@ -734,7 +733,6 @@ impl CapcoveApp {
     ) -> AnyElement {
         let selected = self.selected.contains(&item.name);
         let name = item.name.clone();
-        let path = item.path.clone();
         div()
             .id(SharedString::from(item.name.clone()))
             .group("card")
@@ -829,13 +827,13 @@ impl CapcoveApp {
                     this.open_card_menu(name.clone(), event.position, cx);
                 })
             })
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_click(cx.listener(move |this, _, window, cx| {
                 if has_selection {
                     this.selected.clear();
                     this.selected.insert(name.clone());
                     cx.notify();
                 } else {
-                    cx.open_with_system(&path);
+                    this.open_player(&name, window, cx);
                 }
             }))
             .into_any_element()

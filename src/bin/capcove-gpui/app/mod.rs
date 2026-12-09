@@ -4,6 +4,7 @@ mod folders;
 mod gallery;
 mod menus;
 mod options;
+mod player_view;
 mod settings;
 mod settings_alerts;
 mod settings_storage;
@@ -114,6 +115,9 @@ pub struct CapcoveApp {
     windows_sounds: Vec<(String, PathBuf)>,
     elevated: bool,
     flags: [Arc<Image>; 2],
+    player: Option<gpui::Entity<player_view::PlayerView>>,
+    player_volume: f32,
+    player_muted: bool,
     _load: Task<()>,
 }
 
@@ -157,6 +161,9 @@ impl CapcoveApp {
             elevated: settings::is_elevated(),
             flags: [crate::assets::FLAG_GB, crate::assets::FLAG_TR]
                 .map(|bytes| Arc::new(Image::from_bytes(ImageFormat::Svg, bytes.to_vec()))),
+            player: None,
+            player_volume: 1.,
+            player_muted: false,
             _load: Self::load(cx),
         }
     }
@@ -217,6 +224,9 @@ pub(crate) fn icon(name: &str, size: f32, color: u32) -> Svg {
 
 impl Render for CapcoveApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(player) = self.player.clone().filter(|p| p.read(cx).fullscreen) {
+            return div().relative().size_full().bg(c(BLACK)).child(player);
+        }
         let content = match self.view {
             View::Settings => self.settings_view(window, cx),
             View::Folders | View::Gallery => div()
@@ -244,7 +254,16 @@ impl Render for CapcoveApp {
                     .flex_1()
                     .min_h(px(0.))
                     .child(self.rail(cx))
-                    .child(div().flex_1().min_w(px(0.)).flex().flex_col().child(content)),
+                    .child(
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .flex()
+                            .flex_col()
+                            .child(content)
+                            .children(self.player.clone()),
+                    ),
             )
             .children(self.card_menu_overlay(cx))
             .children(self.details_overlay(cx))

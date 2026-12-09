@@ -90,3 +90,23 @@ pub fn date_label(ms: Option<i64>, pattern: &str) -> String {
         .map(|time| time.format(pattern).to_string().to_uppercase())
         .unwrap_or_else(|| "UNKNOWN DATE".into())
 }
+
+/// Playback time, e.g. "3:01" or "1:02:03".
+pub fn clock(secs: f64) -> String {
+    let total = secs.max(0.).floor() as u64;
+    let (h, m, s) = (total / 3600, total % 3600 / 60, total % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m}:{s:02}")
+    }
+}
+
+/// "Today, 03:45 PM" for the last two days, else "Dec 3, 2026, 1:35 AM".
+pub fn player_when(ms: i64) -> String {
+    let Some(time) = Local.timestamp_millis_opt(ms).single() else { return String::new() };
+    match relative(ms).as_str() {
+        rel @ ("Today" | "Yesterday") => format!("{rel}, {}", time.format("%I:%M %p")),
+        _ => time.format("%b %-d, %Y, %-I:%M %p").to_string(),
+    }
+}

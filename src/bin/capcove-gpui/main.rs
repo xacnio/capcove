@@ -9,6 +9,8 @@ mod format;
 #[cfg(windows)]
 mod library;
 #[cfg(windows)]
+mod player;
+#[cfg(windows)]
 mod settings;
 #[cfg(windows)]
 mod sound;
