@@ -1,0 +1,51 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+#[cfg(windows)]
+mod app;
+#[cfg(windows)]
+mod assets;
+#[cfg(windows)]
+mod format;
+#[cfg(windows)]
+mod library;
+#[cfg(windows)]
+mod theme;
+#[cfg(windows)]
+mod thumbs;
+
+#[cfg(windows)]
+fn main() {
+    use gpui::{
+        point, px, size, AppContext, Application, Bounds, TitlebarOptions, WindowBounds,
+        WindowOptions,
+    };
+
+    Application::new().with_assets(assets::Assets).run(|cx| {
+        cx.on_window_closed(|cx| {
+            if cx.windows().is_empty() {
+                cx.quit();
+            }
+        })
+        .detach();
+        let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: Some(TitlebarOptions {
+                title: Some("Capcove".into()),
+                appears_transparent: true,
+                traffic_light_position: Some(point(px(12.), px(12.))),
+            }),
+            window_min_size: Some(size(px(720.), px(480.))),
+            ..Default::default()
+        };
+        cx.open_window(options, |window, cx| cx.new(|cx| app::CapcoveApp::new(window, cx)))
+            .expect("open the Capcove window");
+        cx.activate(true);
+    });
+}
+
+#[cfg(not(windows))]
+fn main() {
+    eprintln!("This build of Capcove requires Windows.");
+    std::process::exit(1);
+}

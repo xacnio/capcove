@@ -1,0 +1,265 @@
+//! Read-only view of the Tauri app's recordings, metadata and caches.
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Video,
+    Clip,
+}
+
+#[derive(Clone)]
+pub struct VideoItem {
+    /// Path relative to the recordings root, with `/` separators.
+    pub name: String,
+    pub path: PathBuf,
+    pub modified_ms: Option<i64>,
+    pub size: u64,
+    pub app: Option<String>,
+    pub app_icon: Option<PathBuf>,
+    pub folder: Option<String>,
+    pub kind: Kind,
+    pub favorite: bool,
+    pub youtube_id: Option<String>,
+    pub thumb: Option<PathBuf>,
+    pub duration_secs: Option<f64>,
+    pub resolution: Option<(u32, u32)>,
+}
+
+impl VideoItem {
+    pub fn file_name(&self) -> &str {
+        self.name.rsplit('/').next().unwrap_or(&self.name)
+    }
+}
+
+pub struct Library {
+    pub root: PathBuf,
+    pub items: Vec<VideoItem>,
+    pub storage_limit_bytes: Option<u64>,
+    pub profile_photo: Option<Vec<u8>>,
+    pub account_initial: Option<char>,
+}
+
+struct Dirs {
+    config: PathBuf,
+    cache: PathBuf,
+}
+
+fn dirs() -> Option<Dirs> {
+    let roaming = std::env::var_os("APPDATA")?;
+    let local = std::env::var_os("LOCALAPPDATA")?;
+    Some(Dirs {
+        config: PathBuf::from(roaming).join("dev.xacnio.capcove"),
+        cache: PathBuf::from(local).join("dev.xacnio.capcove"),
+    })
+}
+
+fn read_json(path: &Path) -> Value {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or(Value::Null)
+}
+
+fn find_key<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
+    match value {
+        Value::Object(map) => map
+            .get(key)
+            .or_else(|| map.values().find_map(|child| find_key(child, key))),
+        Value::Array(list) => list.iter().find_map(|child| find_key(child, key)),
+        _ => None,
+    }
+}
+
+fn recordings_root(settings: &Value) -> PathBuf {
+    match find_key(settings, "recordings_dir").and_then(Value::as_str) {
+        Some(dir) if !dir.trim().is_empty() => PathBuf::from(dir.trim()),
+        _ => std::env::var_os("USERPROFILE")
+            .map(|home| PathBuf::from(home).join("Videos"))
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("Capcove"),
+    }
+}
+
+fn folder_names(settings: &Value) -> HashSet<String> {
+    find_key(settings, "recording_folders")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|folder| folder.get("name").and_then(Value::as_str))
+        .map(str::to_lowercase)
+        .collect()
+}
+
+fn is_video(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "mp4" | "mkv" | "mov"))
+}
+
+fn collect(dir: &Path, prefix: &str, depth: u8, out: &mut Vec<(String, PathBuf, std::fs::Metadata)>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let Ok(kind) = entry.file_type() else { continue };
+        let file_name = entry.file_name().to_string_lossy().into_owned();
+        let name = if prefix.is_empty() { file_name } else { format!("{prefix}/{file_name}") };
+        let path = entry.path();
+        if kind.is_file() && is_video(&path) {
+            if let Ok(meta) = entry.metadata() {
+                out.push((name, path, meta));
+            }
+        } else if kind.is_dir() && depth < 2 {
+            collect(&path, &name, depth + 1, out);
+        }
+    }
+}
+
+/// Recording names start with a local "YYYY-MM-DD_HH-MM-SS-mmm" stamp.
+fn timestamp_from_name(name: &str) -> Option<i64> {
+    use chrono::TimeZone;
+    let stem = Path::new(name).file_stem()?.to_str()?;
+    let stem = stem.strip_prefix("Clip_").unwrap_or(stem);
+    let stamp = stem.get(0..23)?;
+    let time = chrono::NaiveDateTime::parse_from_str(stamp, "%Y-%m-%d_%H-%M-%S-%3f").ok()?;
+    chrono::Local
+        .from_local_datetime(&time)
+        .single()
+        .map(|time| time.timestamp_millis())
+}
+
+fn icon_key(app: &str) -> String {
+    app.chars()
+        .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .collect()
+}
+
+/// The `.dur` sidecar holds "seconds,width,height".
+fn read_duration(path: &Path) -> (Option<f64>, Option<(u32, u32)>) {
+    let Ok(text) = std::fs::read_to_string(path) else { return (None, None) };
+    let mut parts = text.trim().split(',');
+    let secs = parts.next().and_then(|v| v.trim().parse().ok());
+    let width = parts.next().and_then(|v| v.trim().parse().ok());
+    let height = parts.next().and_then(|v| v.trim().parse().ok());
+    (secs, width.zip(height))
+}
+
+fn decode_data_url(url: &str) -> Option<Vec<u8>> {
+    let (_, data) = url.split_once("base64,")?;
+    let mut out = Vec::with_capacity(data.len() * 3 / 4);
+    let (mut acc, mut bits) = (0u32, 0u32);
+    for byte in data.bytes() {
+        let value = match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'+' | b'-' => 62,
+            b'/' | b'_' => 63,
+            b'=' => break,
+            _ => continue,
+        };
+        acc = (acc << 6) | value as u32;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+        }
+    }
+    Some(out)
+}
+
+pub fn load() -> Library {
+    let dirs = dirs();
+    let settings = dirs
+        .as_ref()
+        .map(|d| read_json(&d.config.join("settings.json")))
+        .unwrap_or(Value::Null);
+    let metadata = dirs
+        .as_ref()
+        .map(|d| read_json(&d.config.join("metadata.json")))
+        .unwrap_or(Value::Null);
+    let root = recordings_root(&settings);
+    let folders = folder_names(&settings);
+
+    let mut files = Vec::new();
+    collect(&root, "", 0, &mut files);
+
+    let items = files
+        .into_iter()
+        .map(|(name, path, fs_meta)| {
+            let meta = metadata.get(&name);
+            let text = |key: &str| meta.and_then(|m| m.get(key)).and_then(Value::as_str);
+            let segments: Vec<&str> = name.split('/').collect();
+            let (app, folder) = match segments.as_slice() {
+                [game, folder, _] => (Some(game.to_string()), Some(folder.to_string())),
+                [first, _] if folders.contains(&first.to_lowercase()) => {
+                    (text("app").map(str::to_string), Some(first.to_string()))
+                }
+                [first, _] => (Some(first.to_string()), None),
+                _ => (text("app").map(str::to_string), None),
+            };
+            let folder = folder.filter(|f| folders.contains(&f.to_lowercase()));
+            let app_icon = app.as_ref().zip(dirs.as_ref()).and_then(|(app, d)| {
+                let icon = d.config.join("icon_cache").join(format!("{}.png", icon_key(app)));
+                icon.is_file().then_some(icon)
+            });
+            let cache = dirs.as_ref().map(|d| d.cache.join("video_thumbs").join(&name));
+            let thumb = cache
+                .as_ref()
+                .map(|base| PathBuf::from(format!("{}.jpg", base.display())))
+                .filter(|p| p.is_file());
+            let (duration_secs, resolution) = cache
+                .as_ref()
+                .map(|base| read_duration(Path::new(&format!("{}.dur", base.display()))))
+                .unwrap_or((None, None));
+            let modified_ms = timestamp_from_name(&name).or_else(|| {
+                fs_meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_millis() as i64)
+            });
+            VideoItem {
+                path,
+                modified_ms,
+                size: fs_meta.len(),
+                app,
+                app_icon,
+                folder,
+                kind: if text("kind") == Some("clip") { Kind::Clip } else { Kind::Video },
+                favorite: meta
+                    .and_then(|m| m.get("favorite"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+                youtube_id: text("youtube_video_id").map(str::to_string),
+                thumb,
+                duration_secs,
+                resolution,
+                name,
+            }
+        })
+        .collect();
+
+    let storage_limit_bytes = find_key(&settings, "storage_limit_mb")
+        .and_then(Value::as_u64)
+        .map(|mb| mb * 1024 * 1024);
+    let profile_photo = dirs
+        .as_ref()
+        .and_then(|d| std::fs::read_to_string(d.config.join("profile_photo.cache")).ok())
+        .and_then(|url| decode_data_url(&url));
+    let account_initial = ["drive_email", "google_email", "email"]
+        .iter()
+        .find_map(|key| find_key(&settings, key).and_then(Value::as_str))
+        .and_then(|email| email.chars().next())
+        .map(|c| c.to_ascii_uppercase());
+
+    Library {
+        root,
+        items,
+        storage_limit_bytes,
+        profile_photo,
+        account_initial,
+    }
+}

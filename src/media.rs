@@ -1,0 +1,409 @@
+use std::os::windows::ffi::OsStrExt;
+use std::path::Path;
+use std::ptr;
+use std::rc::Rc;
+use std::slice;
+use std::time::Duration;
+
+use anyhow::{bail, ensure, Context, Result};
+use windows::core::{Interface, GUID, PCWSTR, PROPVARIANT};
+use windows::Win32::Media::MediaFoundation::*;
+use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+
+mod audio;
+pub use audio::{AudioFrame, AudioReader};
+
+const VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
+const TICKS_PER_SEC: u64 = 10_000_000;
+
+#[derive(Debug)]
+pub struct VideoInfo {
+    pub duration: Option<Duration>,
+    pub width: u32,
+    pub height: u32,
+    pub audio_tracks: Vec<AudioTrack>,
+}
+
+#[derive(Debug)]
+pub struct AudioTrack {
+    pub stream_index: u32,
+    pub channels: Option<u32>,
+    pub sample_rate: Option<u32>,
+}
+
+pub struct VideoFrame {
+    pub timestamp: Duration,
+    pub width: u32,
+    pub height: u32,
+    /// Opaque BGRA, top row first, without row padding.
+    pub pixels: Vec<u8>,
+}
+
+/// A synchronous preview decoder. Open and use it on a playback worker thread.
+pub struct VideoReader {
+    source: MediaSource,
+    info: VideoInfo,
+    layout: FrameLayout,
+}
+
+impl VideoReader {
+    pub fn open(path: &Path) -> Result<Self> {
+        let source = MediaSource::open(path, true)?;
+        // SAFETY: `source` keeps Media Foundation and COM alive on this thread.
+        let (layout, info) = unsafe {
+            let duration = source
+                .reader
+                .GetPresentationAttribute(MF_SOURCE_READER_MEDIASOURCE.0 as u32, &MF_PD_DURATION)
+                .ok()
+                .and_then(|value| u64::try_from(&value).ok())
+                .map(duration_from_ticks);
+            let audio_tracks = audio_tracks(&source.reader)?;
+            source
+                .select_format(VIDEO, &MFMediaType_Video, &MFVideoFormat_RGB32)
+                .context("Decoding video to RGB32")?;
+            let layout = FrameLayout::read(&source.reader)?;
+            let info = VideoInfo {
+                duration,
+                width: layout.width,
+                height: layout.height,
+                audio_tracks,
+            };
+            (layout, info)
+        };
+        Ok(Self {
+            source,
+            info,
+            layout,
+        })
+    }
+
+    pub fn info(&self) -> &VideoInfo {
+        &self.info
+    }
+
+    pub fn next_frame(&mut self) -> Result<Option<VideoFrame>> {
+        self.read_sample()?
+            .map(|(sample, ticks)| self.layout.frame(&sample, ticks))
+            .transpose()
+    }
+
+    /// Returns the first frame at or after the seek. At EOF the last decoded
+    /// frame is returned, if the source gave us one.
+    pub fn seek(&mut self, position: Duration) -> Result<Option<VideoFrame>> {
+        let ticks = i64::try_from(position.as_nanos() / 100).context("Video seek out of range")?;
+        // SAFETY: GUID_NULL selects 100 ns ticks represented by VT_I8.
+        unsafe {
+            self.source
+                .reader
+                .SetCurrentPosition(&GUID::zeroed(), &PROPVARIANT::from(ticks))
+        }
+        .context("Seeking video")?;
+        // The source can seek to a keyframe before the request. Skip earlier
+        // samples without copying their pixels into CPU memory.
+        let mut last = None;
+        while let Some((sample, timestamp)) = self.read_sample()? {
+            if timestamp >= ticks {
+                return Ok(Some(self.layout.frame(&sample, timestamp)?));
+            }
+            last = Some((sample, timestamp, self.layout));
+        }
+        last.map(|(sample, timestamp, layout)| layout.frame(&sample, timestamp))
+            .transpose()
+    }
+
+    fn read_sample(&mut self) -> Result<Option<(IMFSample, i64)>> {
+        loop {
+            let (sample, timestamp, flags) = self.source.read(VIDEO)?;
+            if flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED.0 as u32 != 0 {
+                self.layout = FrameLayout::read(&self.source.reader)?;
+                self.info.width = self.layout.width;
+                self.info.height = self.layout.height;
+            }
+            if let Some(sample) = sample {
+                return Ok(Some((sample, timestamp)));
+            }
+            if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
+                return Ok(None);
+            }
+        }
+    }
+}
+
+struct MediaSource {
+    reader: IMFSourceReader,
+    // Fields drop in declaration order. Release the reader before COM and MF.
+    _runtime: MediaRuntime,
+}
+
+impl MediaSource {
+    fn open(path: &Path, video_processing: bool) -> Result<Self> {
+        let path = std::path::absolute(path)?;
+        ensure!(path.is_file(), "{} is not a readable file", path.display());
+        let mut wide_path: Vec<u16> = path.as_os_str().encode_wide().collect();
+        ensure!(!wide_path.contains(&0), "Invalid media path");
+        wide_path.push(0);
+
+        let runtime = MediaRuntime::start()?;
+        // SAFETY: COM/MF are initialized on this thread. The path is NUL terminated.
+        let reader = unsafe {
+            let mut attributes = None;
+            MFCreateAttributes(&mut attributes, 1)?;
+            let attributes = attributes.context("Media Foundation returned no attributes")?;
+            if video_processing {
+                attributes.SetUINT32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1)?;
+            }
+            MFCreateSourceReaderFromURL(PCWSTR(wide_path.as_ptr()), &attributes)
+                .with_context(|| format!("Opening {} in Media Foundation", path.display()))?
+        };
+        Ok(Self {
+            reader,
+            _runtime: runtime,
+        })
+    }
+
+    fn select_format(&self, stream_index: u32, kind: &GUID, subtype: &GUID) -> Result<()> {
+        // SAFETY: The synchronous reader is still on its initializing thread.
+        unsafe {
+            self.reader
+                .SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS.0 as u32, false)?;
+            self.reader.SetStreamSelection(stream_index, true)?;
+            let format = MFCreateMediaType()?;
+            format.SetGUID(&MF_MT_MAJOR_TYPE, kind)?;
+            format.SetGUID(&MF_MT_SUBTYPE, subtype)?;
+            self.reader
+                .SetCurrentMediaType(stream_index, None, &format)?;
+        }
+        Ok(())
+    }
+
+    fn read(&self, stream_index: u32) -> Result<(Option<IMFSample>, i64, u32)> {
+        let (mut flags, mut timestamp, mut sample) = (0, 0, None);
+        // SAFETY: The reader is synchronous and each supplied output is writable.
+        unsafe {
+            self.reader.ReadSample(
+                stream_index,
+                0,
+                None,
+                Some(&mut flags),
+                Some(&mut timestamp),
+                Some(&mut sample),
+            )?;
+        }
+        ensure!(
+            flags & MF_SOURCE_READERF_ERROR.0 as u32 == 0,
+            "Media Foundation could not read the next sample"
+        );
+        Ok((sample, timestamp, flags))
+    }
+}
+
+unsafe fn audio_tracks(source: &IMFSourceReader) -> Result<Vec<AudioTrack>> {
+    let mut tracks = Vec::new();
+    for stream_index in 0.. {
+        let format = match unsafe { source.GetNativeMediaType(stream_index, 0) } {
+            Ok(format) => format,
+            Err(error) if error.code() == MF_E_INVALIDSTREAMNUMBER => break,
+            Err(error) => return Err(error).context("Enumerating media streams"),
+        };
+        if unsafe { format.GetGUID(&MF_MT_MAJOR_TYPE)? } == MFMediaType_Audio {
+            tracks.push(AudioTrack {
+                stream_index,
+                channels: unsafe { format.GetUINT32(&MF_MT_AUDIO_NUM_CHANNELS) }.ok(),
+                sample_rate: unsafe { format.GetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND) }.ok(),
+            });
+        }
+    }
+    Ok(tracks)
+}
+
+struct MediaRuntime(std::marker::PhantomData<Rc<()>>);
+
+impl MediaRuntime {
+    fn start() -> Result<Self> {
+        // SAFETY: Each successful initialization is paired with shutdown on this thread.
+        unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok() }.context("Initializing COM")?;
+        if let Err(error) = unsafe { MFStartup(MF_VERSION, MFSTARTUP_FULL) } {
+            unsafe { CoUninitialize() };
+            return Err(error).context("Starting Media Foundation");
+        }
+        Ok(Self(std::marker::PhantomData))
+    }
+}
+
+impl Drop for MediaRuntime {
+    fn drop(&mut self) {
+        // SAFETY: This guard can only be destroyed on its initializing thread.
+        unsafe {
+            let _ = MFShutdown();
+            CoUninitialize();
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct FrameLayout {
+    width: u32,
+    height: u32,
+    stride: i32,
+}
+
+impl FrameLayout {
+    fn read(source: &IMFSourceReader) -> Result<Self> {
+        // SAFETY: The configured source uses RGB32 output.
+        unsafe {
+            let format = source.GetCurrentMediaType(VIDEO)?;
+            ensure!(
+                format.GetGUID(&MF_MT_SUBTYPE)? == MFVideoFormat_RGB32,
+                "Expected RGB32 video output"
+            );
+            let size = format.GetUINT64(&MF_MT_FRAME_SIZE)?;
+            let (width, height) = ((size >> 32) as u32, size as u32);
+            let stride = match format.GetUINT32(&MF_MT_DEFAULT_STRIDE) {
+                Ok(stride) => stride as i32,
+                Err(_) => MFGetStrideForBitmapInfoHeader(MFVideoFormat_RGB32.data1, width)?,
+            };
+            Ok(Self {
+                width,
+                height,
+                stride,
+            })
+        }
+    }
+
+    fn frame(self, sample: &IMFSample, ticks: i64) -> Result<VideoFrame> {
+        // SAFETY: Each successful lock is paired with an unlock. Row offsets
+        // are checked against the locked allocation before accessing pixels.
+        let pixels = unsafe {
+            let buffer = sample.ConvertToContiguousBuffer()?;
+            if let Ok(surface) = buffer.cast::<IMF2DBuffer2>() {
+                let (mut scanline, mut stride, mut start, mut len) =
+                    (ptr::null_mut(), 0, ptr::null_mut(), 0);
+                surface.Lock2DSize(
+                    MF2DBuffer_LockFlags_Read,
+                    &mut scanline,
+                    &mut stride,
+                    &mut start,
+                    &mut len,
+                )?;
+                let pixels = if start.is_null() || scanline.is_null() {
+                    Err(anyhow::anyhow!("Decoder returned an empty surface"))
+                } else {
+                    (scanline as usize)
+                        .checked_sub(start as usize)
+                        .context("Invalid video row address")
+                        .and_then(|top| {
+                            self.copy_rows(slice::from_raw_parts(start, len as usize), top, stride)
+                        })
+                };
+                let unlock = surface.Unlock2D();
+                let pixels = pixels?;
+                unlock?;
+                pixels
+            } else {
+                let top = if self.stride < 0 {
+                    (self.height.saturating_sub(1) as usize)
+                        .saturating_mul(self.stride.unsigned_abs() as usize)
+                } else {
+                    0
+                };
+                read_buffer(&buffer, |data| self.copy_rows(data, top, self.stride))?
+            }
+        };
+        Ok(VideoFrame {
+            timestamp: duration_from_ticks(ticks.max(0) as u64),
+            width: self.width,
+            height: self.height,
+            pixels,
+        })
+    }
+
+    fn copy_rows(self, data: &[u8], top: usize, stride: i32) -> Result<Vec<u8>> {
+        let row_size = (self.width as usize)
+            .checked_mul(4)
+            .context("Invalid video width")?;
+        let height = self.height as usize;
+        let step = stride.unsigned_abs() as usize;
+        ensure!(
+            row_size > 0 && height > 0 && step >= row_size,
+            "Invalid video stride"
+        );
+        let span = step
+            .checked_mul(height - 1)
+            .context("Video frame is too large")?;
+        let (min, max) = if stride < 0 {
+            (top.checked_sub(span), Some(top))
+        } else {
+            (Some(top), top.checked_add(span))
+        };
+        if min.is_none()
+            || max
+                .and_then(|last| last.checked_add(row_size))
+                .is_none_or(|end| end > data.len())
+        {
+            bail!("Truncated video frame");
+        }
+        let mut pixels = Vec::with_capacity(row_size * height);
+        for row in 0..height {
+            let start = if stride < 0 {
+                top - row * step
+            } else {
+                top + row * step
+            };
+            pixels.extend_from_slice(&data[start..start + row_size]);
+        }
+        for pixel in pixels.chunks_exact_mut(4) {
+            pixel[3] = 255;
+        }
+        Ok(pixels)
+    }
+}
+
+fn read_buffer<T>(buffer: &IMFMediaBuffer, read: impl FnOnce(&[u8]) -> Result<T>) -> Result<T> {
+    // SAFETY: The slice stays within the lock and cannot escape the callback.
+    unsafe {
+        let (mut start, mut len) = (ptr::null_mut(), 0);
+        buffer.Lock(&mut start, None, Some(&mut len))?;
+        let result = if start.is_null() {
+            Err(anyhow::anyhow!("Decoder returned an empty buffer"))
+        } else {
+            read(slice::from_raw_parts(start, len as usize))
+        };
+        let unlock = buffer.Unlock();
+        let value = result?;
+        unlock?;
+        Ok(value)
+    }
+}
+
+fn duration_from_ticks(ticks: u64) -> Duration {
+    Duration::new(ticks / TICKS_PER_SEC, (ticks % TICKS_PER_SEC * 100) as u32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::FrameLayout;
+
+    #[test]
+    fn copies_bottom_up_rows_with_padding() {
+        let layout = FrameLayout {
+            width: 1,
+            height: 2,
+            stride: -8,
+        };
+        let input = [1, 2, 3, 0, 0, 0, 0, 0, 4, 5, 6, 0];
+        assert_eq!(
+            layout.copy_rows(&input, 8, -8).unwrap(),
+            [4, 5, 6, 255, 1, 2, 3, 255]
+        );
+    }
+
+    #[test]
+    fn rejects_a_truncated_frame() {
+        let layout = FrameLayout {
+            width: 1,
+            height: 2,
+            stride: 8,
+        };
+        assert!(layout.copy_rows(&[0; 11], 0, 8).is_err());
+    }
+}

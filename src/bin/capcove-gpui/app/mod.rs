@@ -1,0 +1,196 @@
+mod chrome;
+mod gallery;
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use gpui::{
+    div, prelude::*, px, svg, Context, Image, ImageFormat, IntoElement, RenderImage,
+    ScrollHandle, SharedString, Svg, Task, Window,
+};
+
+use crate::library::{self, Kind, Library};
+use crate::theme::*;
+use crate::thumbs;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum View {
+    Folders,
+    Gallery,
+    Settings,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ViewMode {
+    Xxl,
+    Xl,
+    Large,
+    Medium,
+    Small,
+    List,
+}
+
+impl ViewMode {
+    const ALL: [ViewMode; 6] = [
+        ViewMode::Xxl,
+        ViewMode::Xl,
+        ViewMode::Large,
+        ViewMode::Medium,
+        ViewMode::Small,
+        ViewMode::List,
+    ];
+
+    fn icon(self) -> &'static str {
+        match self {
+            ViewMode::Xxl => "grid-xxl",
+            ViewMode::Xl => "grid-xl",
+            ViewMode::Large => "grid-large",
+            ViewMode::Medium => "layout-grid",
+            ViewMode::Small => "grid-small",
+            ViewMode::List => "rows",
+        }
+    }
+
+    fn compact(self) -> bool {
+        matches!(self, ViewMode::Medium | ViewMode::Small)
+    }
+}
+
+#[derive(Default)]
+struct Probed {
+    image: Option<Arc<RenderImage>>,
+    duration_secs: Option<f64>,
+    resolution: Option<(u32, u32)>,
+}
+
+pub struct CapcoveApp {
+    view: View,
+    library: Option<Library>,
+    kind_filter: Option<Kind>,
+    favorites_only: bool,
+    view_mode: ViewMode,
+    selected: HashSet<String>,
+    probed: HashMap<String, Probed>,
+    logo: Arc<Image>,
+    avatar: Option<Arc<Image>>,
+    scroll: ScrollHandle,
+    _load: Task<()>,
+}
+
+impl CapcoveApp {
+    pub fn new(_window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self {
+            view: View::Gallery,
+            library: None,
+            kind_filter: None,
+            favorites_only: false,
+            view_mode: ViewMode::Xl,
+            selected: HashSet::new(),
+            probed: HashMap::new(),
+            logo: Arc::new(Image::from_bytes(
+                ImageFormat::Png,
+                crate::assets::LOGO.to_vec(),
+            )),
+            avatar: None,
+            scroll: ScrollHandle::new(),
+            _load: Self::load(cx),
+        }
+    }
+
+    fn load(cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            let library = cx.background_spawn(async { library::load() }).await;
+            let pending: Vec<(String, PathBuf, bool)> = library
+                .items
+                .iter()
+                .filter(|item| item.thumb.is_none() || item.duration_secs.is_none())
+                .map(|item| (item.name.clone(), item.path.clone(), item.thumb.is_none()))
+                .collect();
+            let alive = this
+                .update(cx, |this, cx| {
+                    this.avatar = library
+                        .profile_photo
+                        .clone()
+                        .map(|bytes| Arc::new(Image::from_bytes(ImageFormat::Png, bytes)));
+                    this.library = Some(library);
+                    cx.notify();
+                })
+                .is_ok();
+            if !alive {
+                return;
+            }
+            for (name, path, want_image) in pending {
+                let Ok(probe) = cx
+                    .background_spawn(async move { thumbs::probe(&path, want_image) })
+                    .await
+                else {
+                    continue;
+                };
+                let updated = this.update(cx, |this, cx| {
+                    this.probed.insert(
+                        name,
+                        Probed {
+                            image: probe.image,
+                            duration_secs: probe.duration_secs,
+                            resolution: probe.resolution,
+                        },
+                    );
+                    cx.notify();
+                });
+                if updated.is_err() {
+                    return;
+                }
+            }
+        })
+    }
+}
+
+pub(crate) fn icon(name: &str, size: f32, color: u32) -> Svg {
+    svg()
+        .path(SharedString::from(format!("icons/{name}.svg")))
+        .size(px(size))
+        .flex_none()
+        .text_color(c(color))
+}
+
+impl Render for CapcoveApp {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let content = match self.view {
+            View::Settings => div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(13.))
+                .text_color(c(STONE_500))
+                .child("Settings are not ported yet.")
+                .into_any_element(),
+            View::Folders | View::Gallery => div()
+                .flex_1()
+                .min_h(px(0.))
+                .flex()
+                .flex_col()
+                .child(self.toolbar(cx))
+                .child(self.breadcrumb())
+                .child(self.grid(window, cx))
+                .into_any_element(),
+        };
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(c(STONE_950))
+            .text_color(c(STONE_100))
+            .font_family("Segoe UI")
+            .child(self.titlebar(window, cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h(px(0.))
+                    .child(self.rail(cx))
+                    .child(div().flex_1().min_w(px(0.)).flex().flex_col().child(content)),
+            )
+    }
+}
