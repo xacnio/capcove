@@ -27,7 +27,7 @@ fn pending_queue_path(app: &AppHandle) -> Option<PathBuf> {
 fn save_pending_queue(app: &AppHandle, names: &[String]) {
     let Some(path) = pending_queue_path(app) else { return };
     if let Ok(json) = serde_json::to_vec(names) {
-        let _ = std::fs::write(path, json);
+        let _ = crate::shared_json::write_atomic(&path, &json);
     }
 }
 
@@ -38,11 +38,10 @@ fn load_pending_queue(app: &AppHandle) -> Vec<String> {
     serde_json::from_slice::<Vec<String>>(&bytes).unwrap_or_default()
 }
 
-/// Record of uploaded files: file name -> Drive file id.
+/// Record of uploaded files: file name -> Drive file id, shared with the desktop UI.
 /// This prevents the same file from being uploaded twice even after a restart.
 pub struct SyncState {
-    path: PathBuf,
-    map: Mutex<HashMap<String, String>>,
+    store: crate::shared_json::SharedJson<HashMap<String, String>>,
     /// File names currently being actively uploaded — prevents double-uploading the same file.
     uploading: Mutex<HashSet<String>>,
     /// Last upload time: protects files not yet indexed in Drive during pruning.
@@ -51,21 +50,15 @@ pub struct SyncState {
 
 impl SyncState {
     pub fn load(config_dir: PathBuf) -> Self {
-        let path = config_dir.join("uploaded.json");
-        let map = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
         Self {
-            path,
-            map: Mutex::new(map),
+            store: crate::shared_json::SharedJson::load(config_dir.join("uploaded.json")),
             uploading: Mutex::new(HashSet::new()),
             recently_recorded: Mutex::new(HashMap::new()),
         }
     }
 
     pub fn get(&self, file_name: &str) -> Option<String> {
-        self.map.lock().unwrap().get(file_name).cloned()
+        self.store.read(|map| map.get(file_name).cloned())
     }
 
     /// Looks up a Drive record by local relative name (records are stored under the
@@ -75,15 +68,7 @@ impl SyncState {
     }
 
     pub fn record(&self, file_name: String, drive_id: String) {
-        let json = {
-            let mut map = self.map.lock().unwrap();
-            map.insert(file_name.clone(), drive_id);
-            serde_json::to_string_pretty(&*map).unwrap_or_default()
-        };
-        if let Some(parent) = self.path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        let _ = std::fs::write(&self.path, json);
+        self.store.edit(|map| map.insert(file_name.clone(), drive_id));
         // Against Drive indexing delay: let prune skip this file for 90 seconds.
         self.recently_recorded.lock().unwrap().insert(file_name, std::time::Instant::now());
     }
@@ -93,29 +78,18 @@ impl SyncState {
     /// silently queued for a duplicate re-upload.
     pub fn rekey_prefix(&self, old_prefix: &str, new_prefix: &str) {
         let old_lead = format!("{old_prefix}/");
-        let json = {
-            let mut map = self.map.lock().unwrap();
+        self.store.edit(|map| {
             let affected: Vec<String> = map.keys().filter(|k| k.starts_with(&old_lead)).cloned().collect();
             for old_key in affected {
                 if let Some(v) = map.remove(&old_key) {
                     map.insert(format!("{new_prefix}/{}", &old_key[old_lead.len()..]), v);
                 }
             }
-            serde_json::to_string_pretty(&*map).unwrap_or_default()
-        };
-        if let Some(parent) = self.path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        let _ = std::fs::write(&self.path, json);
+        });
     }
 
     pub fn remove(&self, file_name: &str) {
-        let json = {
-            let mut map = self.map.lock().unwrap();
-            map.remove(file_name);
-            serde_json::to_string_pretty(&*map).unwrap_or_default()
-        };
-        let _ = std::fs::write(&self.path, json);
+        self.store.edit(|map| map.remove(file_name));
     }
 
     /// Pairs with `get_by_relative_name` — removes whichever of the
@@ -126,12 +100,12 @@ impl SyncState {
     }
 
     pub fn load_metadata_hash(&self) -> Option<u64> {
-        let path = self.path.with_file_name("metadata_sync_hash.txt");
+        let path = self.store.path().with_file_name("metadata_sync_hash.txt");
         std::fs::read_to_string(path).ok()?.trim().parse().ok()
     }
 
     pub fn save_metadata_hash(&self, hash: u64) {
-        let path = self.path.with_file_name("metadata_sync_hash.txt");
+        let path = self.store.path().with_file_name("metadata_sync_hash.txt");
         let _ = std::fs::write(path, hash.to_string());
     }
 
@@ -141,8 +115,7 @@ impl SyncState {
         let now = std::time::Instant::now();
         let grace = std::time::Duration::from_secs(90);
         let recent = self.recently_recorded.lock().unwrap();
-        let stale: Vec<String> = {
-            let map = self.map.lock().unwrap();
+        let stale: Vec<String> = self.store.read(|map| {
             map.keys()
                 .filter(|k| !valid_names.contains(*k))
                 .filter(|k| {
@@ -151,31 +124,23 @@ impl SyncState {
                 })
                 .cloned()
                 .collect()
-        };
+        });
         if stale.is_empty() {
             return 0;
         }
-        let json = {
-            let mut map = self.map.lock().unwrap();
+        self.store.edit(|map| {
             for name in &stale {
                 map.remove(name);
             }
-            serde_json::to_string_pretty(&*map).unwrap_or_default()
-        };
-        let _ = std::fs::write(&self.path, json);
+        });
         stale.len()
     }
 
     pub fn clear(&self) {
-        let json = {
-            let mut map = self.map.lock().unwrap();
-            map.clear();
-            serde_json::to_string_pretty(&*map).unwrap_or_default()
-        };
-        let _ = std::fs::write(&self.path, json);
+        self.store.edit(HashMap::clear);
         self.uploading.lock().unwrap().clear();
         self.recently_recorded.lock().unwrap().clear();
-        let hash_path = self.path.with_file_name("metadata_sync_hash.txt");
+        let hash_path = self.store.path().with_file_name("metadata_sync_hash.txt");
         let _ = std::fs::remove_file(hash_path);
     }
 }
@@ -1286,19 +1251,25 @@ async fn sync_metadata_and_icons_inner(app: &AppHandle) -> Result<()> {
 
     // metadata.json
     {
+        // A failed lookup must not look like "no file yet": that would upload
+        // a second metadata.json holding only this device's entries.
         let drive_metadata_id = drive
             .find_item_in_folder(&client_id, &client_secret, &data_folder_id, "metadata.json")
-            .await
-            .unwrap_or(None);
+            .await?;
 
         // Active file set (local + Drive) — both sides recurse into
         // subfolders so keys match what `MetaStore` uses for nested recordings.
         let mut active_files: HashSet<String> = HashSet::new();
         let local_dir = settings.resolved_recordings_dir();
+        // An unplugged or missing recordings folder lists nothing; pruning
+        // against it would drop every local-only entry.
+        let mut listings_complete = local_dir.is_dir();
         for (name, _) in crate::video_thumb::list_video_files(&local_dir) {
             active_files.insert(name);
         }
-        if let Ok((drive_files, _)) = drive.list_files(&client_id, &client_secret, &folder_name, |_, _| {}).await {
+        let drive_listing = drive.list_files(&client_id, &client_secret, &folder_name, |_, _| {}).await;
+        listings_complete &= drive_listing.is_ok();
+        if let Ok((drive_files, _)) = drive_listing {
             let mut drive_state_keys: HashSet<String> = HashSet::new();
             for (_, rel) in &drive_files {
                 active_files.insert(rel.clone());
@@ -1312,56 +1283,77 @@ async fn sync_metadata_and_icons_inner(app: &AppHandle) -> Result<()> {
             }
         }
 
-        let mut local_metadata = meta.get_all();
+        // Drive's copy must be read in full before anything is uploaded over it.
+        let drive_metadata = match drive_metadata_id {
+            Some(ref file_id) => {
+                let bytes = drive.download_file(&client_id, &client_secret, file_id).await?;
+                Some(serde_json::from_slice::<HashMap<String, crate::meta::VideoMeta>>(&bytes)?)
+            }
+            None => None,
+        };
 
-        // If metadata exists in Drive, download and merge with local
-        if let Some(ref file_id) = drive_metadata_id {
-            if let Ok(drive_bytes) = drive.download_file(&client_id, &client_secret, file_id).await {
-                if let Ok(drive_metadata) = serde_json::from_slice::<HashMap<String, crate::meta::VideoMeta>>(&drive_bytes) {
-                    for (k, v) in drive_metadata {
-                        // If a date can be parsed from the filename, it is always authoritative;
-                        // Drive's incorrectly derived mtime-based date must not override it.
-                        let filename_ts = crate::library::parse_timestamp_from_filename(&k);
-                        match local_metadata.entry(k) {
-                            std::collections::hash_map::Entry::Occupied(mut e) => {
-                                let local = e.get_mut();
-                                if let Some(ts) = filename_ts {
-                                    local.created = Some(ts);
-                                    if local.title.is_none() { local.title = v.title.clone(); }
-                                    if local.app.is_none()   { local.app   = v.app.clone(); }
-                                } else if local.created.unwrap_or(0) < v.created.unwrap_or(0) {
-                                    *local = v.clone();
-                                } else {
-                                    if local.title.is_none() { local.title = v.title.clone(); }
-                                    if local.app.is_none()   { local.app   = v.app.clone(); }
-                                }
+        let mut pruned = 0usize;
+        let local_metadata = meta.update(|local_metadata| {
+            if let Some(drive_metadata) = drive_metadata {
+                for (k, v) in drive_metadata {
+                    // If a date can be parsed from the filename, it is always authoritative;
+                    // Drive's incorrectly derived mtime-based date must not override it.
+                    let filename_ts = crate::library::parse_timestamp_from_filename(&k);
+                    match local_metadata.entry(k) {
+                        std::collections::hash_map::Entry::Occupied(mut e) => {
+                            let local = e.get_mut();
+                            if let Some(ts) = filename_ts {
+                                local.created = Some(ts);
+                                if local.title.is_none() { local.title = v.title.clone(); }
+                                if local.app.is_none()   { local.app   = v.app.clone(); }
+                            } else if local.created.unwrap_or(0) < v.created.unwrap_or(0) {
+                                *local = v.clone();
+                            } else {
+                                if local.title.is_none() { local.title = v.title.clone(); }
+                                if local.app.is_none()   { local.app   = v.app.clone(); }
                             }
-                            // No local record for this key: for a real file, another device
-                            // has it (worth merging in; `retain` prunes it if unbacked). Skip
-                            // virtual entries — no tombstone means a merge would undo "Remove from list".
-                            std::collections::hash_map::Entry::Vacant(e) => {
-                                if !v.is_virtual() {
-                                    let mut meta = v;
-                                    if let Some(ts) = filename_ts {
-                                        meta.created = Some(ts);
-                                    }
-                                    e.insert(meta);
+                        }
+                        // No local record for this key: for a real file, another device
+                        // has it (worth merging in; `retain` prunes it if unbacked). Skip
+                        // virtual entries — no tombstone means a merge would undo "Remove from list".
+                        std::collections::hash_map::Entry::Vacant(e) => {
+                            if !v.is_virtual() {
+                                let mut meta = v;
+                                if let Some(ts) = filename_ts {
+                                    meta.created = Some(ts);
                                 }
+                                e.insert(meta);
                             }
                         }
                     }
                 }
             }
-        }
 
-        let prev_len = meta.get_all().len();
-        // Virtual entries have no real file backing them, so keep them
-        // unconditionally instead of pruning by `active_files`.
-        local_metadata.retain(|k, v| active_files.contains(k) || v.is_virtual());
-        if drive_metadata_id.is_some() || local_metadata.len() != prev_len {
+            // Entries whose recording is gone from both sides are dropped,
+            // but only when both listings are trustworthy and the drop is
+            // small; a mass drop means a source was missing, not deleted.
+            // Virtual entries have no file and are always kept.
+            if listings_complete {
+                let stale: Vec<String> = local_metadata
+                    .iter()
+                    .filter(|(k, v)| !v.is_virtual() && !active_files.contains(*k))
+                    .map(|(k, _)| k.clone())
+                    .collect();
+                let real = local_metadata.values().filter(|v| !v.is_virtual()).count();
+                if stale.len() > 10 && stale.len() * 4 > real {
+                    log::warn!("metadata sync: {} of {real} entries have no file, keeping them", stale.len());
+                } else {
+                    for key in &stale {
+                        local_metadata.remove(key);
+                    }
+                    pruned = stale.len();
+                }
+            }
+            local_metadata.clone()
+        });
+        if drive_metadata_id.is_some() || pruned > 0 {
             metadata_changed = true;
         }
-        meta.overwrite(local_metadata.clone());
 
         // Compute content to upload and check hash
         if let Ok(merged_bytes) = serde_json::to_vec_pretty(&local_metadata) {

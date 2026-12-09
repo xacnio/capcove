@@ -1,6 +1,5 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use std::sync::Mutex;
 
 // ---------------------------------------------------------------------------
 // Shortcut system
@@ -1079,8 +1078,7 @@ fn dirs_videos() -> Option<PathBuf> {
 }
 
 pub struct ConfigStore {
-    path: PathBuf,
-    pub settings: Mutex<Settings>,
+    store: crate::shared_json::SharedJson<Settings>,
 }
 
 /// Reverts the brief Cmd-default experiment back to Ctrl — only touches
@@ -1128,30 +1126,20 @@ fn migrate_legacy_default_shortcuts(settings: &mut Settings) {
 
 impl ConfigStore {
     pub fn load(config_dir: PathBuf) -> Self {
-        let path = config_dir.join("settings.json");
-        let mut settings: Settings = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
-        migrate_legacy_ctrl_shortcuts(&mut settings);
-        migrate_legacy_default_shortcuts(&mut settings);
-        Self {
-            path,
-            settings: Mutex::new(settings),
-        }
+        let store = crate::shared_json::SharedJson::load_with(config_dir.join("settings.json"), |settings| {
+            migrate_legacy_ctrl_shortcuts(settings);
+            migrate_legacy_default_shortcuts(settings);
+        });
+        Self { store }
     }
 
+    /// Picks up changes the desktop UI wrote to `settings.json`.
     pub fn get(&self) -> Settings {
-        self.settings.lock().unwrap().clone()
+        self.store.read(Clone::clone)
     }
 
     pub fn save(&self, new: Settings) -> anyhow::Result<()> {
-        if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let json = serde_json::to_string_pretty(&new)?;
-        std::fs::write(&self.path, json)?;
-        *self.settings.lock().unwrap() = new;
+        self.store.try_edit(|settings| *settings = new).1?;
         Ok(())
     }
 }

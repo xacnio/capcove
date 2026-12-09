@@ -33,10 +33,7 @@ pub struct DeletionLogStore {
 impl DeletionLogStore {
     pub fn load(config_dir: PathBuf) -> Self {
         let path = config_dir.join("deletion_log.json");
-        let entries = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
+        let entries = crate::shared_json::load(&path);
         Self { path, entries: Mutex::new(entries) }
     }
 
@@ -51,14 +48,11 @@ impl DeletionLogStore {
             entries.truncate(MAX_ENTRIES);
             serde_json::to_string_pretty(&*entries).unwrap_or_default()
         };
-        if let Some(parent) = self.path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        let _ = std::fs::write(&self.path, json);
+        let _ = crate::shared_json::write_atomic(&self.path, json.as_bytes());
     }
 
     pub fn clear(&self) {
         *self.entries.lock().unwrap() = Vec::new();
-        let _ = std::fs::write(&self.path, "[]");
+        let _ = crate::shared_json::write_atomic(&self.path, b"[]");
     }
 }

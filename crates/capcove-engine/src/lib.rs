@@ -15,6 +15,7 @@ pub mod library;
 pub mod logging;
 pub mod meta;
 pub mod recording;
+pub mod shared_json;
 pub mod sound;
 pub mod store_detect;
 pub mod sync;

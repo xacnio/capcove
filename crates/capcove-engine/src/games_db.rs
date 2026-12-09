@@ -253,8 +253,7 @@ pub struct GamesDb {
     /// fallback index (see `lookup_by_sku` / `crate::store_detect`).
     by_sku: RwLock<HashMap<(String, String), GameEntry>>,
     cache_path: PathBuf,
-    prefs: RwLock<GamePrefs>,
-    prefs_path: PathBuf,
+    prefs: crate::shared_json::SharedJson<GamePrefs>,
     /// Display name of the game currently detected in the foreground (kept
     /// fresh by the detection loop) — powers the "Playing now" row badge.
     current: RwLock<Option<String>>,
@@ -312,11 +311,8 @@ impl GamesDb {
     pub fn load(config_dir: PathBuf) -> Self {
         let cache_path = config_dir.join("cache").join("games_db.json");
         let prefs_path = config_dir.join("games_prefs.json");
-        let prefs: GamePrefs = std::fs::read_to_string(&prefs_path)
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
-        let db = Self { by_exe: RwLock::new(HashMap::new()), by_sku: RwLock::new(HashMap::new()), cache_path, prefs: RwLock::new(prefs), prefs_path, current: RwLock::new(None), current_target: RwLock::new(None) };
+        let prefs = crate::shared_json::SharedJson::load(prefs_path);
+        let db = Self { by_exe: RwLock::new(HashMap::new()), by_sku: RwLock::new(HashMap::new()), cache_path, prefs, current: RwLock::new(None), current_target: RwLock::new(None) };
         let from_cache = std::fs::read(&db.cache_path).map(|bytes| db.ingest(&bytes)).unwrap_or(0);
         if from_cache > 0 {
             log::info!("games db: loaded {from_cache} known game executables from cache");
@@ -329,25 +325,18 @@ impl GamesDb {
         db
     }
 
-    fn save_prefs(&self) {
-        let prefs = self.prefs.read().unwrap();
-        if let Ok(json) = serde_json::to_string_pretty(&*prefs) {
-            let _ = std::fs::write(&self.prefs_path, json);
-        }
-    }
-
     pub fn is_disabled(&self, exe: &str) -> bool {
-        self.prefs.read().unwrap().disabled.contains(&exe.to_ascii_lowercase())
+        self.prefs.lock().disabled.contains(&exe.to_ascii_lowercase())
     }
 
     pub fn is_sku_disabled(&self, distributor: &str, id: &str) -> bool {
-        self.prefs.read().unwrap().disabled_skus.contains(&sku_key(distributor, id))
+        self.prefs.lock().disabled_skus.contains(&sku_key(distributor, id))
     }
 
     /// Whether store-SKU detection is globally on for `distributor` (the Games
     /// page's master switches). Unknown distributors are off.
     pub fn store_detection_enabled(&self, distributor: &str) -> bool {
-        let sd = &self.prefs.read().unwrap().store_detection;
+        let sd = &self.prefs.lock().store_detection;
         match distributor {
             "steam" => sd.steam,
             "epic" => sd.epic,
@@ -357,12 +346,11 @@ impl GamesDb {
     }
 
     pub fn store_detection(&self) -> StoreDetection {
-        self.prefs.read().unwrap().store_detection.clone()
+        self.prefs.lock().store_detection.clone()
     }
 
     pub fn set_store_detection(&self, sd: StoreDetection) {
-        self.prefs.write().unwrap().store_detection = sd;
-        self.save_prefs();
+        self.prefs.lock_mut().store_detection = sd;
     }
 
     /// Flips the enabled state of store SKUs (`(distributor, id)` pairs) — the
@@ -370,7 +358,7 @@ impl GamesDb {
     /// master toggles.
     pub fn set_skus_enabled(&self, skus: &[(String, String)], enabled: bool) {
         {
-            let mut prefs = self.prefs.write().unwrap();
+            let mut prefs = self.prefs.lock_mut();
             for (dist, id) in skus {
                 let key = sku_key(dist, id);
                 if enabled {
@@ -380,13 +368,12 @@ impl GamesDb {
                 }
             }
         }
-        self.save_prefs();
     }
 
     /// Flips every exe of a game row in one go (rows group a game's exes).
     pub fn set_enabled(&self, exes: &[String], enabled: bool) {
         {
-            let mut prefs = self.prefs.write().unwrap();
+            let mut prefs = self.prefs.lock_mut();
             for exe in exes {
                 let key = exe.to_ascii_lowercase();
                 if enabled {
@@ -396,7 +383,6 @@ impl GamesDb {
                 }
             }
         }
-        self.save_prefs();
     }
 
     /// Returns the effective display name actually stored (falls back to
@@ -409,11 +395,10 @@ impl GamesDb {
         }
         let effective_name = if name.trim().is_empty() { exe.to_string() } else { name.trim().to_string() };
         {
-            let mut prefs = self.prefs.write().unwrap();
+            let mut prefs = self.prefs.lock_mut();
             prefs.custom.retain(|c| !c.exe.eq_ignore_ascii_case(&stem));
             prefs.custom.push(CustomGame { exe: stem, name: effective_name.clone() });
         }
-        self.save_prefs();
         effective_name
     }
 
@@ -423,26 +408,24 @@ impl GamesDb {
     pub fn is_known_exe(&self, exe_stem: &str) -> bool {
         let key = exe_stem.to_ascii_lowercase();
         self.by_exe.read().unwrap().contains_key(&key)
-            || self.prefs.read().unwrap().custom.iter().any(|c| c.exe.eq_ignore_ascii_case(exe_stem))
+            || self.prefs.lock().custom.iter().any(|c| c.exe.eq_ignore_ascii_case(exe_stem))
     }
 
     /// Removes one exe from a (possibly multi-exe) custom game.
     pub fn remove_custom(&self, exe: &str) {
         {
-            let mut prefs = self.prefs.write().unwrap();
+            let mut prefs = self.prefs.lock_mut();
             prefs.custom.retain(|c| !c.exe.eq_ignore_ascii_case(exe));
         }
-        self.save_prefs();
     }
 
     /// Removes every exe registered under a custom game's display name (case-insensitive),
     /// deleting the whole game, unlike `remove_custom` which drops just one exe.
     pub fn remove_custom_group(&self, name: &str) {
         {
-            let mut prefs = self.prefs.write().unwrap();
+            let mut prefs = self.prefs.lock_mut();
             prefs.custom.retain(|c| !c.name.eq_ignore_ascii_case(name));
         }
-        self.save_prefs();
     }
 
     pub fn set_current_game(&self, name: Option<String>) {
@@ -465,13 +448,13 @@ impl GamesDb {
 
     /// Per-game capture overrides for a game's display name, if any are set.
     pub fn overrides_for(&self, display_name: &str) -> Option<crate::config::GameOverrides> {
-        self.prefs.read().unwrap().overrides.get(&display_name.to_lowercase()).cloned()
+        self.prefs.lock().overrides.get(&display_name.to_lowercase()).cloned()
     }
 
     /// Stores (or clears, when everything is "default") a game's overrides.
     pub fn set_overrides(&self, display_name: &str, ov: crate::config::GameOverrides) {
         {
-            let mut prefs = self.prefs.write().unwrap();
+            let mut prefs = self.prefs.lock_mut();
             let key = display_name.to_lowercase();
             if ov.is_empty() {
                 prefs.overrides.remove(&key);
@@ -479,7 +462,6 @@ impl GamesDb {
                 prefs.overrides.insert(key, ov);
             }
         }
-        self.save_prefs();
     }
 
     /// Stamps "played now" — feeds the Games page's recently-played sort.
@@ -488,18 +470,17 @@ impl GamesDb {
     pub fn touch_played(&self, exe: &str, name: &str) {
         {
             let now = chrono::Utc::now().timestamp();
-            let mut prefs = self.prefs.write().unwrap();
+            let mut prefs = self.prefs.lock_mut();
             prefs.last_played.insert(exe.to_ascii_lowercase(), now);
             prefs.last_played.insert(name.to_ascii_lowercase(), now);
         }
-        self.save_prefs();
     }
 
     /// Catalog + custom games merged into settings-page rows — grouped by
     /// display name (one game often maps several exes) — recently played
     /// first, then alphabetical.
     pub fn list_games(&self) -> Vec<GameRow> {
-        let prefs = self.prefs.read().unwrap();
+        let prefs = self.prefs.lock();
         let catalog = self.by_exe.read().unwrap();
 
         let mut rows: Vec<GameRow> = Vec::with_capacity(prefs.custom.len() + 64);
@@ -700,7 +681,7 @@ impl GamesDb {
         if self.is_disabled(&key) {
             return None;
         }
-        if let Some(c) = self.prefs.read().unwrap().custom.iter().find(|c| c.exe.eq_ignore_ascii_case(&key)) {
+        if let Some(c) = self.prefs.lock().custom.iter().find(|c| c.exe.eq_ignore_ascii_case(&key)) {
             return Some(GameEntry { name: c.name.clone(), icon_url: None, cover_url: None, created_ms: None });
         }
         let map = self.by_exe.read().unwrap();
@@ -752,7 +733,7 @@ impl GamesDb {
     /// (no `executables`) is recognized. Case-insensitive.
     pub fn catalog_name_for_folder(&self, folder_segment: &str) -> Option<String> {
         let matches = |name: &str| crate::drive::sanitize_filename(name).eq_ignore_ascii_case(folder_segment);
-        if let Some(c) = self.prefs.read().unwrap().custom.iter().find(|c| matches(&c.name)) {
+        if let Some(c) = self.prefs.lock().custom.iter().find(|c| matches(&c.name)) {
             return Some(c.name.clone());
         }
         if let Some(h) = self.by_exe.read().unwrap().values().flatten().find(|h| matches(&h.entry.name)) {
