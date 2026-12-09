@@ -120,6 +120,24 @@ fn avatar(photo: Option<Arc<Image>>, initial: char, size: f32) -> AnyElement {
 }
 
 impl CapcoveApp {
+    pub(super) fn drive_connecting(&self) -> bool {
+        self.drive.connecting.is_some()
+    }
+
+    /// The folder chooser shown right after a new sign-in, if open.
+    pub(super) fn post_connect_chooser(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let panel = self.drive.folders.as_ref().filter(|panel| panel.post_connect && self.drive.account.is_some())?;
+        Some(self.post_connect_panel(&panel.list, window, cx))
+    }
+
+    pub(super) fn drive_loaded(&self) -> bool {
+        self.drive.loaded
+    }
+
+    pub(super) fn drive_account(&self) -> Option<drive::Account> {
+        self.drive.account.clone()
+    }
+
     pub(super) fn drive_client(&self) -> drive::Client {
         drive::Client::new(
             &self.str_at(&[], "google_client_id").unwrap_or_default(),
@@ -127,7 +145,7 @@ impl CapcoveApp {
         )
     }
 
-    fn refresh_drive(&mut self) {
+    pub(super) fn refresh_drive(&mut self) {
         let state = &mut self.drive;
         state.loaded = true;
         state.account = drive::account();
@@ -160,7 +178,7 @@ impl CapcoveApp {
     }
 
     /// Opens the browser sign-in and waits for it in the background.
-    fn connect_google(&mut self, youtube: bool, login_hint: Option<String>, cx: &mut Context<Self>) {
+    pub(super) fn connect_google(&mut self, youtube: bool, login_hint: Option<String>, cx: &mut Context<Self>) {
         let client = self.drive_client();
         let auth = match drive::authorize(&client, youtube, login_hint.as_deref()) {
             Ok(auth) => auth,
@@ -270,7 +288,7 @@ impl CapcoveApp {
             }))
     }
 
-    fn drive_account_row(&self, account: &drive::Account) -> AnyElement {
+    pub(super) fn drive_account_row(&self, account: &drive::Account) -> AnyElement {
         let initial = account.name.as_deref().or(account.email.as_deref()).and_then(|s| s.chars().next()).unwrap_or('G');
         let title = account.name.clone().or_else(|| account.email.clone()).unwrap_or_else(|| "Connected".into());
         div()

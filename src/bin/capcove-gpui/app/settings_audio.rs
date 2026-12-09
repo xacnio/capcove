@@ -325,7 +325,7 @@ impl CapcoveApp {
             .into_any_element()
     }
 
-    fn primary_row(&self, kind: &'static str, label: &'static str, icon_name: &'static str, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn primary_row(&self, kind: &'static str, label: &'static str, icon_name: &'static str, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let sources = self.audio_sources();
         let ix = sources.iter().position(|s| self::kind(s) == kind);
         let source = ix.map(|ix| &sources[ix]);

@@ -594,9 +594,9 @@ impl CapcoveApp {
             .into_any_element()
     }
 
-    fn general_page(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn language_picker(&self, cx: &mut Context<Self>) -> AnyElement {
         let language = self.settings.str(&["language"]).unwrap_or("en").to_owned();
-        let languages = div()
+        div()
             .flex()
             .items_center()
             .gap(px(6.))
@@ -623,8 +623,11 @@ impl CapcoveApp {
                         cx.notify();
                     }))
             }))
-            .into_any_element();
+            .into_any_element()
+    }
 
+    fn general_page(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let languages = self.language_picker(cx);
         let run_as_admin = self.settings.bool(&["run_as_admin"], false);
         let autostart = self.settings.bool(&["autostart"], false);
         let badge = div()

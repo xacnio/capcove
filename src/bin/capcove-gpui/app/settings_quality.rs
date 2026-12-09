@@ -315,7 +315,7 @@ impl CapcoveApp {
             .into_any_element()
     }
 
-    fn quality_tiles(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn quality_tiles(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let resolution = self.video_str("resolution", "native");
         let fps = self.video_num("fps", 30.) as u64;
         let encoder = self.video_str("encoder", "auto");
