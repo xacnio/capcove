@@ -118,6 +118,7 @@ pub(super) fn fmt_size(bytes: f64) -> String {
 }
 
 pub(super) type SetNumber = Rc<dyn Fn(&mut CapcoveApp, f64)>;
+pub(super) type SetValue = Rc<dyn Fn(&mut CapcoveApp, Value)>;
 
 const RB: &[&str] = &["video", "replay_buffer"];
 const OVERRIDE: &[&str] = &["video", "replay_buffer", "video_override"];
@@ -346,7 +347,6 @@ impl CapcoveApp {
             .into_any_element()
     }
 
-    /// Tile that shows "Default" until an override is picked from its list.
     fn override_tile(
         &self,
         key: &'static str,
@@ -355,21 +355,37 @@ impl CapcoveApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let current = self.value_at(OVERRIDE, key).cloned();
+        let set: SetValue = Rc::new(move |this, value| {
+            this.set_setting(&["video", "replay_buffer", "video_override", key], value);
+        });
+        self.picker_tile(SharedString::from(format!("override-{key}")), label, current, options, set, cx)
+    }
+
+    /// Tile that shows "Default" until an override is picked from its list.
+    pub(super) fn picker_tile(
+        &self,
+        id: SharedString,
+        label: &'static str,
+        current: Option<Value>,
+        options: Vec<(String, Value)>,
+        set: SetValue,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let display = current
             .as_ref()
             .and_then(|value| options.iter().find(|(_, v)| v == value))
             .map(|(label, _)| label.clone());
-        let id = SharedString::from(format!("override-{key}"));
-        let set = move |this: &mut CapcoveApp, value: Value| {
-            this.set_setting(&["video", "replay_buffer", "video_override", key], value);
-        };
         let mut list: Vec<SelectOption> = vec![(
             "Default".into(),
             current.is_none(),
-            Rc::new(move |this: &mut CapcoveApp| set(this, Value::Null)),
+            Rc::new({
+                let set = set.clone();
+                move |this: &mut CapcoveApp| set(this, Value::Null)
+            }),
         )];
         list.extend(options.into_iter().map(|(label, value)| {
             let selected = current.as_ref() == Some(&value);
+            let set = set.clone();
             let pick: Rc<dyn Fn(&mut CapcoveApp)> = Rc::new(move |this| set(this, value.clone()));
             (SharedString::from(label), selected, pick)
         }));

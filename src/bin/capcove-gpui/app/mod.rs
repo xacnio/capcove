@@ -2,6 +2,7 @@ mod card_menu;
 mod chrome;
 mod folders;
 mod gallery;
+mod game_detail;
 mod menus;
 mod options;
 mod player_view;
@@ -138,6 +139,11 @@ pub struct CapcoveApp {
     games_search: String,
     games_search_focus: FocusHandle,
     games_grid: bool,
+    game_detail: Option<String>,
+    game_detail_focus: FocusHandle,
+    new_game: Option<game_detail::NewGame>,
+    new_game_exe_focus: FocusHandle,
+    new_game_name_focus: FocusHandle,
     game_art: HashMap<(String, bool), Option<Arc<Image>>>,
     wizard_focus: FocusHandle,
     encoders: Option<&'static [&'static str]>,
@@ -213,6 +219,11 @@ impl CapcoveApp {
             games_search: String::new(),
             games_search_focus: cx.focus_handle(),
             games_grid: false,
+            game_detail: None,
+            game_detail_focus: cx.focus_handle(),
+            new_game: None,
+            new_game_exe_focus: cx.focus_handle(),
+            new_game_name_focus: cx.focus_handle(),
             game_art: HashMap::new(),
             wizard_focus: cx.focus_handle(),
             encoders: None,
@@ -337,5 +348,6 @@ impl Render for CapcoveApp {
             .children(self.details_overlay(cx))
             .children(self.size_calculator_overlay(window, cx))
             .children(self.quality_wizard_overlay(cx))
+            .children(self.game_detail_overlay(cx))
     }
 }

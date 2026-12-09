@@ -234,6 +234,72 @@ impl Prefs {
         self.save()
     }
 
+    pub fn overrides(&self, name: &str) -> Option<&Map<String, Value>> {
+        self.value.get("overrides")?.get(name.to_lowercase())?.as_object()
+    }
+
+    /// Sets one override field (inside `replay_buffer_video` when `buffer`);
+    /// a game whose fields are all unset loses its entry.
+    pub fn set_override(&mut self, name: &str, buffer: bool, key: &str, value: Value) -> std::io::Result<()> {
+        let mut entry = empty_overrides();
+        if let Some(current) = self.overrides(name) {
+            merge(&mut entry, current);
+        }
+        let target = if buffer { entry.get_mut("replay_buffer_video").and_then(Value::as_object_mut) } else { Some(&mut entry) };
+        if let Some(target) = target {
+            target.insert(key.to_owned(), value);
+        }
+        self.put_overrides(name, (!is_unset(&Value::Object(entry.clone()))).then_some(entry))
+    }
+
+    pub fn reset_overrides(&mut self, name: &str) -> std::io::Result<()> {
+        self.put_overrides(name, None)
+    }
+
+    fn put_overrides(&mut self, name: &str, entry: Option<Map<String, Value>>) -> std::io::Result<()> {
+        let all = self.value.entry("overrides").or_insert_with(|| Value::Object(Map::new()));
+        if let Some(all) = all.as_object_mut() {
+            match entry {
+                Some(entry) => all.insert(name.to_lowercase(), Value::Object(entry)),
+                None => all.remove(&name.to_lowercase()),
+            };
+        }
+        self.save()
+    }
+
+    fn put_custom(&mut self, custom: Vec<(String, String)>) -> std::io::Result<()> {
+        let items: Vec<Value> = custom
+            .into_iter()
+            .map(|(exe, name)| serde_json::json!({ "exe": exe, "name": name }))
+            .collect();
+        self.value.insert("custom".into(), Value::Array(items));
+        self.save()
+    }
+
+    pub fn add_custom(&mut self, exe: &str, name: &str) -> std::io::Result<()> {
+        let stem = exe_stem(exe);
+        if stem.is_empty() {
+            return Ok(());
+        }
+        let name = if name.trim().is_empty() { exe.trim() } else { name.trim() };
+        let mut custom = self.custom();
+        custom.retain(|(e, _)| !e.eq_ignore_ascii_case(&stem));
+        custom.push((stem, name.to_owned()));
+        self.put_custom(custom)
+    }
+
+    pub fn remove_custom_exe(&mut self, exe: &str) -> std::io::Result<()> {
+        let mut custom = self.custom();
+        custom.retain(|(e, _)| !e.eq_ignore_ascii_case(exe));
+        self.put_custom(custom)
+    }
+
+    pub fn remove_custom_game(&mut self, name: &str) -> std::io::Result<()> {
+        let mut custom = self.custom();
+        custom.retain(|(_, n)| !n.eq_ignore_ascii_case(name));
+        self.put_custom(custom)
+    }
+
     /// Catalog and custom games grouped into one row per game: recently played
     /// first, then newest catalog additions, then alphabetical.
     pub fn rows(&self, catalog: &Catalog) -> Vec<Game> {
@@ -299,6 +365,39 @@ impl Prefs {
     }
 }
 
+/// Every override field present and unset, the shape the recorder writes.
+fn empty_overrides() -> Map<String, Value> {
+    let fields = |keys: &[&str]| keys.iter().map(|k| (k.to_string(), Value::Null)).collect::<Map<String, Value>>();
+    let mut entry = fields(&[
+        "game_detect_mode", "fps", "bitrate_kbps", "encoder", "container", "audio_codec", "resolution", "youtube_live",
+        "folder_id",
+    ]);
+    entry.insert(
+        "replay_buffer_video".into(),
+        Value::Object(fields(&["fps", "bitrate_kbps", "encoder", "rate_control", "quality", "container", "audio_codec", "resolution"])),
+    );
+    entry
+}
+
+fn merge(into: &mut Map<String, Value>, from: &Map<String, Value>) {
+    for (key, value) in from {
+        match (into.get_mut(key), value) {
+            (Some(Value::Object(inner)), Value::Object(from_inner)) => merge(inner, from_inner),
+            _ => {
+                into.insert(key.clone(), value.clone());
+            }
+        }
+    }
+}
+
+fn is_unset(value: &Value) -> bool {
+    match value {
+        Value::Null => true,
+        Value::Object(map) => map.values().all(is_unset),
+        _ => false,
+    }
+}
+
 /// `[u32 LE index length][index JSON {name: [offset, len]}][blobs]`
 struct ArtPack {
     path: PathBuf,
@@ -350,4 +449,97 @@ pub fn art(name: &str, cover: bool) -> Option<(Vec<u8>, bool)> {
         .iter()
         .find_map(|sub| std::fs::read(dir.join(sub).join(format!("{key}.png"))).ok())
         .map(|bytes| (bytes, false))
+}
+
+/// Stores a custom game's icon where the recorder looks it up by display name.
+pub fn save_icon(name: &str, png: &[u8]) {
+    if let Some(dir) = config_dir().map(|d| d.join("icon_cache")) {
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(dir.join(format!("{}.png", cache_key(name))), png);
+    }
+}
+
+/// The 32×32 icon of an executable, as PNG bytes.
+pub fn exe_icon_png(path: &str) -> Option<Vec<u8>> {
+    use windows::core::PCWSTR;
+    use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_NORMAL;
+    use windows::Win32::UI::Shell::{SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON};
+    use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, PrivateExtractIconsW, HICON};
+
+    let wide: Vec<u16> = path.encode_utf16().chain([0]).collect();
+    // SHGetFileInfoW can come back empty; reading the PE resource directly is the fallback.
+    let hicon = unsafe {
+        let mut info: SHFILEINFOW = std::mem::zeroed();
+        let found = SHGetFileInfoW(
+            PCWSTR(wide.as_ptr()),
+            FILE_ATTRIBUTE_NORMAL,
+            Some(&mut info),
+            std::mem::size_of::<SHFILEINFOW>() as u32,
+            SHGFI_ICON,
+        );
+        if found != 0 && !info.hIcon.is_invalid() {
+            Some(info.hIcon)
+        } else {
+            let mut icons = [HICON::default()];
+            let mut buffer = [0u16; 260];
+            let len = wide.len().min(259);
+            buffer[..len].copy_from_slice(&wide[..len]);
+            let got = PrivateExtractIconsW(&buffer, 0, 32, 32, Some(&mut icons), None, 0);
+            (got >= 1 && !icons[0].is_invalid()).then_some(icons[0])
+        }
+    }?;
+    let png = render_icon(hicon, 32);
+    unsafe {
+        let _ = DestroyIcon(hicon);
+    }
+    png
+}
+
+fn render_icon(hicon: windows::Win32::UI::WindowsAndMessaging::HICON, size: i32) -> Option<Vec<u8>> {
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Graphics::Gdi::{
+        CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, SelectObject, BITMAPINFO, BITMAPINFOHEADER,
+        DIB_RGB_COLORS, HGDIOBJ,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{DrawIconEx, DI_NORMAL};
+
+    unsafe {
+        let dc = CreateCompatibleDC(None);
+        if dc.is_invalid() {
+            return None;
+        }
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: size,
+                biHeight: -size,
+                biPlanes: 1,
+                biBitCount: 32,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
+        let Ok(bitmap) = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, HANDLE::default(), 0) else {
+            let _ = DeleteDC(dc);
+            return None;
+        };
+        let old = SelectObject(dc, HGDIOBJ(bitmap.0));
+        let _ = DrawIconEx(dc, 0, 0, hicon, size, size, 0, None, DI_NORMAL);
+        let count = (size * size) as usize;
+        let bgra = if bits.is_null() { &[][..] } else { std::slice::from_raw_parts(bits as *const u8, count * 4) };
+        // Legacy icons have no alpha channel at all.
+        let has_alpha = bgra.chunks_exact(4).any(|px| px[3] != 0);
+        let rgba: Vec<u8> = bgra
+            .chunks_exact(4)
+            .flat_map(|px| [px[2], px[1], px[0], if has_alpha { px[3] } else { 255 }])
+            .collect();
+        SelectObject(dc, old);
+        let _ = DeleteObject(HGDIOBJ(bitmap.0));
+        let _ = DeleteDC(dc);
+        let image = image::RgbaImage::from_raw(size as u32, size as u32, rgba)?;
+        let mut png = Vec::new();
+        image.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).ok()?;
+        Some(png)
+    }
 }

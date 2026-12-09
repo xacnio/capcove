@@ -20,8 +20,9 @@ const GRID_COLUMNS: usize = 4;
 const STORES: [(&str, &str); 3] = [("steam", "Steam"), ("epic", "Epic Games"), ("xbox", "Xbox / Game Pass")];
 
 pub(super) struct GamesState {
-    rows: Rc<Vec<Game>>,
-    prefs: games::Prefs,
+    pub(super) rows: Rc<Vec<Game>>,
+    pub(super) prefs: games::Prefs,
+    catalog: games::Catalog,
 }
 
 fn section_label(text: &'static str) -> Div {
@@ -59,23 +60,31 @@ impl CapcoveApp {
             return;
         }
         self.games_task = cx.spawn(async move |this, cx| {
-            let (rows, prefs) = cx
+            let (rows, prefs, catalog) = cx
                 .background_spawn(async {
                     let catalog = games::Catalog::load();
                     let prefs = games::Prefs::load();
-                    (prefs.rows(&catalog), prefs)
+                    (prefs.rows(&catalog), prefs, catalog)
                 })
                 .await;
             this.update(cx, |this, cx| {
-                this.games = Some(GamesState { rows: Rc::new(rows), prefs });
+                this.games = Some(GamesState { rows: Rc::new(rows), prefs, catalog });
                 cx.notify();
             })
             .ok();
         });
     }
 
+    /// Applies a preference change and rebuilds the rows from it.
+    pub(super) fn update_games(&mut self, change: impl FnOnce(&mut games::Prefs) -> std::io::Result<()>) {
+        let Some(state) = &mut self.games else { return };
+        let result = change(&mut state.prefs);
+        state.rows = Rc::new(state.prefs.rows(&state.catalog));
+        self.settings_error = result.err().map(|err| SharedString::from(format!("Settings could not be saved: {err}")));
+    }
+
     /// Cached square icon or box-art cover for a game, decoded lazily as rows scroll in.
-    fn game_art(&mut self, name: &str, cover: bool) -> Option<Arc<Image>> {
+    pub(super) fn game_art(&mut self, name: &str, cover: bool) -> Option<Arc<Image>> {
         self.game_art
             .entry((name.to_owned(), cover))
             .or_insert_with(|| {
@@ -86,7 +95,7 @@ impl CapcoveApp {
             .clone()
     }
 
-    fn toggle_game(&mut self, name: &str) {
+    pub(super) fn toggle_game(&mut self, name: &str) {
         let Some(state) = &mut self.games else { return };
         let rows = Rc::make_mut(&mut state.rows);
         let Some(game) = rows.iter_mut().find(|g| g.name == name) else { return };
@@ -106,7 +115,7 @@ impl CapcoveApp {
         self.settings_error = result.err().map(|err| SharedString::from(format!("Settings could not be saved: {err}")));
     }
 
-    fn game_switch(&self, id: SharedString, game: &Game, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn game_switch(&self, id: SharedString, game: &Game, cx: &mut Context<Self>) -> impl IntoElement {
         let name = game.name.clone();
         switch(id, game.enabled).on_click(cx.listener(move |this, _, _, cx| {
             cx.stop_propagation();
@@ -142,7 +151,9 @@ impl CapcoveApp {
             .border_b_1()
             .border_color(a(STONE_800, 0.5))
             .px(px(12.))
+            .cursor_pointer()
             .hover(|s| s.bg(a(STONE_900, 0.6)))
+            .on_click(self.open_game_listener(&game.name, cx))
             .child(art)
             .child(
                 div()
@@ -198,9 +209,12 @@ impl CapcoveApp {
                 .into_any_element(),
         };
         div()
+            .id(SharedString::from(format!("tile-{}", game.name)))
             .flex_1()
             .flex_basis(px(0.))
             .min_w(px(0.))
+            .cursor_pointer()
+            .on_click(self.open_game_listener(&game.name, cx))
             .child(
                 div()
                     .relative()
@@ -466,6 +480,8 @@ impl CapcoveApp {
             .children(self.store_detection(cx))
             .into_any_element();
 
-        vec![card_with(Some("Games"), None, my_games.into_iter().chain([all_games]).collect()).into_any_element()]
+        let form = self.add_game_form(window, cx);
+        let rows = form.into_iter().chain(my_games).chain([all_games]).collect();
+        vec![card_with(Some("Games"), Some(self.add_game_button(cx)), rows).into_any_element()]
     }
 }
