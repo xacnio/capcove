@@ -503,7 +503,7 @@ impl CapcoveApp {
                 .justify_center()
                 .text_size(px(12.))
                 .text_color(c(STONE_600))
-                .child("Loading games…")
+                .child(t("Loading games…"))
                 .into_any_element();
             return vec![card_with(Some(t("Games")), None, vec![loading]).into_any_element()];
         };
@@ -522,7 +522,7 @@ impl CapcoveApp {
                 .justify_center()
                 .text_size(px(12.))
                 .text_color(c(STONE_600))
-                .child(if rows.is_empty() { t("The game catalog hasn't been downloaded yet — hit Sync.") } else { "No matches." })
+                .child(if rows.is_empty() { t("The game catalog hasn't been downloaded yet — hit Sync.") } else { t("No matches.") })
                 .into_any_element()
         } else {
             self.all_games_list(rows.clone(), matching, cx)

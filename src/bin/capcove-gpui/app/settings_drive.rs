@@ -735,14 +735,14 @@ impl CapcoveApp {
             let (mark, color, note) = match (transfer.started(), transfer.fraction()) {
                 (true, Some(f)) => ("↑", SKY_400, Some(format!("{}%", (f * 100.).round() as u32))),
                 (true, None) => ("↑", SKY_400, None),
-                (false, _) => ("·", STONE_500, Some("Waiting".to_owned())),
+                (false, _) => ("·", STONE_500, Some(t("Waiting").to_owned())),
             };
             let mark = if transfer.direction == super::drive_sync::Direction::Download && mark == "↑" { "↓" } else { mark };
             rows.push(history_row(name, mark, color, note, None));
         }
         for finished in &self.transfer_history {
             let (mark, color) = if finished.error.is_some() { ("✗", RED_400) } else { ("✓", EMERALD_400) };
-            let verb = if finished.direction == super::drive_sync::Direction::Upload { "Uploaded" } else { "Downloaded" };
+            let verb = if finished.direction == super::drive_sync::Direction::Upload { t("Uploaded") } else { t("Downloaded") };
             let note = finished.error.clone().unwrap_or_else(|| verb.to_owned());
             rows.push(history_row(&finished.name, mark, color, Some(note), Some(finished.at.format("%H:%M:%S").to_string())));
         }

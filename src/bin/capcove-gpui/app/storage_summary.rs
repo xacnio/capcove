@@ -1,6 +1,6 @@
 //! Startup storage summary: recordings auto-deleted since the last ack, and an over-limit warning.
 
-use crate::i18n::t;
+use crate::i18n::{t, tf};
 use std::path::Path;
 
 use gpui::{div, prelude::*, px, AnyElement, Context, FontWeight};
@@ -168,10 +168,9 @@ impl CapcoveApp {
             section(
                 icon("warning", 24., AMBER_400),
                 t("Over your storage limit"),
-                div().mt(px(4.)).text_size(px(14.)).text_color(c(STONE_300)).child(format!(
+                div().mt(px(4.)).text_size(px(14.)).text_color(c(STONE_300)).child(tf(
                     "Using {} of your {} limit, and auto-delete is off — nothing will be cleaned up automatically.",
-                    fmt_bytes(used),
-                    fmt_bytes(limit)
+                    &[&fmt_bytes(used), &fmt_bytes(limit)],
                 )),
             )
         });

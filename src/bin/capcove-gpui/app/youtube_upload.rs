@@ -140,7 +140,7 @@ impl CapcoveApp {
     fn upload_input(&self, state: &YoutubeUpload, field: Field, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let (handle, text, placeholder) = match field {
             Field::Title => (&state.title_focus, &state.title, t("Video title")),
-            Field::Description => (&state.description_focus, &state.description, "Optional description"),
+            Field::Description => (&state.description_focus, &state.description, t("Optional description")),
         };
         let focused = handle.is_focused(window);
         let busy = matches!(state.status, Status::Uploading);
@@ -227,7 +227,7 @@ impl CapcoveApp {
                         .border_color(c(if checked { ACCENT_400 } else { STONE_600 }))
                         .when(checked, |s| s.child(div().size(px(6.)).rounded_full().bg(c(ACCENT_400)))),
                 )
-                .child(div().text_size(px(12.)).text_color(c(STONE_300)).child(text))
+                .child(div().text_size(px(12.)).text_color(c(STONE_300)).child(t(text)))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if let Some(state) = this.youtube_upload.as_mut().filter(|s| !matches!(s.status, Status::Uploading)) {
                         state.privacy = value;
@@ -302,7 +302,7 @@ impl CapcoveApp {
                     div()
                         .text_size(px(12.))
                         .text_color(c(STONE_400))
-                        .child("Connect your Google account in Settings to upload videos to YouTube."),
+                        .child(t("Connect your Google account in Settings to upload videos to YouTube.")),
                 )
                 .child(
                     div()
@@ -324,13 +324,13 @@ impl CapcoveApp {
                 .flex()
                 .flex_col()
                 .gap(px(12.))
-                .child(div().text_size(px(12.)).text_color(c(EMERALD_500)).child("Upload complete! Your video is now on YouTube."))
+                .child(div().text_size(px(12.)).text_color(c(EMERALD_500)).child(t("Upload complete! Your video is now on YouTube.")))
                 .child(
                     div()
                         .flex()
                         .gap(px(8.))
                         .child(
-                            button("yt-open", "Open video", false)
+                            button("yt-open", t("Open video"), false)
                                 .flex_1()
                                 .flex()
                                 .justify_center()

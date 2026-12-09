@@ -1,6 +1,6 @@
 //! Guided alternative to the raw encoder, bitrate and CRF controls.
 
-use crate::i18n::t;
+use crate::i18n::{t, upper};
 use gpui::{div, prelude::*, px, AnyElement, Context, Div, FontWeight, KeyDownEvent, Window};
 use serde_json::Value;
 
@@ -415,7 +415,7 @@ impl CapcoveApp {
         let note = if patch.encoder == "x264_software" {
             Some(t("Pinned to software x264 — it's the one encoder here that's genuinely bit-exact lossless, not just a very-high-quality approximation."))
         } else if patch.encoder.contains("hevc") || patch.encoder.contains("av1") {
-            Some("This device has a more efficient encoder than plain H.264, so it's picked explicitly — \"Automatic\" never reaches for it on its own.")
+            Some(t("This device has a more efficient encoder than plain H.264, so it's picked explicitly — \"Automatic\" never reaches for it on its own."))
         } else {
             None
         };
@@ -622,7 +622,7 @@ impl CapcoveApp {
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(c(ACCENT_500))
                                     .child(icon("auto-awesome", 12., ACCENT_500))
-                                    .child("WIZARD"),
+                                    .child(upper(t("Wizard"))),
                             )
                             .child(
                                 div()

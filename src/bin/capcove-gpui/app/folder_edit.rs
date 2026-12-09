@@ -394,7 +394,7 @@ impl CapcoveApp {
             .pt(px(12.))
             .child(Self::folder_rule(
                 t("Auto-delete after"),
-                "Applies regardless of the global storage limit — a folder-specific rule you set on purpose.",
+                t("Applies regardless of the global storage limit — a folder-specific rule you set on purpose."),
                 auto_delete,
             ))
             .child(Self::folder_rule(

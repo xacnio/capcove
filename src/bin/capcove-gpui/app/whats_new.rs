@@ -208,7 +208,7 @@ impl CapcoveApp {
                     .px(px(24.))
                     .py(px(16.))
                     .when(state.releases.is_empty(), |s| {
-                        s.child(div().text_size(px(13.)).text_color(c(STONE_500)).child("No releases found."))
+                        s.child(div().text_size(px(13.)).text_color(c(STONE_500)).child(t("No releases found.")))
                     })
                     .children(entries),
             )

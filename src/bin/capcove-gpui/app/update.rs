@@ -1,6 +1,6 @@
 //! Update check: status in Settings → About and the "update available" modal.
 
-use crate::i18n::t;
+use crate::i18n::{t, tf};
 use gpui::{div, prelude::*, px, relative, AnyElement, Context, FontWeight, SharedString};
 
 use super::whats_new::notes;
@@ -91,7 +91,7 @@ impl CapcoveApp {
                     .flex()
                     .flex_col()
                     .gap(px(8.))
-                    .child(line(format!("Version {} is available", update.version), ACCENT_400))
+                    .child(line(tf("Version {} is available", &[&update.version]), ACCENT_400))
                     .when(!update.notes.is_empty(), |s| {
                         s.child(
                             div()
@@ -119,7 +119,7 @@ impl CapcoveApp {
                             .text_color(c(ACCENT_400))
                             .cursor_pointer()
                             .hover(|s| s.bg(a(ACCENT_700, 0.3)).text_color(c(ACCENT_300)))
-                            .child("Open download page")
+                            .child(t("Open download page"))
                             .on_click(move |_, _, cx| cx.open_url(&releases::release_page(&version))),
                     )
                     .into_any_element()
@@ -160,7 +160,7 @@ impl CapcoveApp {
                             .mt(px(4.))
                             .text_size(px(14.))
                             .text_color(c(ACCENT_400))
-                            .child(format!("Version {} is available", update.version)),
+                            .child(tf("Version {} is available", &[&update.version])),
                     ),
             )
             .child(
@@ -216,7 +216,7 @@ impl CapcoveApp {
                             .text_color(c(STONE_950))
                             .cursor_pointer()
                             .hover(|s| s.bg(c(ACCENT_400)))
-                            .child("Open download page")
+                            .child(t("Open download page"))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.open_url(&releases::release_page(&version));
                                 this.update_modal = None;

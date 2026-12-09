@@ -1,6 +1,6 @@
 //! "What-if" file size calculator opened from the Recording Quality page.
 
-use crate::i18n::t;
+use crate::i18n::{t, t_owned};
 use std::rc::Rc;
 
 use gpui::{div, prelude::*, px, AnyElement, Context, Div, FontWeight, KeyDownEvent, SharedString};
@@ -139,7 +139,7 @@ impl CapcoveApp {
                     .cursor_pointer()
                     .when(active, |s| s.bg(c(ACCENT_500)).text_color(c(STONE_950)))
                     .when(!active, |s| s.text_color(c(STONE_400)).hover(|s| s.text_color(c(STONE_200))))
-                    .child(label)
+                    .child(t_owned(&label))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let value = value.clone();
                         this.calc_update(|calc| set(calc, value));
@@ -178,7 +178,7 @@ impl CapcoveApp {
                     .text_size(px(12.))
                     .text_color(c(STONE_100))
                     .cursor_pointer()
-                    .child(div().truncate().child(label))
+                    .child(div().truncate().child(t_owned(&label)))
                     .child(icon("unfold-more", 13., STONE_500))
             },
             move || {
@@ -443,7 +443,7 @@ impl CapcoveApp {
                             .flex()
                             .justify_center()
                             .py(px(8.))
-                            .child(header_cell(tier.0, if tier.0 == "Recommended" { ACCENT_400 } else { STONE_500 }))
+                            .child(header_cell(t(tier.0), if tier.0 == "Recommended" { ACCENT_400 } else { STONE_500 }))
                     })),
             )
             .children(ROWS.iter().map(|&(key, label)| {

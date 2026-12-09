@@ -1,6 +1,6 @@
 //! Game detail modal and the "add game" form of the Games page.
 
-use crate::i18n::{t, tf};
+use crate::i18n::{t, tf, upper};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -42,7 +42,7 @@ fn sub_label(text: &'static str) -> Div {
         .text_size(px(10.))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(c(STONE_500))
-        .child(text.to_uppercase())
+        .child(upper(t(text)))
 }
 
 fn section() -> Div {
@@ -224,7 +224,7 @@ impl CapcoveApp {
                             .text_size(px(10.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(c(STONE_500))
-                            .child("SETTINGS FOR THIS GAME")
+                            .child(upper(t("Settings for this game")))
                             .when(set_count > 0, |s| {
                                 s.child(
                                     div()
