@@ -84,7 +84,143 @@ fn plain(text: &str) -> AnyElement {
         .into_any_element()
 }
 
+/// Matches the recorder's `accepted_legal_version` format.
+pub(super) fn legal_version() -> String {
+    format!("{}|{}", split_markdown(TERMS).1.unwrap_or_default(), split_markdown(PRIVACY).1.unwrap_or_default())
+}
+
 impl CapcoveApp {
+    /// Asks for re-acceptance when either doc changed. Returns true when the modal is shown.
+    pub(super) fn check_legal_update(&mut self) -> bool {
+        if !self.settings.bool(&["onboarded"], false) {
+            return false;
+        }
+        let version = legal_version();
+        if self.settings.str(&["accepted_legal_version"]) == Some(version.as_str()) {
+            return false;
+        }
+        self.legal_update = Some(LegalDoc::Terms);
+        true
+    }
+
+    fn accept_legal_update(&mut self, cx: &mut Context<Self>) {
+        self.set_setting(&["accepted_legal_version"], legal_version().into());
+        self.legal_update = None;
+        self.check_whats_new(cx);
+        cx.notify();
+    }
+
+    pub(super) fn legal_update_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let tab = self.legal_update?;
+        let (body, updated) = split_markdown(if tab == LegalDoc::Privacy { PRIVACY } else { TERMS });
+        let tab_button = |doc: LegalDoc| {
+            let active = doc == tab;
+            div()
+                .id(ElementId::Name(SharedString::from(format!("legal-update-tab:{}", doc as u8))))
+                .rounded(px(8.))
+                .px(px(12.))
+                .py(px(6.))
+                .text_size(px(12.))
+                .font_weight(FontWeight::MEDIUM)
+                .cursor_pointer()
+                .when(active, |s| s.bg(c(ACCENT_500)).text_color(c(STONE_950)))
+                .when(!active, |s| s.bg(c(STONE_800)).text_color(c(STONE_400)).hover(|s| s.bg(c(STONE_700))))
+                .child(doc.title())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.legal_update = Some(doc);
+                    cx.notify();
+                }))
+        };
+
+        let dialog = div()
+            .id("legal-update")
+            .w_full()
+            .max_w(px(560.))
+            .max_h(relative(0.85))
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .rounded(px(16.))
+            .border_1()
+            .border_color(a(STONE_700, 0.6))
+            .bg(c(STONE_950))
+            .shadow_2xl()
+            .child(
+                div()
+                    .flex_none()
+                    .px(px(24.))
+                    .pt(px(24.))
+                    .pb(px(12.))
+                    .child(
+                        div()
+                            .text_size(px(18.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(c(STONE_100))
+                            .child("Terms & Privacy Policy updated"),
+                    )
+                    .child(div().mt(px(4.)).text_size(px(14.)).text_color(c(STONE_400)).child(
+                        "Capcove's Terms of Service and/or Privacy Policy have changed since you last accepted them. Please review and accept to continue.",
+                    )),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .gap(px(6.))
+                    .px(px(24.))
+                    .child(tab_button(LegalDoc::Terms))
+                    .child(tab_button(LegalDoc::Privacy)),
+            )
+            .child(
+                div()
+                    .id(ElementId::Name(SharedString::from(format!("legal-update-body:{}", tab as u8))))
+                    .flex_1()
+                    .min_h(px(0.))
+                    .overflow_y_scroll()
+                    .px(px(24.))
+                    .py(px(16.))
+                    .when_some(updated, |s, updated| {
+                        s.child(div().mb(px(12.)).text_size(px(12.)).text_color(c(STONE_500)).child(updated.to_owned()))
+                    })
+                    .child(markdown(tab, body)),
+            )
+            .child(
+                div().flex_none().px(px(24.)).py(px(16.)).border_t_1().border_color(a(STONE_800, 0.6)).child(
+                    div()
+                        .id("legal-update-accept")
+                        .w_full()
+                        .flex()
+                        .justify_center()
+                        .rounded(px(8.))
+                        .px(px(14.))
+                        .py(px(8.))
+                        .bg(c(ACCENT_400))
+                        .text_size(px(14.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(c(STONE_950))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(c(ACCENT_300)))
+                        .child("I Agree, Continue")
+                        .on_click(cx.listener(|this, _, _, cx| this.accept_legal_update(cx))),
+                ),
+            );
+
+        Some(
+            div()
+                .id("legal-update-backdrop")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(a(BLACK, 0.85))
+                .p(px(16.))
+                .child(dialog)
+                .into_any_element(),
+        )
+    }
+
     pub(super) fn open_legal_doc(&mut self, doc: LegalDoc, window: &mut gpui::Window, cx: &mut Context<Self>) {
         self.legal_doc = Some(doc);
         window.focus(&self.legal_doc_focus);
@@ -194,5 +330,12 @@ mod tests {
         let (body, updated) = split_markdown("# Terms\n\nHello\n\n---\n*Last updated: July 9, 2026*\n");
         assert_eq!(body, "Hello");
         assert_eq!(updated, Some("July 9, 2026"));
+    }
+
+    #[test]
+    fn legal_version_has_both_dates() {
+        let version = legal_version();
+        let (terms, privacy) = version.split_once('|').unwrap();
+        assert!(!terms.is_empty() && !privacy.is_empty());
     }
 }

@@ -165,6 +165,7 @@ pub struct CapcoveApp {
     advanced_export_focus: FocusHandle,
     legal_doc: Option<legal_doc::LegalDoc>,
     legal_doc_focus: FocusHandle,
+    legal_update: Option<legal_doc::LegalDoc>,
     _advanced_export: Task<()>,
     whats_new_task: Task<()>,
     release_history_loading: bool,
@@ -279,6 +280,7 @@ impl CapcoveApp {
             advanced_export_focus: cx.focus_handle(),
             legal_doc: None,
             legal_doc_focus: cx.focus_handle(),
+            legal_update: None,
             _advanced_export: Task::ready(()),
             whats_new_task: Task::ready(()),
             release_history_loading: false,
@@ -349,7 +351,9 @@ impl CapcoveApp {
                 this.library = Some(library);
                 if !this.storage_summary_checked {
                     this.check_storage_summary();
-                    this.check_whats_new(cx);
+                    if !this.check_legal_update() {
+                        this.check_whats_new(cx);
+                    }
                     if this.settings.bool(&["auto_update"], true) {
                         this.check_for_update(true, cx);
                     }
@@ -512,6 +516,7 @@ impl Render for CapcoveApp {
             .children(self.whats_new_overlay(cx))
             .children(self.legal_doc_overlay(cx))
             .children(self.storage_summary_overlay(cx))
+            .children(self.legal_update_overlay(cx))
             .children(self.transfer_panel_overlay(cx))
             .children(self.toast_overlay())
     }
