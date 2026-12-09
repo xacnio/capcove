@@ -1,5 +1,6 @@
 //! Multi-selection: floating action bar, right-click bulk menu and the delete confirmation.
 
+use capcove_engine::host::Manager as _;
 use crate::i18n::{t, tf, upper};
 use std::path::{Path, PathBuf};
 
@@ -179,7 +180,7 @@ impl CapcoveApp {
         self.deleting = confirm.names.iter().cloned().collect();
         let target = confirm.target;
         let remote = if target == DeleteTarget::Local { Vec::new() } else { self.drive_delete_jobs(&confirm.names) };
-        let client = self.drive_client();
+        let engine = crate::engine::handle().cloned();
         let removed_ids: Vec<String> = remote.iter().map(|(_, id)| id.clone()).collect();
         cx.notify();
         self._load = cx.spawn(async move |this, cx| {
@@ -187,8 +188,18 @@ impl CapcoveApp {
             let (failed, drive_error) = cx
                 .background_spawn(async move {
                     let mut drive_error = None;
-                    for (name, id) in &remote {
-                        if let Err(err) = crate::drive::delete_file(&client, id, name) {
+                    for (name, _) in &remote {
+                        let Some(app) = &engine else {
+                            drive_error = Some("Drive transfers are not available in this window.".to_owned());
+                            break;
+                        };
+                        let deleted = capcove_engine::host::async_runtime::block_on(capcove_engine::video_thumb::delete_drive_copy(
+                            app.state(),
+                            app.state(),
+                            app.state(),
+                            name.clone(),
+                        ));
+                        if let Err(err) = deleted {
                             drive_error = Some(err);
                         }
                     }

@@ -60,5 +60,7 @@
  "{} just closed. Do you want to save the buffered footage as a clip, or discard it?": "{} kapandı. Arabellekteki görüntüyü klip olarak kaydetmek mi istersin, yoksa silinsin mi?",
  "Downloading update… {}%": "Güncelleme indiriliyor… %{}",
  "Starting the installer…": "Kurulum başlatılıyor…",
- "Recording in progress": "Kayıt sürüyor"
+ "Recording in progress": "Kayıt sürüyor",
+ "Drive transfers are not available in this window.": "Drive aktarımları bu pencerede kullanılamıyor.",
+ "Failed": "Başarısız"
 }

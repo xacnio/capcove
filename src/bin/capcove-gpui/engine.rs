@@ -26,6 +26,14 @@ pub fn handle() -> Option<&'static AppHandle> {
     ENGINE.get()
 }
 
+/// Lets the engine pick up a sign-in change made in the settings.
+pub fn reload_drive() {
+    use capcove_engine::host::Manager;
+    if let Some(app) = handle() {
+        app.state::<std::sync::Arc<capcove_engine::drive::DriveClient>>().reload_tokens();
+    }
+}
+
 /// Engine events, forwarded from its threads.
 pub fn events() -> Option<std::sync::mpsc::Receiver<Event>> {
     Some(handle()?.subscribe())

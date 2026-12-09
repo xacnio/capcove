@@ -1,13 +1,17 @@
-//! Manual Drive transfers from the gallery: upload, download and delete.
+//! Drive transfers from the gallery. They run in the engine's sync queue, so
+//! manual and automatic uploads share one queue and one upload record.
 
 use crate::i18n::{t, t_owned};
-use std::sync::{Arc, Condvar, Mutex};
+use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+use capcove_engine::host::{async_runtime, Manager};
+use capcove_engine::sync::{SyncEngine, SyncState};
 
 use gpui::{div, prelude::*, px, AnyElement, Context, FontWeight, SharedString};
 
 use super::{icon, CapcoveApp};
-use crate::drive;
 use crate::library::Hosted;
 use crate::theme::*;
 
@@ -17,29 +21,21 @@ pub(super) enum Direction {
     Download,
 }
 
-#[derive(Default)]
-struct Job {
-    started: bool,
-    cancelled: bool,
-    sent: u64,
-    total: u64,
-    result: Option<Result<(), String>>,
-}
-
 pub(super) struct Transfer {
     pub direction: Direction,
-    job: Arc<Mutex<Job>>,
+    started: bool,
+    sent: u64,
+    total: u64,
 }
 
 impl Transfer {
     /// 0..=1, or `None` before the size is known.
     pub fn fraction(&self) -> Option<f32> {
-        let job = self.job.lock().unwrap();
-        (job.total > 0).then(|| (job.sent as f32 / job.total as f32).min(1.))
+        (self.total > 0).then(|| (self.sent as f32 / self.total as f32).min(1.))
     }
 
     pub fn started(&self) -> bool {
-        self.job.lock().unwrap().started
+        self.started
     }
 }
 
@@ -51,51 +47,15 @@ pub(super) struct Finished {
 }
 
 const TOAST_FOR: Duration = Duration::from_secs(5);
-const PARALLEL_TRANSFERS: usize = 2;
-const HISTORY_LEN: usize = 50;
 const PANEL_HISTORY: usize = 8;
 const THUMB_RETRY: Duration = Duration::from_secs(60);
-const CANCELLED: &str = "Cancelled";
 
-struct Queue {
-    running: usize,
-    paused: bool,
-}
-
-static QUEUE: (Mutex<Queue>, Condvar) = (Mutex::new(Queue { running: 0, paused: false }), Condvar::new());
-
-/// Limits how many transfers run at once; the rest wait their turn or while paused.
-struct Slot;
-
-impl Slot {
-    /// `None` when the job was cancelled while waiting.
-    fn acquire(job: &Mutex<Job>) -> Option<Slot> {
-        let (queue, changed) = &QUEUE;
-        let mut queue = changed
-            .wait_while(queue.lock().unwrap(), |q| {
-                !job.lock().unwrap().cancelled && (q.paused || q.running >= PARALLEL_TRANSFERS)
-            })
-            .unwrap();
-        let mut job = job.lock().unwrap();
-        if job.cancelled {
-            return None;
-        }
-        job.started = true;
-        queue.running += 1;
-        Some(Slot)
-    }
-}
-
-impl Drop for Slot {
-    fn drop(&mut self) {
-        let (queue, changed) = &QUEUE;
-        queue.lock().unwrap().running -= 1;
-        changed.notify_all();
-    }
+fn sync_engine() -> Option<Arc<SyncEngine>> {
+    Some(crate::engine::handle()?.state::<Arc<SyncEngine>>().inner().clone())
 }
 
 pub(super) fn queue_paused() -> bool {
-    QUEUE.0.lock().unwrap().paused
+    sync_engine().is_some_and(|engine| engine.is_paused.load(std::sync::atomic::Ordering::Relaxed))
 }
 
 impl CapcoveApp {
@@ -128,65 +88,42 @@ impl CapcoveApp {
         cx.notify();
     }
 
-    fn start_transfer(
-        &mut self,
-        name: String,
-        direction: Direction,
-        work: impl FnOnce(&dyn Fn(u64, u64)) -> Result<(), String> + Send + 'static,
-        cx: &mut Context<Self>,
-    ) {
-        if self.transfers.contains_key(&name) {
-            return;
-        }
-        let job = Arc::new(Mutex::new(Job::default()));
-        self.transfers.insert(name.clone(), Transfer { direction, job: job.clone() });
-        std::thread::spawn({
-            let job = job.clone();
-            move || {
-                let Some(_slot) = Slot::acquire(&job) else {
-                    job.lock().unwrap().result = Some(Err(CANCELLED.into()));
-                    return;
-                };
-                let report = |sent, total| {
-                    let mut job = job.lock().unwrap();
-                    job.sent = sent;
-                    job.total = total;
-                };
-                let result = work(&report);
-                job.lock().unwrap().result = Some(result);
-            }
-        });
-        cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(Duration::from_millis(200)).await;
-            let result = job.lock().unwrap().result.take();
-            let alive = this.update(cx, |this, cx| {
-                if let Some(result) = &result {
-                    this.transfers.remove(&name);
-                    match result {
-                        Ok(()) => this._load = Self::load(cx),
-                        Err(err) if err == CANCELLED => {}
-                        Err(err) => this.show_toast(err.clone(), cx),
-                    }
-                    if result.as_ref().err().is_none_or(|err| err != CANCELLED) {
-                        this.transfer_history.insert(
-                            0,
-                            Finished {
-                                name: name.clone(),
-                                direction,
-                                error: result.as_ref().err().cloned(),
-                                at: chrono::Local::now(),
-                            },
-                        );
-                        this.transfer_history.truncate(HISTORY_LEN);
-                    }
+    /// Mirrors the engine's transfer list, keyed by library name.
+    pub(super) fn refresh_transfers(&mut self) {
+        let Some(engine) = sync_engine() else { return };
+        let list = engine.transfers_manager.transfers.lock().unwrap().clone();
+        // The engine keys uploads by the flattened Drive name and downloads by the relative name.
+        let names: HashMap<String, String> = self
+            .library
+            .iter()
+            .flat_map(|library| library.items.iter())
+            .map(|item| (crate::drive::sanitize_filename(&item.name), item.name.clone()))
+            .collect();
+        self.transfers.clear();
+        self.transfer_history.clear();
+        for transfer in list {
+            let name = names.get(&transfer.file).cloned().unwrap_or(transfer.file);
+            let direction = if transfer.direction == "download" { Direction::Download } else { Direction::Upload };
+            match transfer.status.as_str() {
+                "queued" | "uploading" | "downloading" => {
+                    let started = transfer.status != "queued";
+                    self.transfers.insert(name, Transfer { direction, started, sent: transfer.sent, total: transfer.total });
                 }
-                cx.notify();
-            });
-            if alive.is_err() || result.is_some() {
-                break;
+                status => {
+                    let at = chrono::DateTime::from_timestamp_millis(transfer.time as i64).unwrap_or_default().with_timezone(&chrono::Local);
+                    let error = (status == "error").then(|| transfer.message.unwrap_or_else(|| t("Failed").into()));
+                    self.transfer_history.push(Finished { name, direction, error, at });
+                }
             }
-        })
-        .detach();
+        }
+        self.transfer_history.sort_by(|a, b| b.at.cmp(&a.at));
+    }
+
+    pub(super) fn clear_transfer_history(&mut self, cx: &mut Context<Self>) {
+        if let Some(engine) = sync_engine() {
+            engine.transfers_manager.transfers.lock().unwrap().retain(|t| matches!(t.status.as_str(), "queued" | "uploading" | "downloading"));
+        }
+        self.refresh_transfers();
         cx.notify();
     }
 
@@ -267,64 +204,95 @@ impl CapcoveApp {
     }
 
     pub(super) fn toggle_queue_pause(&mut self, cx: &mut Context<Self>) {
-        let (queue, changed) = &QUEUE;
-        let mut queue = queue.lock().unwrap();
-        queue.paused = !queue.paused;
-        changed.notify_all();
+        if let Some(app) = crate::engine::handle() {
+            capcove_engine::sync::toggle_sync_pause(app.state(), app.state(), app.clone());
+        }
+        self.refresh_transfers();
         cx.notify();
     }
 
     /// Drops every transfer that has not started yet.
     pub(super) fn clear_queue(&mut self, cx: &mut Context<Self>) {
-        for transfer in self.transfers.values() {
-            let mut job = transfer.job.lock().unwrap();
-            if !job.started {
-                job.cancelled = true;
-            }
+        if let Some(app) = crate::engine::handle() {
+            capcove_engine::sync::clear_sync_queue(app.state(), app.clone());
         }
-        QUEUE.1.notify_all();
+        self.refresh_transfers();
         cx.notify();
     }
 
     pub(super) fn upload_to_drive(&mut self, name: &str, cx: &mut Context<Self>) {
         let Some(item) = self.library.as_ref().and_then(|l| l.items.iter().find(|i| i.name == name)) else { return };
-        if item.hosted.is_some() || item.drive_id.is_some() {
+        if item.hosted.is_some() || item.drive_id.is_some() || self.transfers.contains_key(name) {
             return;
         }
-        let (client, folder, rel, path) = (self.drive_client(), self.drive_folder_name(), item.name.clone(), item.path.clone());
-        self.start_transfer(
-            name.to_owned(),
-            Direction::Upload,
-            move |report| drive::upload_file(&client, &folder, &rel, &path, report).map(|_| ()),
-            cx,
-        );
+        let Some(app) = crate::engine::handle().cloned() else {
+            self.show_toast("Drive transfers are not available in this window.", cx);
+            return;
+        };
+        let path = item.path.to_string_lossy().into_owned();
+        // Shows as waiting until the engine reports it.
+        self.transfers.insert(name.to_owned(), Transfer { direction: Direction::Upload, started: false, sent: 0, total: 0 });
+        cx.notify();
+        let job = cx.background_spawn(async move { async_runtime::block_on(capcove_engine::library::upload_items(app, vec![path])) });
+        cx.spawn(async move |this, cx| {
+            if let Err(err) = job.await {
+                this.update(cx, |this, cx| {
+                    this.refresh_transfers();
+                    this.show_toast(err, cx);
+                })
+                .ok();
+            }
+        })
+        .detach();
     }
 
     pub(super) fn download_from_drive(&mut self, name: &str, cx: &mut Context<Self>) {
         let Some(library) = &self.library else { return };
         let Some(item) = library.items.iter().find(|i| i.name == name && i.hosted == Some(Hosted::Drive)) else { return };
         let Some(id) = item.drive_id.clone() else { return };
-        let dest = library.root.join(&item.name);
-        if dest.exists() {
+        if library.root.join(&item.name).exists() {
             self.show_toast("A local file with this name already exists", cx);
             return;
         }
-        let (client, modified_ms, rel) = (self.drive_client(), item.modified_ms, item.name.clone());
-        self.start_transfer(
-            name.to_owned(),
-            Direction::Download,
-            move |report| {
-                drive::download_file(&client, &id, &dest, report)?;
-                if let Some(ms) = modified_ms.filter(|ms| *ms > 0) {
-                    let time = std::time::UNIX_EPOCH + Duration::from_millis(ms as u64);
-                    if let Ok(file) = std::fs::File::options().write(true).open(&dest) {
-                        let _ = file.set_modified(time);
-                    }
+        if self.transfers.contains_key(name) {
+            return;
+        }
+        let Some(app) = crate::engine::handle().cloned() else {
+            self.show_toast("Drive transfers are not available in this window.", cx);
+            return;
+        };
+        let (rel, modified_ms) = (item.name.clone(), item.modified_ms.filter(|ms| *ms > 0).map(|ms| ms as u64));
+        self.transfers.insert(name.to_owned(), Transfer { direction: Direction::Download, started: true, sent: 0, total: 0 });
+        cx.notify();
+        let job = cx.background_spawn(async move {
+            let result = async_runtime::block_on(capcove_engine::video_thumb::download_video_from_drive(
+                app.clone(),
+                app.state(),
+                app.state(),
+                app.state(),
+                id.clone(),
+                rel.clone(),
+                modified_ms,
+            ));
+            // The local copy is the Drive file, so it must not be uploaded again.
+            if result.is_ok() {
+                app.state::<Arc<SyncState>>().record(crate::drive::sanitize_filename(&rel), id);
+            }
+            result
+        });
+        cx.spawn(async move |this, cx| {
+            let result = job.await;
+            this.update(cx, |this, cx| {
+                this.refresh_transfers();
+                match result {
+                    Ok(_) => this._load = Self::load(cx),
+                    Err(err) => this.show_toast(err, cx),
                 }
-                drive::record_upload(&rel, &id)
-            },
-            cx,
-        );
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// (name, Drive id) of the items in `names` that have a Drive copy.

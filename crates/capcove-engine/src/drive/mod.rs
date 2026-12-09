@@ -272,6 +272,8 @@ pub struct DriveClient {
     /// Disk cache for Drive file list (cache/drive_list.json).
     pub(super) drive_list_cache_path: PathBuf,
     pub(super) tokens: Mutex<Option<Tokens>>,
+    /// Never reads the real stored sign-in.
+    pub(super) isolated: bool,
     /// Second, optional OAuth identity used only by YouTube API calls, so
     /// uploads/streams can target a separate channel while the main token
     /// stays on the user's primary account. `None` = YouTube uses the main token.
@@ -298,6 +300,14 @@ pub struct DriveClient {
     pub(super) quota_cache: Mutex<Option<((Option<u64>, u64), std::time::Instant)>>,
 }
 
+fn read_tokens(slot: &str, fallback_path: &std::path::Path) -> Option<Tokens> {
+    token_store_read(slot, fallback_path).ok().and_then(|mut bytes| {
+        let result = serde_json::from_slice::<Tokens>(&bytes).ok();
+        bytes.zeroize();
+        result
+    })
+}
+
 impl DriveClient {
     pub fn new(config_dir: PathBuf) -> Self {
         let tokens_file_path      = config_dir.join("tokens.dat");
@@ -305,25 +315,11 @@ impl DriveClient {
         let photo_cache_path      = config_dir.join("profile_photo.cache");
         let drive_list_cache_path = config_dir.join("cache").join("drive_list.json");
 
-        let tokens: Option<Tokens> = token_store_read(MAIN_TOKEN_SLOT, &tokens_file_path)
-            .ok()
-            .and_then(|mut bytes| {
-                let result = serde_json::from_slice::<Tokens>(&bytes).ok();
-                bytes.zeroize();
-                result
-            })
-            .map(|mut t| {
-                t.account_photo = std::fs::read_to_string(&photo_cache_path).ok();
-                t
-            });
-
-        let yt_tokens: Option<Tokens> = token_store_read(YT_TOKEN_SLOT, &yt_tokens_file_path)
-            .ok()
-            .and_then(|mut bytes| {
-                let result = serde_json::from_slice::<Tokens>(&bytes).ok();
-                bytes.zeroize();
-                result
-            });
+        let tokens = read_tokens(MAIN_TOKEN_SLOT, &tokens_file_path).map(|mut t| {
+            t.account_photo = std::fs::read_to_string(&photo_cache_path).ok();
+            t
+        });
+        let yt_tokens = read_tokens(YT_TOKEN_SLOT, &yt_tokens_file_path);
 
         Self {
             http: build_http_client(),
@@ -332,6 +328,7 @@ impl DriveClient {
             photo_cache_path,
             drive_list_cache_path,
             tokens: Mutex::new(tokens),
+            isolated: false,
             yt_tokens: Mutex::new(yt_tokens),
             folder_id: Mutex::new(None),
             folder_init_lock: tokio::sync::Mutex::new(()),
@@ -358,6 +355,7 @@ impl DriveClient {
             photo_cache_path: config_dir.join("profile_photo.cache"),
             drive_list_cache_path: config_dir.join("cache").join("drive_list.json"),
             tokens: Mutex::new(None),
+            isolated: true,
             yt_tokens: Mutex::new(None),
             folder_id: Mutex::new(None),
             folder_init_lock: tokio::sync::Mutex::new(()),
@@ -367,6 +365,25 @@ impl DriveClient {
             auth_cancel: Mutex::new(None),
             over_capacity: std::sync::atomic::AtomicBool::new(false),
             quota_cache: Mutex::new(None),
+        }
+    }
+
+    /// Re-reads the stored sign-in after another part of the app connected or disconnected.
+    pub fn reload_tokens(&self) {
+        if self.isolated {
+            return;
+        }
+        let tokens = read_tokens(MAIN_TOKEN_SLOT, &self.tokens_file_path).map(|mut t| {
+            t.account_photo = std::fs::read_to_string(&self.photo_cache_path).ok();
+            t
+        });
+        let same_account = self.account_email() == tokens.as_ref().and_then(|t| t.account_email.clone());
+        *self.tokens.lock().unwrap() = tokens;
+        *self.yt_tokens.lock().unwrap() = read_tokens(YT_TOKEN_SLOT, &self.yt_tokens_file_path);
+        if !same_account {
+            *self.folder_id.lock().unwrap() = None;
+            self.subfolder_cache.lock().unwrap().clear();
+            self.clear_cache();
         }
     }
 

@@ -354,12 +354,14 @@ impl CapcoveApp {
         let mut generation = crate::settings::GENERATION.load(std::sync::atomic::Ordering::Relaxed);
         Some(cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(std::time::Duration::from_millis(200)).await;
-            let (mut reload, mut show) = (false, false);
+            let (mut reload, mut show, mut transfers) = (false, false, false);
             let (mut recorded_bytes, mut frame) = (None, None);
             let mut desktop_events = Vec::new();
             while let Ok(event) = events.try_recv() {
                 match event.name.as_str() {
                     "video-saved" | "library-changed" => reload = true,
+                    "item-synced" => (reload, transfers) = (true, true),
+                    "sync-transfers-changed" => transfers = true,
                     "show-main" => show = true,
                     "recording-stats" | "live-stats" => {
                         let stats = serde_json::from_str::<serde_json::Value>(event.payload()).unwrap_or_default();
@@ -404,10 +406,14 @@ impl CapcoveApp {
                     return;
                 }
             }
-            if !reload && !show && desktop_events.is_empty() && !settings_saved {
+            if !reload && !show && !transfers && desktop_events.is_empty() && !settings_saved {
                 continue;
             }
             let alive = this.update(cx, |this, cx| {
+                if transfers {
+                    this.refresh_transfers();
+                    cx.notify();
+                }
                 if reload {
                     this._load = Self::load(cx);
                 }
@@ -451,6 +457,7 @@ impl CapcoveApp {
                     .clone()
                     .map(|bytes| Arc::new(Image::from_bytes(ImageFormat::Png, bytes)));
                 this.library = Some(library);
+                this.refresh_transfers();
                 if !this.storage_summary_checked {
                     this.check_storage_summary();
                     if !this.check_onboarding() && !this.check_legal_update() {

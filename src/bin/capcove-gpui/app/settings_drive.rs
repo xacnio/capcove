@@ -775,10 +775,7 @@ impl CapcoveApp {
                                 .text_color(c(STONE_600))
                                 .hover(|s| s.text_color(c(STONE_400)))
                                 .child(t("Clear"))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.transfer_history.clear();
-                                    cx.notify();
-                                })),
+                                .on_click(cx.listener(|this, _, _, cx| this.clear_transfer_history(cx))),
                         )
                     }),
             )

@@ -65,6 +65,20 @@ fn uuid_v4() -> String {
     format!("{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..])
 }
 
+/// Moves every metadata and Drive record under `old/` to `new/`.
+fn rekey(old_prefix: &str, new_prefix: &str) {
+    use capcove_engine::host::Manager;
+    if let Some(app) = crate::engine::handle() {
+        app.state::<std::sync::Arc<capcove_engine::meta::MetaStore>>().rekey_prefix(old_prefix, new_prefix);
+        app.state::<std::sync::Arc<capcove_engine::sync::SyncState>>().rekey_prefix(old_prefix, new_prefix);
+        return;
+    }
+    let Some(dir) = config_dir() else { return };
+    for file in ["metadata.json", "uploaded.json"] {
+        rekey_file(&dir.join(file), old_prefix, new_prefix);
+    }
+}
+
 /// Moves every key under `old/` to `new/` in a JSON object file keyed by relative path.
 fn rekey_file(path: &Path, old_prefix: &str, new_prefix: &str) {
     let Ok(Some(Value::Object(map))) = crate::jsonfile::read(path) else { return };
@@ -205,11 +219,7 @@ impl CapcoveApp {
                     if old_dir.exists() {
                         std::fs::rename(&old_dir, &new_dir).map_err(|err| err.to_string())?;
                         let base = game.as_deref().map(|g| format!("{}/", sanitize(g))).unwrap_or_default();
-                        if let Some(dir) = config_dir() {
-                            for file in ["metadata.json", "uploaded.json"] {
-                                rekey_file(&dir.join(file), &format!("{base}{old_name}"), &format!("{base}{name}"));
-                            }
-                        }
+                        rekey(&format!("{base}{old_name}"), &format!("{base}{name}"));
                     } else {
                         std::fs::create_dir_all(&new_dir).map_err(|err| err.to_string())?;
                     }
