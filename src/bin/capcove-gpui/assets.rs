@@ -11,7 +11,7 @@ macro_rules! icons {
 }
 
 icons!(
-    "arrow-up", "arrow-up-down", "check", "chevron-down", "chevron-left", "chevron-right",
+    "arrow-up", "arrow-up-down", "check", "chevron-down", "chevron-up", "chevron-left", "chevron-right",
     "cloud", "crop", "crop-free", "donut", "film-plus", "folder", "folders", "fullscreen",
     "gear", "grid-large", "grid-small", "grid-xl", "grid-xxl", "hard-drive", "layout-grid",
     "monitor", "more-vertical", "pencil", "play", "refresh", "rows", "search", "star",

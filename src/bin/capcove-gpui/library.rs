@@ -27,6 +27,13 @@ pub struct VideoItem {
     pub thumb: Option<PathBuf>,
     pub duration_secs: Option<f64>,
     pub resolution: Option<(u32, u32)>,
+    pub tags: Vec<String>,
+}
+
+pub struct Tag {
+    pub id: String,
+    pub name: String,
+    pub color: Option<u32>,
 }
 
 impl VideoItem {
@@ -38,6 +45,7 @@ impl VideoItem {
 pub struct Library {
     pub root: PathBuf,
     pub items: Vec<VideoItem>,
+    pub tags: Vec<Tag>,
     pub storage_limit_bytes: Option<u64>,
     pub profile_photo: Option<Vec<u8>>,
     pub account_initial: Option<char>,
@@ -237,6 +245,14 @@ pub fn load() -> Library {
                 thumb,
                 duration_secs,
                 resolution,
+                tags: meta
+                    .and_then(|m| m.get("tags"))
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect(),
                 name,
             }
         })
@@ -255,9 +271,28 @@ pub fn load() -> Library {
         .and_then(|email| email.chars().next())
         .map(|c| c.to_ascii_uppercase());
 
+    let tags = dirs
+        .as_ref()
+        .map(|d| read_json(&d.config.join("tags.json")))
+        .and_then(|v| v.as_array().cloned())
+        .into_iter()
+        .flatten()
+        .filter_map(|tag| {
+            Some(Tag {
+                id: tag.get("id")?.as_str()?.to_string(),
+                name: tag.get("name")?.as_str()?.to_string(),
+                color: tag
+                    .get("color")
+                    .and_then(Value::as_str)
+                    .and_then(|hex| u32::from_str_radix(hex.trim_start_matches('#'), 16).ok()),
+            })
+        })
+        .collect();
+
     Library {
         root,
         items,
+        tags,
         storage_limit_bytes,
         profile_photo,
         account_initial,

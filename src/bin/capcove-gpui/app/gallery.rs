@@ -1,5 +1,6 @@
 //! Gallery toolbar, breadcrumb and the card grid.
 
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
@@ -7,7 +8,9 @@ use gpui::{
     RenderImage, SharedString, Stateful, Div, Window,
 };
 
-use super::{icon, CapcoveApp, View, ViewMode};
+use super::menus::MenuItem;
+use super::options::{Group, Sort};
+use super::{icon, CapcoveApp, Menu, View, ViewMode};
 use crate::format;
 use crate::library::{Kind, VideoItem};
 use crate::theme::*;
@@ -30,22 +33,6 @@ fn toolbar_button(id: &'static str, name: &'static str, size: f32) -> Stateful<D
         .child(icon(name, size, STONE_400).group_hover(id, |s| s.text_color(c(STONE_200))))
 }
 
-fn dropdown(id: &'static str, name: &'static str) -> Stateful<Div> {
-    div()
-        .id(id)
-        .group(id)
-        .flex()
-        .items_center()
-        .gap(px(4.))
-        .rounded(px(8.))
-        .px(px(8.))
-        .py(px(6.))
-        .cursor_pointer()
-        .hover(|s| s.bg(c(STONE_800)))
-        .child(icon(name, 15., STONE_400).group_hover(id, |s| s.text_color(c(STONE_200))))
-        .child(icon("chevron-down", 10., STONE_400).group_hover(id, |s| s.text_color(c(STONE_200))))
-}
-
 fn separator() -> Div {
     div().mx(px(6.)).h(px(20.)).w(px(1.)).bg(c(STONE_800))
 }
@@ -63,17 +50,20 @@ enum Row<'a> {
 impl CapcoveApp {
     fn visible(&self) -> Vec<&VideoItem> {
         let Some(library) = &self.library else { return Vec::new() };
+        let needle = self.search.trim().to_lowercase();
         let mut items: Vec<&VideoItem> = library
             .items
             .iter()
             .filter(|item| self.kind_filter.is_none_or(|kind| item.kind == kind))
             .filter(|item| !self.favorites_only || item.favorite)
+            .filter(|item| self.tag_filter.as_ref().is_none_or(|tag| item.tags.contains(tag)))
+            .filter(|item| needle.is_empty() || item.name.to_lowercase().contains(&needle))
             .collect();
-        items.sort_by(|a, b| b.modified_ms.cmp(&a.modified_ms));
+        items.sort_by(|a, b| self.sort.compare(a, b));
         items
     }
 
-    pub(super) fn toolbar(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn toolbar(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let count = self.visible().len();
         let kind_filter = self.kind_filter;
         let kinds = div()
@@ -162,29 +152,57 @@ impl CapcoveApp {
                     }))
             }));
 
-        let search = div()
-            .relative()
-            .w(px(144.))
-            .flex()
-            .items_center()
-            .rounded(px(8.))
-            .bg(c(STONE_900))
-            .py(px(6.))
-            .pl(px(32.))
-            .pr(px(10.))
-            .text_size(px(12.))
-            .text_color(c(STONE_600))
-            .child(
-                div()
-                    .absolute()
-                    .left(px(10.))
-                    .top_0()
-                    .bottom_0()
-                    .flex()
-                    .items_center()
-                    .child(icon("search", 13., STONE_600)),
-            )
-            .child("Search…");
+        let tags = self.library.as_ref().map(|l| l.tags.as_slice()).unwrap_or_default();
+        let tag_filter = self.tag_filter.clone();
+        let mut tag_items = vec![MenuItem {
+            label: "All Tags".into(),
+            color: None,
+            selected: tag_filter.is_none(),
+            select: Rc::new(|this: &mut CapcoveApp| this.tag_filter = None),
+        }];
+        tag_items.extend(tags.iter().map(|tag| {
+            let id = tag.id.clone();
+            MenuItem {
+                label: tag.name.clone().into(),
+                color: tag.color,
+                selected: tag_filter.as_ref() == Some(&tag.id),
+                select: Rc::new(move |this: &mut CapcoveApp| this.tag_filter = Some(id.clone())),
+            }
+        }));
+        let tag_menu = self.dropdown(Menu::Tag, "tag", tag_filter.is_some(), tag_items, cx);
+        let sort = self.sort;
+        let sort_menu = self.dropdown(
+            Menu::Sort,
+            "arrow-up-down",
+            false,
+            Sort::ALL
+                .into_iter()
+                .map(|option| MenuItem {
+                    label: option.label().into(),
+                    color: None,
+                    selected: option == sort,
+                    select: Rc::new(move |this: &mut CapcoveApp| this.sort = option),
+                })
+                .collect(),
+            cx,
+        );
+        let group = self.group;
+        let group_menu = self.dropdown(
+            Menu::Group,
+            "layout-grid",
+            false,
+            Group::ALL
+                .into_iter()
+                .map(|option| MenuItem {
+                    label: option.label().into(),
+                    color: None,
+                    selected: option == group,
+                    select: Rc::new(move |this: &mut CapcoveApp| this.group = option),
+                })
+                .collect(),
+            cx,
+        );
+        let search = self.search_box(window, cx);
 
         div()
             .flex_none()
@@ -208,7 +226,7 @@ impl CapcoveApp {
                     .child(separator())
                     .child(kinds)
                     .child(star)
-                    .child(dropdown("tag-filter", "tag"))
+                    .child(tag_menu)
                     .child(toolbar_button("tag-manage", "pencil", 13.)),
             )
             .child(
@@ -224,8 +242,8 @@ impl CapcoveApp {
                             .child(format!("{count} {}", if count == 1 { "clip" } else { "clips" })),
                     )
                     .child(modes)
-                    .child(dropdown("sort", "arrow-up-down"))
-                    .child(dropdown("group", "layout-grid"))
+                    .child(sort_menu)
+                    .child(group_menu)
                     .child(search),
             )
             .into_any_element()
@@ -337,26 +355,30 @@ impl CapcoveApp {
         };
         let card_w = ((width - (cols as f32 - 1.) * GAP) / cols as f32).max(80.);
 
-        let mut rows: Vec<Row> = Vec::new();
-        let mut start = 0;
-        while start < items.len() {
-            let label = format::day_label(items[start].modified_ms);
-            let end = start
-                + items[start..]
-                    .iter()
-                    .take_while(|item| format::day_label(item.modified_ms) == label)
-                    .count();
-            rows.push(Row::Header {
-                label,
-                count: end - start,
-                first: start == 0,
-            });
-            if mode == ViewMode::List {
-                rows.extend(items[start..end].iter().map(|item| Row::Item(item)));
-            } else {
-                rows.extend(items[start..end].chunks(cols).map(|chunk| Row::Cards(chunk.to_vec())));
+        let tags = self.library.as_ref().map(|l| l.tags.as_slice()).unwrap_or_default();
+        let mut groups: Vec<(String, Vec<&VideoItem>)> = Vec::new();
+        for item in &items {
+            for key in self.group.keys(item, tags) {
+                match groups.iter_mut().find(|(label, _)| *label == key) {
+                    Some((_, members)) => members.push(item),
+                    None => groups.push((key, vec![item])),
+                }
             }
-            start = end;
+        }
+        let mut rows: Vec<Row> = Vec::new();
+        for (ix, (label, members)) in groups.into_iter().enumerate() {
+            if self.group != Group::None {
+                rows.push(Row::Header {
+                    label,
+                    count: members.len(),
+                    first: ix == 0,
+                });
+            }
+            if mode == ViewMode::List {
+                rows.extend(members.into_iter().map(Row::Item));
+            } else {
+                rows.extend(members.chunks(cols).map(|chunk| Row::Cards(chunk.to_vec())));
+            }
         }
 
         let has_selection = !self.selected.is_empty();

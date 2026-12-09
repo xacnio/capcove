@@ -13,6 +13,7 @@ pub const STONE_300: u32 = 0xc8c8c8;
 pub const STONE_200: u32 = 0xe3e3e3;
 pub const STONE_100: u32 = 0xf5f5f5;
 
+pub const ACCENT_300: u32 = 0x67e8f9;
 pub const ACCENT_400: u32 = 0x22d3ee;
 pub const ACCENT_500: u32 = 0x06b6d4;
 

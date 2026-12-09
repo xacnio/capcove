@@ -1,18 +1,29 @@
 mod chrome;
 mod gallery;
+mod menus;
+mod options;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Instant;
 
 use gpui::{
-    div, prelude::*, px, svg, Context, Image, ImageFormat, IntoElement, RenderImage,
+    div, prelude::*, px, svg, Context, FocusHandle, Image, ImageFormat, IntoElement, RenderImage,
     ScrollHandle, SharedString, Svg, Task, Window,
 };
 
 use crate::library::{self, Kind, Library};
 use crate::theme::*;
 use crate::thumbs;
+use options::{Group, Sort};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Menu {
+    Tag,
+    Sort,
+    Group,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum View {
@@ -70,6 +81,13 @@ pub struct CapcoveApp {
     kind_filter: Option<Kind>,
     favorites_only: bool,
     view_mode: ViewMode,
+    sort: Sort,
+    group: Group,
+    tag_filter: Option<String>,
+    search: String,
+    search_focus: FocusHandle,
+    menu: Option<Menu>,
+    menu_closed: Option<(Menu, Instant)>,
     selected: HashSet<String>,
     probed: HashMap<String, Probed>,
     logo: Arc<Image>,
@@ -86,6 +104,13 @@ impl CapcoveApp {
             kind_filter: None,
             favorites_only: false,
             view_mode: ViewMode::Xl,
+            sort: Sort::DateDesc,
+            group: Group::Day,
+            tag_filter: None,
+            search: String::new(),
+            search_focus: cx.focus_handle(),
+            menu: None,
+            menu_closed: None,
             selected: HashSet::new(),
             probed: HashMap::new(),
             logo: Arc::new(Image::from_bytes(
@@ -171,7 +196,7 @@ impl Render for CapcoveApp {
                 .min_h(px(0.))
                 .flex()
                 .flex_col()
-                .child(self.toolbar(cx))
+                .child(self.toolbar(window, cx))
                 .child(self.breadcrumb())
                 .child(self.grid(window, cx))
                 .into_any_element(),

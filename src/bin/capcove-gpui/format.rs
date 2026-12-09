@@ -75,9 +75,9 @@ pub fn when(ms: i64) -> String {
     }
 }
 
-/// Day group label, e.g. "DECEMBER 9, 2026".
-pub fn day_label(ms: Option<i64>) -> String {
+/// Date group label in the given `strftime` pattern, e.g. "DECEMBER 9, 2026".
+pub fn date_label(ms: Option<i64>, pattern: &str) -> String {
     ms.and_then(|ms| Local.timestamp_millis_opt(ms).single())
-        .map(|time| time.format("%B %-d, %Y").to_string().to_uppercase())
-        .unwrap_or_else(|| "UNKNOWN".into())
+        .map(|time| time.format(pattern).to_string().to_uppercase())
+        .unwrap_or_else(|| "UNKNOWN DATE".into())
 }
