@@ -18,6 +18,8 @@ mod games;
 #[cfg(windows)]
 mod i18n;
 #[cfg(windows)]
+mod jsonfile;
+#[cfg(windows)]
 mod library;
 #[cfg(windows)]
 mod player;

@@ -69,26 +69,18 @@ pub fn save_tags(tags: &[Tag]) -> std::io::Result<()> {
             })
         })
         .collect();
-    std::fs::create_dir_all(&dirs.config)?;
     let path = dirs.config.join("tags.json");
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_string_pretty(&list)?)?;
-    std::fs::rename(tmp, path)
+    crate::jsonfile::read(&path)?;
+    crate::jsonfile::write(&path, &Value::Array(list))
 }
 
 /// Applies `change` to `metadata.json` (keyed by relative name) and saves it.
 pub fn edit_metadata(change: impl FnOnce(&mut serde_json::Map<String, Value>)) -> std::io::Result<()> {
     let dirs = dirs().ok_or_else(|| std::io::Error::other("no config folder"))?;
     let path = dirs.config.join("metadata.json");
-    let mut map = match read_json(&path) {
-        Value::Object(map) => map,
-        _ => serde_json::Map::new(),
-    };
+    let mut map = crate::jsonfile::read_object(&path)?;
     change(&mut map);
-    std::fs::create_dir_all(&dirs.config)?;
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_string_pretty(&map)?)?;
-    std::fs::rename(tmp, path)
+    crate::jsonfile::write(&path, &Value::Object(map))
 }
 
 impl VideoItem {

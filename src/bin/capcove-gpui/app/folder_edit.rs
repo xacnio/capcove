@@ -67,10 +67,7 @@ fn uuid_v4() -> String {
 
 /// Moves every key under `old/` to `new/` in a JSON object file keyed by relative path.
 fn rekey_file(path: &Path, old_prefix: &str, new_prefix: &str) {
-    let Some(map) = std::fs::read_to_string(path).ok().and_then(|text| serde_json::from_str::<Map<String, Value>>(&text).ok())
-    else {
-        return;
-    };
+    let Ok(Some(Value::Object(map))) = crate::jsonfile::read(path) else { return };
     let old_lead = format!("{old_prefix}/");
     let rekeyed: Map<String, Value> = map
         .into_iter()
@@ -79,9 +76,7 @@ fn rekey_file(path: &Path, old_prefix: &str, new_prefix: &str) {
             None => (key, value),
         })
         .collect();
-    if let Ok(text) = serde_json::to_string_pretty(&rekeyed) {
-        let _ = std::fs::write(path, text);
-    }
+    let _ = crate::jsonfile::write(path, &Value::Object(rekeyed));
 }
 
 fn config_dir() -> Option<PathBuf> {

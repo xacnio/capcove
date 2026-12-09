@@ -69,12 +69,9 @@ impl Settings {
         }
         insert(&mut self.values, path, value.clone());
         let Some(file) = &self.path else { return Ok(()) };
-        let mut fresh = read(file);
+        let mut fresh = crate::jsonfile::read_object(file)?;
         insert(&mut fresh, path, value);
-        let text = serde_json::to_string_pretty(&Value::Object(fresh.clone()))?;
-        let tmp = file.with_extension("json.tmp");
-        std::fs::write(&tmp, text)?;
-        std::fs::rename(&tmp, file)?;
+        crate::jsonfile::write(file, &Value::Object(fresh.clone()))?;
         self.values = fresh;
         Ok(())
     }

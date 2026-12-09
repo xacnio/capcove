@@ -206,12 +206,18 @@ impl Prefs {
         Prefs { path, value }
     }
 
+    /// Re-reads the file before a change so the recorder's edits since load
+    /// are kept; fails instead of starting from empty when it can't be parsed.
+    fn reload(&mut self) -> std::io::Result<()> {
+        if let Some(path) = &self.path {
+            self.value = crate::jsonfile::read_object(path)?;
+        }
+        Ok(())
+    }
+
     fn save(&self) -> std::io::Result<()> {
         let Some(path) = &self.path else { return Ok(()) };
-        let text = serde_json::to_string_pretty(&self.value)?;
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, text)?;
-        std::fs::rename(&tmp, path)
+        crate::jsonfile::write(path, &Value::Object(self.value.clone()))
     }
 
     fn set(&self, key: &str) -> HashSet<String> {
@@ -250,6 +256,7 @@ impl Prefs {
     }
 
     pub fn set_store_detection(&mut self, store: &str, on: bool) -> std::io::Result<()> {
+        self.reload()?;
         let mut stores = Map::new();
         for key in ["steam", "epic", "xbox"] {
             stores.insert(key.to_owned(), Value::Bool(if key == store { on } else { self.store_detection(key) }));
@@ -259,6 +266,7 @@ impl Prefs {
     }
 
     pub fn set_exes_enabled(&mut self, exes: &[String], enabled: bool) -> std::io::Result<()> {
+        self.reload()?;
         let mut disabled = self.set("disabled");
         for exe in exes {
             let key = exe.to_ascii_lowercase();
@@ -273,6 +281,7 @@ impl Prefs {
     }
 
     pub fn set_skus_enabled(&mut self, skus: &[(String, String)], enabled: bool) -> std::io::Result<()> {
+        self.reload()?;
         let mut disabled = self.set("disabled_skus");
         for (dist, id) in skus {
             let key = sku_key(dist, id);
@@ -293,6 +302,7 @@ impl Prefs {
     /// Sets one override field (inside `replay_buffer_video` when `buffer`);
     /// a game whose fields are all unset loses its entry.
     pub fn set_override(&mut self, name: &str, buffer: bool, key: &str, value: Value) -> std::io::Result<()> {
+        self.reload()?;
         let mut entry = empty_overrides();
         if let Some(current) = self.overrides(name) {
             merge(&mut entry, current);
@@ -305,6 +315,7 @@ impl Prefs {
     }
 
     pub fn reset_overrides(&mut self, name: &str) -> std::io::Result<()> {
+        self.reload()?;
         self.put_overrides(name, None)
     }
 
@@ -329,6 +340,7 @@ impl Prefs {
     }
 
     pub fn add_custom(&mut self, exe: &str, name: &str) -> std::io::Result<()> {
+        self.reload()?;
         let stem = exe_stem(exe);
         if stem.is_empty() {
             return Ok(());
@@ -341,12 +353,14 @@ impl Prefs {
     }
 
     pub fn remove_custom_exe(&mut self, exe: &str) -> std::io::Result<()> {
+        self.reload()?;
         let mut custom = self.custom();
         custom.retain(|(e, _)| !e.eq_ignore_ascii_case(exe));
         self.put_custom(custom)
     }
 
     pub fn remove_custom_game(&mut self, name: &str) -> std::io::Result<()> {
+        self.reload()?;
         let mut custom = self.custom();
         custom.retain(|(_, n)| !n.eq_ignore_ascii_case(name));
         self.put_custom(custom)

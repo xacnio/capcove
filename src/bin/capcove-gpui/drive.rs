@@ -671,15 +671,9 @@ fn uploaded_path() -> Option<PathBuf> {
 /// Updates `uploaded.json`, the recorder's record of relative name -> Drive id.
 fn edit_uploaded(change: impl FnOnce(&mut serde_json::Map<String, Value>)) -> Result<()> {
     let path = uploaded_path().ok_or("no config folder")?;
-    let mut map = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default();
+    let mut map = crate::jsonfile::read_object(&path).map_err(|err| err.to_string())?;
     change(&mut map);
-    let tmp = path.with_extension("json.tmp");
-    let text = serde_json::to_string_pretty(&map).map_err(|err| err.to_string())?;
-    std::fs::write(&tmp, text).map_err(|err| err.to_string())?;
-    std::fs::rename(tmp, path).map_err(|err| err.to_string())
+    crate::jsonfile::write(&path, &Value::Object(map)).map_err(|err| err.to_string())
 }
 
 pub fn record_upload(rel: &str, id: &str) -> Result<()> {
