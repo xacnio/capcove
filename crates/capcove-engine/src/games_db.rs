@@ -126,12 +126,65 @@ pub struct GameEntry {
 /// One executable entry under a stem in the lookup map. Catalog names are either a bare file
 /// name (stem match) or a path-qualified one, which disambiguates generic binaries like
 /// "launcher.exe" so one doesn't light up the wrong game.
-#[derive(Clone)]
 struct CatalogHit {
     /// Lowercased, forward-slash path suffix the process path must end
     /// with — `None` for bare names (stem match is sufficient).
-    path_suffix: Option<String>,
-    entry: GameEntry,
+    path_suffix: Option<Box<str>>,
+    game: u32,
+}
+
+/// A catalog game stored once; URLs are built on demand.
+struct CatalogGame {
+    name: Box<str>,
+    id: Option<Box<str>>,
+    icon_hash: Option<Box<str>>,
+    cover_hash: Option<Box<str>>,
+}
+
+impl CatalogGame {
+    fn icon_url(&self) -> Option<String> {
+        Some(format!("https://cdn.discordapp.com/app-icons/{}/{}.png?size=64", self.id.as_deref()?, self.icon_hash.as_deref()?))
+    }
+
+    fn cover_url(&self) -> Option<String> {
+        Some(format!("https://cdn.discordapp.com/app-icons/{}/{}.png?size=512", self.id.as_deref()?, self.cover_hash.as_deref()?))
+    }
+
+    fn has_icon(&self) -> bool {
+        self.id.is_some() && self.icon_hash.is_some()
+    }
+
+    fn has_cover(&self) -> bool {
+        self.id.is_some() && self.cover_hash.is_some()
+    }
+
+    fn entry(&self) -> GameEntry {
+        GameEntry {
+            name: self.name.to_string(),
+            icon_url: self.icon_url(),
+            cover_url: self.cover_url(),
+            created_ms: self.id.as_deref().and_then(snowflake_ms),
+        }
+    }
+}
+
+#[derive(Default)]
+struct Catalog {
+    games: Vec<CatalogGame>,
+    /// exe stem (lowercase, no path, no ".exe") -> every entry sharing it.
+    by_exe: HashMap<Box<str>, Vec<CatalogHit>>,
+    /// `sku_key` -> game.
+    by_sku: HashMap<Box<str>, u32>,
+}
+
+impl Catalog {
+    fn game(&self, index: u32) -> &CatalogGame {
+        &self.games[index as usize]
+    }
+
+    fn exe_games(&self) -> impl Iterator<Item = &CatalogGame> {
+        self.by_exe.values().flatten().map(|hit| self.game(hit.game))
+    }
 }
 
 /// Discord snowflake → unix ms of creation (Discord epoch = 2015-01-01).
@@ -246,12 +299,8 @@ pub struct CurrentGameTarget {
 }
 
 pub struct GamesDb {
-    /// exe stem (lowercase, no path, no ".exe") -> every catalog entry sharing
-    /// that stem (see `CatalogHit` for how several games can share one stem).
-    by_exe: RwLock<HashMap<String, Vec<CatalogHit>>>,
-    /// (distributor lowercase, sku id) -> catalog entry — the store-SKU
-    /// fallback index (see `lookup_by_sku` / `crate::store_detect`).
-    by_sku: RwLock<HashMap<(String, String), GameEntry>>,
+    /// Exe and store-SKU indexes (see `lookup` / `lookup_by_sku`).
+    catalog: RwLock<Catalog>,
     cache_path: PathBuf,
     prefs: crate::shared_json::SharedJson<GamePrefs>,
     /// Display name of the game currently detected in the foreground (kept
@@ -312,7 +361,7 @@ impl GamesDb {
         let cache_path = config_dir.join("cache").join("games_db.json");
         let prefs_path = config_dir.join("games_prefs.json");
         let prefs = crate::shared_json::SharedJson::load(prefs_path);
-        let db = Self { by_exe: RwLock::new(HashMap::new()), by_sku: RwLock::new(HashMap::new()), cache_path, prefs, current: RwLock::new(None), current_target: RwLock::new(None) };
+        let db = Self { catalog: RwLock::default(), cache_path, prefs, current: RwLock::new(None), current_target: RwLock::new(None) };
         let from_cache = std::fs::read(&db.cache_path).map(|bytes| db.ingest(&bytes)).unwrap_or(0);
         if from_cache > 0 {
             log::info!("games db: loaded {from_cache} known game executables from cache");
@@ -416,7 +465,7 @@ impl GamesDb {
     /// new custom game (see `recording::finish_starting`).
     pub fn is_known_exe(&self, exe_stem: &str) -> bool {
         let key = exe_stem.to_ascii_lowercase();
-        self.by_exe.read().unwrap().contains_key(&key)
+        self.catalog.read().unwrap().by_exe.contains_key(key.as_str())
             || self.prefs.lock().custom.iter().any(|c| c.exe.eq_ignore_ascii_case(exe_stem))
     }
 
@@ -490,7 +539,7 @@ impl GamesDb {
     /// first, then alphabetical.
     pub fn list_games(&self) -> Vec<GameRow> {
         let prefs = self.prefs.lock();
-        let catalog = self.by_exe.read().unwrap();
+        let catalog = self.catalog.read().unwrap();
 
         let mut rows: Vec<GameRow> = Vec::with_capacity(prefs.custom.len() + 64);
         // Grouped by display name (case-insensitive) so one custom game with several exes
@@ -522,64 +571,66 @@ impl GamesDb {
         }
 
         let mut groups: HashMap<String, GameRow> = HashMap::new();
-        let new_row = |entry: &GameEntry, prefs: &GamePrefs| GameRow {
+        let new_row = |game: &CatalogGame, prefs: &GamePrefs| GameRow {
             exes: Vec::new(),
             skus: Vec::new(),
-            name: entry.name.clone(),
+            name: game.name.to_string(),
             enabled: false,
             custom: false,
             last_played: None,
-            created: entry.created_ms,
-            has_icon_url: entry.icon_url.is_some(),
-            has_cover_url: entry.cover_url.is_some(),
-            overrides: prefs.overrides.get(&entry.name.to_lowercase()).cloned(),
+            created: game.id.as_deref().and_then(snowflake_ms),
+            has_icon_url: game.has_icon(),
+            has_cover_url: game.has_cover(),
+            overrides: prefs.overrides.get(&game.name.to_lowercase()).cloned(),
         };
-        for (exe, hits) in catalog.iter() {
+        for (exe, hits) in catalog.by_exe.iter() {
             if prefs.custom.iter().any(|c| c.exe.eq_ignore_ascii_case(exe)) {
                 continue; // custom entry overrides the catalog one
             }
-            let enabled = !prefs.disabled.contains(exe);
-            let played = prefs.last_played.get(exe).copied();
+            let enabled = !prefs.disabled.contains(&**exe);
+            let played = prefs.last_played.get(&**exe).copied();
             // One stem can belong to several games now (generic names like
             // launcher.exe, disambiguated at detection time by path) — the
             // stem gets listed under each of them.
             for hit in hits {
-                let entry = &hit.entry;
-                let row = groups.entry(entry.name.clone()).or_insert_with(|| new_row(entry, &prefs));
+                let game = catalog.game(hit.game);
+                let row = groups.entry(game.name.to_string()).or_insert_with(|| new_row(game, &prefs));
                 // A game often lists the same binary both bare and
                 // path-qualified — identical stem, one UI row entry.
-                if !row.exes.iter().any(|e| e.exe == *exe) {
-                    row.exes.push(ExeStatus { exe: exe.clone(), enabled });
+                if !row.exes.iter().any(|e| *e.exe == **exe) {
+                    row.exes.push(ExeStatus { exe: exe.to_string(), enabled });
                 }
                 row.enabled |= enabled;
                 row.last_played = row.last_played.max(played);
-                row.created = row.created.max(entry.created_ms);
-                row.has_icon_url |= entry.icon_url.is_some();
-                row.has_cover_url |= entry.cover_url.is_some();
+                row.created = row.created.max(game.id.as_deref().and_then(snowflake_ms));
+                row.has_icon_url |= game.has_icon();
+                row.has_cover_url |= game.has_cover();
             }
         }
-        drop(catalog);
 
         // Store SKUs attach to the matching game's row, or spin up a store-only
         // row (a catalog entry with `third_party_skus` but no `executables` —
         // e.g. an unreleased title, only detectable via its Steam/Epic id).
-        for ((dist, id), entry) in self.by_sku.read().unwrap().iter() {
-            if prefs.custom.iter().any(|c| c.name.eq_ignore_ascii_case(&entry.name)) {
+        for (key, &index) in catalog.by_sku.iter() {
+            let game = catalog.game(index);
+            if prefs.custom.iter().any(|c| c.name.eq_ignore_ascii_case(&game.name)) {
                 continue;
             }
-            let enabled = !prefs.disabled_skus.contains(&sku_key(dist, id));
-            let row = groups.entry(entry.name.clone()).or_insert_with(|| new_row(entry, &prefs));
-            if !row.skus.iter().any(|s| s.distributor == *dist && s.id == *id) {
-                row.skus.push(SkuStatus { distributor: dist.clone(), id: id.clone(), enabled });
+            let Some((dist, id)) = key.split_once(':') else { continue };
+            let enabled = !prefs.disabled_skus.contains(&**key);
+            let row = groups.entry(game.name.to_string()).or_insert_with(|| new_row(game, &prefs));
+            if !row.skus.iter().any(|s| s.distributor == dist && s.id == id) {
+                row.skus.push(SkuStatus { distributor: dist.to_string(), id: id.to_string(), enabled });
             }
             row.enabled |= enabled;
-            row.created = row.created.max(entry.created_ms);
-            row.has_icon_url |= entry.icon_url.is_some();
-            row.has_cover_url |= entry.cover_url.is_some();
+            row.created = row.created.max(game.id.as_deref().and_then(snowflake_ms));
+            row.has_icon_url |= game.has_icon();
+            row.has_cover_url |= game.has_cover();
             // Store-only rows have no catalog exe, so their "played" stamp is
             // recorded under the display name (see `touch_played`).
-            row.last_played = row.last_played.max(prefs.last_played.get(&entry.name.to_lowercase()).copied());
+            row.last_played = row.last_played.max(prefs.last_played.get(&game.name.to_lowercase()).copied());
         }
+        drop(catalog);
         for mut row in groups.into_values() {
             row.exes.sort_by(|a, b| a.exe.cmp(&b.exe));
             row.skus.sort_by(|a, b| (&a.distributor, &a.id).cmp(&(&b.distributor, &b.id)));
@@ -600,12 +651,11 @@ impl GamesDb {
     /// with art — what the sync icon-mirror iterates. Deduped by name,
     /// since one game's several executables share the same entry.
     pub fn all_icon_urls(&self) -> Vec<(String, String)> {
-        self.by_exe
+        self.catalog
             .read()
             .unwrap()
-            .values()
-            .flatten()
-            .filter_map(|h| h.entry.icon_url.clone().map(|u| (h.entry.name.clone(), u)))
+            .exe_games()
+            .filter_map(|game| game.icon_url().map(|u| (game.name.to_string(), u)))
             .collect::<HashMap<_, _>>()
             .into_iter()
             .collect()
@@ -615,39 +665,25 @@ impl GamesDb {
     /// from a custom one sharing a cache key, when migrating stray files out
     /// of the synced icon cache.
     pub fn all_catalog_names(&self) -> HashSet<String> {
-        self.by_exe.read().unwrap().values().flatten().map(|h| h.entry.name.clone()).collect()
+        self.catalog.read().unwrap().exe_games().map(|game| game.name.to_string()).collect()
     }
 
     /// Parses the detectable-apps JSON into the lookup map. Returns how many
     /// executables were indexed (0 = parse failure, map left untouched).
     fn ingest(&self, bytes: &[u8]) -> usize {
         let Ok(apps) = serde_json::from_slice::<Vec<DetectableApp>>(bytes) else { return 0 };
-        let mut map = HashMap::new();
-        let mut sku_map = HashMap::new();
+        let mut catalog = Catalog::default();
         for app in apps {
-            let icon_url = match (&app.id, &app.icon_hash) {
-                (Some(id), Some(hash)) => Some(format!("https://cdn.discordapp.com/app-icons/{id}/{hash}.png?size=64")),
-                _ => None,
-            };
-            // Covers live under the same app-icons CDN route, keyed by
-            // cover_image hash (per Discord's CDN endpoint table).
-            let cover_url = match (&app.id, &app.cover_image_hash) {
-                (Some(id), Some(hash)) => Some(format!("https://cdn.discordapp.com/app-icons/{id}/{hash}.png?size=512")),
-                _ => None,
-            };
-            let entry = GameEntry {
-                name: app.name.clone(),
-                icon_url: icon_url.clone(),
-                cover_url: cover_url.clone(),
-                created_ms: app.id.as_deref().and_then(snowflake_ms),
-            };
+            let index = catalog.games.len() as u32;
+            let mut used = false;
             for sku in &app.third_party_skus {
                 if let (Some(dist), Some(id)) = (&sku.distributor, &sku.id) {
                     if !dist.is_empty() && !id.is_empty() {
                         // Ids match case-insensitively (Epic namespaces come
                         // uppercase here but lowercase from the launcher
                         // manifest); Steam/other numeric ids are unaffected.
-                        sku_map.insert((dist.to_ascii_lowercase(), id.to_ascii_uppercase()), entry.clone());
+                        catalog.by_sku.insert(sku_key(dist, id).into(), index);
+                        used = true;
                     }
                 }
             }
@@ -667,17 +703,25 @@ impl GamesDb {
                 // "dir/name.exe" entries keep their qualifier as a
                 // path-suffix requirement; bare names match by stem alone.
                 let normalized = exe.name.replace('\\', "/").to_ascii_lowercase();
-                let path_suffix = normalized.contains('/').then_some(normalized);
-                map.entry(stem).or_insert_with(Vec::new).push(CatalogHit {
-                    path_suffix,
-                    entry: entry.clone(),
+                let path_suffix = normalized.contains('/').then(|| normalized.into_boxed_str());
+                catalog.by_exe.entry(stem.into()).or_default().push(CatalogHit { path_suffix, game: index });
+                used = true;
+            }
+            if used {
+                catalog.games.push(CatalogGame {
+                    name: app.name.into(),
+                    id: app.id.map(Into::into),
+                    icon_hash: app.icon_hash.map(Into::into),
+                    cover_hash: app.cover_image_hash.map(Into::into),
                 });
             }
         }
-        let n = map.len();
+        let n = catalog.by_exe.len();
         if n > 0 {
-            *self.by_exe.write().unwrap() = map;
-            *self.by_sku.write().unwrap() = sku_map;
+            catalog.games.shrink_to_fit();
+            catalog.by_exe.shrink_to_fit();
+            catalog.by_sku.shrink_to_fit();
+            *self.catalog.write().unwrap() = catalog;
         }
         n
     }
@@ -693,15 +737,15 @@ impl GamesDb {
         if let Some(c) = self.prefs.lock().custom.iter().find(|c| c.exe.eq_ignore_ascii_case(&key)) {
             return Some(GameEntry { name: c.name.clone(), icon_url: None, cover_url: None, created_ms: None });
         }
-        let map = self.by_exe.read().unwrap();
-        let hits = map.get(&key)?;
+        let catalog = self.catalog.read().unwrap();
+        let hits = catalog.by_exe.get(key.as_str())?;
         if let Some(path) = exe_full_path {
             let path = path.replace('\\', "/").to_lowercase();
             for h in hits {
                 let Some(suffix) = &h.path_suffix else { continue };
                 // `ends_with` first guarantees the path is at least as long as
                 // the suffix, so the boundary subtraction below can't underflow.
-                if !path.ends_with(suffix.as_str()) {
+                if !path.ends_with(&**suffix) {
                     continue;
                 }
                 // Component boundary required: "game/launcher.exe" must not
@@ -709,11 +753,11 @@ impl GamesDb {
                 let boundary_ok = path.len() == suffix.len()
                     || path.as_bytes().get(path.len() - suffix.len() - 1) == Some(&b'/');
                 if boundary_ok {
-                    return Some(h.entry.clone());
+                    return Some(catalog.game(h.game).entry());
                 }
             }
         }
-        hits.iter().find(|h| h.path_suffix.is_none()).map(|h| h.entry.clone())
+        hits.iter().find(|h| h.path_suffix.is_none()).map(|h| catalog.game(h.game).entry())
     }
 
     /// The catalog entry for a store SKU (see `crate::store_detect`) — the
@@ -724,7 +768,8 @@ impl GamesDb {
         if self.is_sku_disabled(distributor, id) {
             return None;
         }
-        self.by_sku.read().unwrap().get(&(distributor.to_ascii_lowercase(), id.to_ascii_uppercase())).cloned()
+        let catalog = self.catalog.read().unwrap();
+        catalog.by_sku.get(sku_key(distributor, id).as_str()).map(|&index| catalog.game(index).entry())
     }
 
     /// Whether `folder_segment` matches some known game's sanitized display name (catalog or
@@ -745,14 +790,21 @@ impl GamesDb {
         if let Some(c) = self.prefs.lock().custom.iter().find(|c| matches(&c.name)) {
             return Some(c.name.clone());
         }
-        if let Some(h) = self.by_exe.read().unwrap().values().flatten().find(|h| matches(&h.entry.name)) {
-            return Some(h.entry.name.clone());
-        }
-        self.by_sku.read().unwrap().values().find(|e| matches(&e.name)).map(|e| e.name.clone())
+        // Every stored game has an exe or a SKU.
+        self.catalog.read().unwrap().games.iter().find(|game| matches(&game.name)).map(|game| game.name.to_string())
     }
 
     pub fn is_empty(&self) -> bool {
-        self.by_exe.read().unwrap().is_empty()
+        self.catalog.read().unwrap().by_exe.is_empty()
+    }
+
+    /// The entry for an exe stem; when several games share it, prefers one
+    /// that has the wanted art.
+    fn catalog_entry(&self, exe: &str, wanted: fn(&CatalogGame) -> bool) -> Option<GameEntry> {
+        let catalog = self.catalog.read().unwrap();
+        let hits = catalog.by_exe.get(exe.to_ascii_lowercase().as_str())?;
+        let hit = hits.iter().find(|h| wanted(catalog.game(h.game))).or_else(|| hits.first())?;
+        Some(catalog.game(hit.game).entry())
     }
 
     fn cache_age(&self) -> Option<Duration> {
@@ -857,9 +909,7 @@ pub async fn fetch_icon(app: &AppHandle, exe: String) -> Result<String, String> 
     let icon_cache = app.state::<Arc<crate::icon_cache::IconCache>>().inner().clone();
     // Settings rows resolve by stem; when several games share it, prefer
     // one that actually has art to serve.
-    let entry = db.by_exe.read().unwrap().get(&exe.to_ascii_lowercase()).and_then(|hits| {
-        hits.iter().find(|h| h.entry.icon_url.is_some()).or_else(|| hits.first()).map(|h| h.entry.clone())
-    });
+    let entry = db.catalog_entry(&exe, CatalogGame::has_icon);
     let entry = entry.ok_or("unknown game")?;
 
     if let Some(data_url) = embedded_icon_data_url(app, &entry.name) {
@@ -885,9 +935,7 @@ pub async fn fetch_cover(app: &AppHandle, exe: String) -> Result<String, String>
 
     let db = app.state::<Arc<GamesDb>>().inner().clone();
     let icon_cache = app.state::<Arc<crate::icon_cache::IconCache>>().inner().clone();
-    let entry = db.by_exe.read().unwrap().get(&exe.to_ascii_lowercase()).and_then(|hits| {
-        hits.iter().find(|h| h.entry.cover_url.is_some()).or_else(|| hits.first()).map(|h| h.entry.clone())
-    });
+    let entry = db.catalog_entry(&exe, CatalogGame::has_cover);
     let entry = entry.ok_or("unknown game")?;
     let cover_key = format!("{}__cover", entry.name);
 
@@ -983,5 +1031,28 @@ mod tests {
         // "...notsome game/launcher.exe" ends with the suffix string but not
         // at a path-component boundary — must not match.
         assert!(db.lookup("launcher", Some(r"C:\notsome game\launcher.exe")).is_none());
+    }
+
+    #[test]
+    fn sku_and_art_resolve_from_the_shared_entry() {
+        let db = db_with(r#"[
+          {"name":"Store Game","id":"356875221078245376","icon_hash":"abc","cover_image_hash":"def",
+           "executables":[{"name":"store.exe","os":"win32"}],
+           "third_party_skus":[{"distributor":"Steam","id":"42"},{"distributor":"epic","id":"ab12"}]},
+          {"name":"Unused Game","executables":[]}
+        ]"#);
+        let entry = db.lookup_by_sku("steam", "42").unwrap();
+        assert_eq!(entry.name, "Store Game");
+        assert_eq!(entry.icon_url.as_deref(), Some("https://cdn.discordapp.com/app-icons/356875221078245376/abc.png?size=64"));
+        assert_eq!(entry.cover_url.as_deref(), Some("https://cdn.discordapp.com/app-icons/356875221078245376/def.png?size=512"));
+        assert!(entry.created_ms.is_some());
+        assert_eq!(db.lookup_by_sku("EPIC", "AB12").unwrap().name, "Store Game");
+        assert_eq!(db.catalog_name_for_folder("store game").as_deref(), Some("Store Game"));
+        assert!(db.catalog_name_for_folder("Unused Game").is_none());
+        let rows = db.list_games();
+        let row = rows.iter().find(|row| row.name == "Store Game").unwrap();
+        assert_eq!(row.exes.len(), 1);
+        assert_eq!(row.skus.len(), 2);
+        assert!(row.has_icon_url && row.has_cover_url);
     }
 }
