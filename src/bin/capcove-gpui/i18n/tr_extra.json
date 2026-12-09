@@ -62,5 +62,8 @@
  "Starting the installer…": "Kurulum başlatılıyor…",
  "Recording in progress": "Kayıt sürüyor",
  "Drive transfers are not available in this window.": "Drive aktarımları bu pencerede kullanılamıyor.",
- "Failed": "Başarısız"
+ "Failed": "Başarısız",
+ "Playback": "Oynatma",
+ "Hardware video decoding": "Donanımla video çözme",
+ "Plays and seeks videos on the GPU. Turn it off if videos show glitches or green frames.": "Videoları ekran kartıyla oynatır ve sarar. Videolarda bozulma veya yeşil kare görürsen kapat."
 }

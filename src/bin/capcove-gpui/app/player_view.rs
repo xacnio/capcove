@@ -149,11 +149,12 @@ impl PlayerView {
         self.save_error = None;
         let path = self.item().path.clone();
         let volume = self.effective_volume();
+        let hardware = crate::settings::Settings::load().bool(&["hardware_video_decoding"], true);
         self._open = cx.spawn(async move |this, cx| {
             let opened = cx
                 .background_spawn({
                     let path = path.clone();
-                    async move { Player::open(&path, volume) }
+                    async move { Player::open(&path, volume, hardware) }
                 })
                 .await
                 .map_err(|err| SharedString::from(format!("Couldn't play this video: {err}")));

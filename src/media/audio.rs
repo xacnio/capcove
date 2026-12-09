@@ -8,7 +8,7 @@ use windows::Win32::Media::MediaFoundation::{
     MF_SOURCE_READERF_ENDOFSTREAM,
 };
 
-use super::{duration_from_ticks, read_buffer, MediaSource};
+use super::{duration_from_ticks, read_buffer, Decode, MediaSource};
 
 pub struct AudioFrame {
     pub timestamp: Duration,
@@ -28,7 +28,7 @@ pub struct AudioReader {
 
 impl AudioReader {
     pub fn open(path: &Path, stream_index: u32) -> Result<Self> {
-        let source = MediaSource::open(path, false)?;
+        let source = MediaSource::open(path, Decode::Plain)?;
         source
             .select_format(stream_index, &MFMediaType_Audio, &MFAudioFormat_Float)
             .with_context(|| format!("Decoding audio stream {stream_index} to PCM"))?;

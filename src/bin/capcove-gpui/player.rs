@@ -51,13 +51,13 @@ pub struct Player {
 }
 
 impl Player {
-    pub fn open(path: &Path, volume: f32) -> anyhow::Result<Self> {
+    pub fn open(path: &Path, volume: f32, hardware: bool) -> anyhow::Result<Self> {
         // The reader is bound to the thread that opens it, so the decoder
         // thread opens the file and reports what it found.
         let (info_tx, info_rx) = std::sync::mpsc::sync_channel(1);
         let video_path = path.to_path_buf();
         thread::spawn(move || {
-            let reader = match VideoReader::open(&video_path) {
+            let reader = match VideoReader::open_auto(&video_path, hardware) {
                 Ok(reader) => reader,
                 Err(err) => {
                     let _ = info_tx.send(Err(err));

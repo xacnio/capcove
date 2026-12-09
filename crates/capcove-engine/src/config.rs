@@ -898,6 +898,9 @@ pub struct Settings {
     /// Whether to automatically check for app updates on startup
     #[serde(default = "default_true")]
     pub auto_update: bool,
+    /// Decode videos on the GPU in the gallery player.
+    #[serde(default = "default_true")]
+    pub hardware_video_decoding: bool,
     /// Version string of the Terms/Privacy the user has last accepted (see
     /// `src/lib/legal.js`'s `LEGAL_VERSION`). Mismatch prompts re-acceptance.
     #[serde(default)]
@@ -976,6 +979,7 @@ impl Default for Settings {
             run_as_admin: false,
             onboarded: false,
             auto_update: true,
+            hardware_video_decoding: true,
             accepted_legal_version: String::new(),
             last_seen_version: String::new(),
             last_notified_update_version: String::new(),

@@ -675,6 +675,15 @@ impl CapcoveApp {
             card(Some(t("Language")), vec![languages]).into_any_element(),
             card(Some(t("Startup")), startup).into_any_element(),
             card(
+                Some(t("Playback")),
+                vec![row(
+                    t("Hardware video decoding"),
+                    Some(t("Plays and seeks videos on the GPU. Turn it off if videos show glitches or green frames.")),
+                    vec![self.toggle(&["hardware_video_decoding"], true, cx)],
+                )],
+            )
+            .into_any_element(),
+            card(
                 Some(t("Logs")),
                 vec![row(
                     t("Open the app log file to diagnose recording issues."),

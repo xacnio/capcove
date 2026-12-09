@@ -7,6 +7,12 @@ use std::time::Duration;
 
 use anyhow::{bail, ensure, Context, Result};
 use windows::core::{Interface, GUID, PCWSTR, PROPVARIANT};
+use windows::Win32::Foundation::HMODULE;
+use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
+use windows::Win32::Graphics::Direct3D11::{
+    D3D11CreateDevice, ID3D11Device, ID3D11Multithread, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+    D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_SDK_VERSION,
+};
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
 
@@ -78,8 +84,28 @@ pub struct VideoReader {
 }
 
 impl VideoReader {
+    /// Decodes on the CPU.
     pub fn open(path: &Path) -> Result<Self> {
-        let source = MediaSource::open(path, true)?;
+        Self::open_with(path, Decode::Software)
+    }
+
+    /// Decodes on the GPU when `hardware` is set and the GPU can handle the
+    /// file, otherwise on the CPU.
+    pub fn open_auto(path: &Path, hardware: bool) -> Result<Self> {
+        if hardware {
+            if let Ok(reader) = Self::open_with(path, Decode::Hardware) {
+                return Ok(reader);
+            }
+        }
+        Self::open(path)
+    }
+
+    pub fn is_hardware(&self) -> bool {
+        self.source._gpu.is_some()
+    }
+
+    fn open_with(path: &Path, decode: Decode) -> Result<Self> {
+        let source = MediaSource::open(path, decode)?;
         // SAFETY: `source` keeps Media Foundation and COM alive on this thread.
         let (layout, info) = unsafe {
             let duration = source
@@ -174,14 +200,23 @@ impl VideoReader {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Decode {
+    /// No format conversion; for audio.
+    Plain,
+    Software,
+    Hardware,
+}
+
 struct MediaSource {
     reader: IMFSourceReader,
+    _gpu: Option<IMFDXGIDeviceManager>,
     // Fields drop in declaration order. Release the reader before COM and MF.
     _runtime: MediaRuntime,
 }
 
 impl MediaSource {
-    fn open(path: &Path, video_processing: bool) -> Result<Self> {
+    fn open(path: &Path, decode: Decode) -> Result<Self> {
         let path = std::path::absolute(path)?;
         ensure!(path.is_file(), "{} is not a readable file", path.display());
         let mut wide_path: Vec<u16> = path.as_os_str().encode_wide().collect();
@@ -190,18 +225,31 @@ impl MediaSource {
 
         let runtime = MediaRuntime::start()?;
         // SAFETY: COM/MF are initialized on this thread. The path is NUL terminated.
+        let gpu = match decode {
+            Decode::Hardware => Some(gpu_manager().context("Creating the video decoding device")?),
+            _ => None,
+        };
         let reader = unsafe {
             let mut attributes = None;
-            MFCreateAttributes(&mut attributes, 1)?;
+            MFCreateAttributes(&mut attributes, 3)?;
             let attributes = attributes.context("Media Foundation returned no attributes")?;
-            if video_processing {
-                attributes.SetUINT32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1)?;
+            match &gpu {
+                Some(manager) => {
+                    attributes.SetUnknown(&MF_SOURCE_READER_D3D_MANAGER, manager)?;
+                    attributes.SetUINT32(&MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, 1)?;
+                    attributes.SetUINT32(&MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, 1)?;
+                }
+                None if decode == Decode::Software => {
+                    attributes.SetUINT32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1)?;
+                }
+                None => {}
             }
             MFCreateSourceReaderFromURL(PCWSTR(wide_path.as_ptr()), &attributes)
                 .with_context(|| format!("Opening {} in Media Foundation", path.display()))?
         };
         Ok(Self {
             reader,
+            _gpu: gpu,
             _runtime: runtime,
         })
     }
@@ -239,6 +287,33 @@ impl MediaSource {
             "Media Foundation could not read the next sample"
         );
         Ok((sample, timestamp, flags))
+    }
+}
+
+/// A D3D11 device shared with Media Foundation's decoder and converter.
+fn gpu_manager() -> Result<IMFDXGIDeviceManager> {
+    // SAFETY: Plain D3D11/MF object creation; every out pointer is valid.
+    unsafe {
+        let mut device: Option<ID3D11Device> = None;
+        D3D11CreateDevice(
+            None,
+            D3D_DRIVER_TYPE_HARDWARE,
+            HMODULE::default(),
+            D3D11_CREATE_DEVICE_VIDEO_SUPPORT | D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            None,
+            D3D11_SDK_VERSION,
+            Some(&mut device),
+            None,
+            None,
+        )?;
+        let device = device.context("No D3D11 device")?;
+        // The decoder and the reader use the device from different threads.
+        let _ = device.cast::<ID3D11Multithread>()?.SetMultithreadProtected(true);
+        let (mut token, mut manager) = (0, None);
+        MFCreateDXGIDeviceManager(&mut token, &mut manager)?;
+        let manager = manager.context("No DXGI device manager")?;
+        manager.ResetDevice(&device, token)?;
+        Ok(manager)
     }
 }
 
