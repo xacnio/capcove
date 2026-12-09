@@ -355,15 +355,25 @@ impl CapcoveApp {
         Some(cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(std::time::Duration::from_millis(200)).await;
             let (mut reload, mut show) = (false, false);
+            let (mut recorded_bytes, mut frame) = (None, None);
             let mut desktop_events = Vec::new();
             while let Ok(event) = events.try_recv() {
                 match event.name.as_str() {
                     "video-saved" | "library-changed" => reload = true,
                     "show-main" => show = true,
                     "recording-stats" | "live-stats" => {
-                        let kbps = serde_json::from_str::<serde_json::Value>(event.payload()).ok().and_then(|v| v["bitrate_kbps"].as_u64());
+                        let stats = serde_json::from_str::<serde_json::Value>(event.payload()).unwrap_or_default();
+                        let kbps = stats["bitrate_kbps"].as_u64();
                         let target = if event.name == "live-stats" { &wheel::STREAM_KBPS } else { &wheel::LOCAL_KBPS };
                         target.store(kbps.unwrap_or(0) as u32, std::sync::atomic::Ordering::Relaxed);
+                        if event.name == "recording-stats" {
+                            recorded_bytes = stats["total_bytes"].as_u64().or(recorded_bytes);
+                        }
+                    }
+                    "recording-thumbnail" => {
+                        let payload = serde_json::from_str::<serde_json::Value>(event.payload()).unwrap_or_default();
+                        let data = payload["data_url"].as_str().and_then(|url| url.split_once("base64,")).map(|(_, data)| data.to_owned());
+                        frame = data.or(frame);
                     }
                     "tray-recording" if event.payload() != "true" => {
                         wheel::LOCAL_KBPS.store(0, std::sync::atomic::Ordering::Relaxed);
@@ -377,6 +387,23 @@ impl CapcoveApp {
             let current = crate::settings::GENERATION.load(std::sync::atomic::Ordering::Relaxed);
             let settings_saved = current != generation;
             generation = current;
+            if recorded_bytes.is_some() || frame.is_some() {
+                let jpeg = match frame {
+                    Some(data) => cx.background_spawn(async move {
+                        use base64::Engine as _;
+                        base64::engine::general_purpose::STANDARD.decode(data).ok()
+                    })
+                    .await,
+                    None => None,
+                };
+                let alive = this.update(cx, |this, cx| {
+                    this.recording_report(recorded_bytes, jpeg);
+                    cx.notify();
+                });
+                if alive.is_err() {
+                    return;
+                }
+            }
             if !reload && !show && desktop_events.is_empty() && !settings_saved {
                 continue;
             }

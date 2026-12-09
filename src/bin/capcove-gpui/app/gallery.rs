@@ -302,20 +302,6 @@ impl CapcoveApp {
         }
         let items = self.visible();
         let tiles = if self.view == View::Folders { self.tiles() } else { Vec::new() };
-        if items.is_empty() && tiles.is_empty() {
-            return scroll
-                .child(
-                    div()
-                        .pt(px(80.))
-                        .flex()
-                        .justify_center()
-                        .text_size(px(13.))
-                        .text_color(c(STONE_500))
-                        .child(t("No recordings yet.")),
-                )
-                .into_any_element();
-        }
-
         let mode = self.view_mode;
         let width = f32::from(window.viewport_size().width) - RAIL_W - GAP * 2.;
         let cols = match mode {
@@ -332,6 +318,20 @@ impl CapcoveApp {
             }
         };
         let card_w = ((width - (cols as f32 - 1.) * GAP) / cols as f32).max(80.);
+        let live = self.live_card(if mode == ViewMode::List { card_w.min(360.) } else { card_w }, cx);
+        if items.is_empty() && tiles.is_empty() && live.is_none() {
+            return scroll
+                .child(
+                    div()
+                        .pt(px(80.))
+                        .flex()
+                        .justify_center()
+                        .text_size(px(13.))
+                        .text_color(c(STONE_500))
+                        .child(t("No recordings yet.")),
+                )
+                .into_any_element();
+        }
 
         let tags = self.library.as_ref().map(|l| l.tags.as_slice()).unwrap_or_default();
         let mut groups: Vec<(String, Vec<&VideoItem>)> = Vec::new();
@@ -377,7 +377,10 @@ impl CapcoveApp {
         }
 
         let has_selection = !self.selected.is_empty();
-        let mut children: Vec<AnyElement> = Vec::with_capacity(rows.len() + 1);
+        let mut children: Vec<AnyElement> = Vec::with_capacity(rows.len() + 2);
+        if let Some(live) = live {
+            children.push(div().flex().pb(px(GAP)).child(live).into_any_element());
+        }
         if mode == ViewMode::List {
             children.push(list_header());
         }

@@ -22,6 +22,9 @@ pub(super) struct Live {
     recording: Option<RecordingSession>,
     paused: bool,
     buffer: Option<ReplayBufferStatus>,
+    /// Latest frame and file size the writer reported for the running recording.
+    thumb: Option<Arc<gpui::Image>>,
+    bytes: Option<u64>,
 }
 
 impl Live {
@@ -73,6 +76,7 @@ impl CapcoveApp {
                 recording: engine.state::<Arc<RecordingManager>>().current_session(),
                 paused: engine.state::<Arc<RecordingManager>>().is_paused(),
                 buffer: Some(engine.state::<Arc<ReplayBufferManager>>().status()).filter(|s| s.running),
+                ..Default::default()
             };
             let alive = this.update(cx, |this, cx| {
                 let mut changed = false;
@@ -85,7 +89,9 @@ impl CapcoveApp {
                 }
                 // Redraw only while a badge is showing or one comes or goes.
                 changed |= this.live.active() || live.active();
-                this.live = live;
+                let same = this.live.recording.as_ref().map(|s| &s.id) == live.recording.as_ref().map(|s| &s.id);
+                let (thumb, bytes) = if same { (this.live.thumb.take(), this.live.bytes) } else { (None, None) };
+                this.live = Live { thumb, bytes, ..live };
                 if changed {
                     cx.notify();
                 }
@@ -95,6 +101,144 @@ impl CapcoveApp {
             }
             cx.background_executor().timer(Duration::from_secs(1)).await;
         }))
+    }
+
+    /// Size and frame reports from the recording writer.
+    pub(super) fn recording_report(&mut self, bytes: Option<u64>, jpeg: Option<Vec<u8>>) {
+        if self.live.recording.is_none() {
+            return;
+        }
+        if bytes.is_some() {
+            self.live.bytes = bytes;
+        }
+        if let Some(jpeg) = jpeg {
+            self.live.thumb = Some(Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Jpeg, jpeg)));
+        }
+    }
+
+    /// The gallery card for a recording still being written.
+    pub(super) fn live_card(&self, width: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let session = self.live.recording.as_ref().filter(|s| s.local)?;
+        let paused = self.live.paused;
+        let elapsed = clock(chrono::Utc::now().timestamp() - session.started_at);
+        let title = match &session.target {
+            RecordTarget::Window { app, .. } if !app.is_empty() => app.clone(),
+            RecordTarget::Window { title, .. } => title.clone(),
+            RecordTarget::Monitor => t("Fullscreen").to_owned(),
+            RecordTarget::Area { w, h, .. } => format!("{} · {w}×{h}", t("Area")),
+        };
+        let tint = if paused { AMBER_400 } else { RED_500 };
+        let thumb_h = (width * 9. / 16.).round();
+        let picture = match &self.live.thumb {
+            Some(image) => img(image.clone()).size_full().object_fit(ObjectFit::Cover).into_any_element(),
+            None => div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon("videocam", 28., STONE_700))
+                .into_any_element(),
+        };
+        let details = [Some(elapsed.clone()), self.live.bytes.map(crate::format::bytes_card)]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · ");
+        Some(
+            div()
+                .id("live-recording")
+                .w(px(width))
+                .flex_none()
+                .flex()
+                .flex_col()
+                .rounded(px(12.))
+                .border_1()
+                .border_color(a(tint, 0.5))
+                .bg(c(STONE_900))
+                .child(
+                    div()
+                        .relative()
+                        .w_full()
+                        .h(px(thumb_h))
+                        .bg(c(STONE_950))
+                        .rounded_t(px(12.))
+                        .overflow_hidden()
+                        .child(picture)
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(8.))
+                                .top(px(8.))
+                                .flex()
+                                .items_center()
+                                .gap(px(5.))
+                                .rounded(px(4.))
+                                .bg(a(BLACK, 0.75))
+                                .px(px(6.))
+                                .py(px(2.))
+                                .text_size(px(9.))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(c(WHITE))
+                                .child(div().size(px(7.)).rounded_full().bg(c(tint)))
+                                .child(if paused { t("Paused") } else { t("Recording in progress") }.to_uppercase())
+                                .when(session.live, |s| s.child(icon("youtube", 10., RED_500))),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .bottom(px(8.))
+                                .right(px(8.))
+                                .rounded(px(4.))
+                                .bg(a(BLACK, 0.75))
+                                .px(px(6.))
+                                .py(px(2.))
+                                .text_size(px(11.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(c(WHITE))
+                                .child(elapsed),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .px(px(12.))
+                        .py(px(10.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    div()
+                                        .text_size(px(13.))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(c(STONE_100))
+                                        .truncate()
+                                        .child(title),
+                                )
+                                .child(div().text_size(px(11.)).text_color(c(STONE_500)).child(details)),
+                        )
+                        .child(
+                            small_button("live-card-pause", if paused { "play-arrow" } else { "pause" })
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if let Some(engine) = crate::engine::handle() {
+                                        let _ = commands::pause_recording(engine.clone(), !paused);
+                                    }
+                                    this.live.paused = !paused;
+                                    cx.notify();
+                                })),
+                        )
+                        .child(text_button("live-card-stop", t("Stop"), RED_500, 0xfee2e2).on_click(|_, _, _| {
+                            if let Some(engine) = crate::engine::handle() {
+                                capcove_engine::shortcuts::stop_recording(engine);
+                            }
+                        })),
+                )
+                .into_any_element(),
+        )
     }
 
     pub(super) fn session_badges(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {

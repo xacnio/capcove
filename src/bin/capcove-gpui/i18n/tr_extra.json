@@ -59,5 +59,6 @@
  "Capcove closed unexpectedly while the replay buffer was running. There are still {} buffered segments on disk — recover it as a clip, or discard it.": "Capcove, anlık tekrar arabelleği çalışırken beklenmedik şekilde kapandı. Diskte hâlâ {} arabellek parçası duruyor — bunu bir klip olarak kurtarabilir ya da silebilirsiniz.",
  "{} just closed. Do you want to save the buffered footage as a clip, or discard it?": "{} kapandı. Arabellekteki görüntüyü klip olarak kaydetmek mi istersin, yoksa silinsin mi?",
  "Downloading update… {}%": "Güncelleme indiriliyor… %{}",
- "Starting the installer…": "Kurulum başlatılıyor…"
+ "Starting the installer…": "Kurulum başlatılıyor…",
+ "Recording in progress": "Kayıt sürüyor"
 }
