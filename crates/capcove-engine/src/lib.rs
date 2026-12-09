@@ -107,6 +107,9 @@ pub fn start(paths: host::Paths) -> AppHandle {
     {
         let app = app.clone();
         host::async_runtime::spawn(async move {
+            // The probes start the GPU driver in several ffmpeg runs; wait
+            // until the app's own window is up so they don't slow it down.
+            tokio::time::sleep(std::time::Duration::from_secs(10)).await;
             let _ = recording::encoder::cached_available_encoders(&app).await;
             let _ = recording::resolve_encoder(&app, &config::EncoderChoice::Auto).await;
         });
