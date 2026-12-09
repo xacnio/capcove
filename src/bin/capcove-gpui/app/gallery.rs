@@ -243,7 +243,10 @@ impl CapcoveApp {
                     .child(kinds)
                     .child(star)
                     .child(tag_menu)
-                    .child(toolbar_button("tag-manage", "pencil", 13.)),
+                    .child(
+                        toolbar_button("tag-manage", "pencil", 13.)
+                            .on_click(cx.listener(|this, _, window, cx| this.open_tag_manage(window, cx))),
+                    ),
             )
             .child(
                 div()

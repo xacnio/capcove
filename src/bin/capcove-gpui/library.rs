@@ -36,10 +36,31 @@ pub struct RecordingFolder {
     pub game: Option<String>,
 }
 
+#[derive(Clone)]
 pub struct Tag {
     pub id: String,
     pub name: String,
     pub color: Option<u32>,
+}
+
+/// Writes `tags.json` in the recorder's format.
+pub fn save_tags(tags: &[Tag]) -> std::io::Result<()> {
+    let dirs = dirs().ok_or_else(|| std::io::Error::other("no config folder"))?;
+    let list: Vec<Value> = tags
+        .iter()
+        .map(|tag| {
+            serde_json::json!({
+                "id": tag.id,
+                "name": tag.name,
+                "color": tag.color.map(|rgb| format!("#{rgb:06x}")).unwrap_or_default(),
+            })
+        })
+        .collect();
+    std::fs::create_dir_all(&dirs.config)?;
+    let path = dirs.config.join("tags.json");
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::to_string_pretty(&list)?)?;
+    std::fs::rename(tmp, path)
 }
 
 impl VideoItem {

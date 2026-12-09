@@ -18,6 +18,7 @@ mod settings_shortcuts;
 mod settings_storage;
 mod settings_youtube;
 mod size_calculator;
+mod tag_manage;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -144,6 +145,7 @@ pub struct CapcoveApp {
     games_sync: Option<(usize, usize)>,
     games_sync_task: Task<()>,
     drive: settings_drive::DriveState,
+    tag_manage: Option<tag_manage::TagManage>,
     game_detail: Option<String>,
     game_detail_focus: FocusHandle,
     new_game: Option<game_detail::NewGame>,
@@ -227,6 +229,7 @@ impl CapcoveApp {
             games_sync: None,
             games_sync_task: Task::ready(()),
             drive: settings_drive::DriveState::new(cx),
+            tag_manage: None,
             game_detail: None,
             game_detail_focus: cx.focus_handle(),
             new_game: None,
@@ -357,5 +360,6 @@ impl Render for CapcoveApp {
             .children(self.size_calculator_overlay(window, cx))
             .children(self.quality_wizard_overlay(cx))
             .children(self.game_detail_overlay(cx))
+            .children(self.tag_manage_overlay(window, cx))
     }
 }
