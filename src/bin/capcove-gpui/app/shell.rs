@@ -24,6 +24,7 @@ impl Render for Shell {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         if !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            crate::splash::close();
             if let Some(launched) = crate::engine::LAUNCHED.get() {
                 log::info!("Window ready {:?} after launch", launched.elapsed());
             }
@@ -83,7 +84,10 @@ fn open(cx: &mut App) {
             app.update(cx, |app, cx| app.window_opened(cx));
             cx.activate(true);
         }
-        Err(e) => log::warn!("failed to open the window: {e}"),
+        Err(e) => {
+            crate::splash::close();
+            log::warn!("failed to open the window: {e}");
+        }
     }
 }
 

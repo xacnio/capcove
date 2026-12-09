@@ -13,11 +13,14 @@ pub static LAUNCHED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLo
 
 /// Starts the engine unless another instance owns it. A release build hands
 /// over to that instance and returns false; a debug build runs the UI alone.
-pub fn start() -> bool {
+pub fn start(splash: bool) -> bool {
     LAUNCHED.get_or_init(std::time::Instant::now);
     let alone = capcove_engine::win_util::acquire_single_instance_with(!cfg!(debug_assertions));
     if !alone {
         return cfg!(debug_assertions);
+    }
+    if splash {
+        crate::splash::show();
     }
     gpui::prepare_gpu();
     capcove_engine::logging::init();

@@ -32,6 +32,8 @@ mod settings;
 #[cfg(windows)]
 mod sound;
 #[cfg(windows)]
+mod splash;
+#[cfg(windows)]
 mod theme;
 #[cfg(windows)]
 mod thumbs;
@@ -42,10 +44,13 @@ mod updater;
 fn main() {
     use gpui::Application;
 
-    if !engine::start() {
+    // Started with Windows, or set not to open the gallery: stay in the tray.
+    let to_tray = std::env::args().any(|a| a == "--autostart")
+        || !settings::Settings::load().bool(&["start_with_gallery"], true);
+    if !engine::start(!to_tray) {
         return;
     }
-    Application::new().with_assets(assets::Assets).run(|cx| {
+    Application::new().with_assets(assets::Assets).run(move |cx| {
         cx.on_window_closed(|cx| {
             if cx.windows().is_empty() && !app::desktop_tray() {
                 cx.quit();
@@ -53,9 +58,7 @@ fn main() {
         })
         .detach();
         cx.on_app_quit(|_| async { engine::shutdown() }).detach();
-        // Started with Windows, or set not to open the gallery: stay in the tray.
-        let hidden = engine::handle().is_some()
-            && (std::env::args().any(|a| a == "--autostart") || !settings::Settings::load().bool(&["start_with_gallery"], true));
+        let hidden = engine::handle().is_some() && to_tray;
         app::start(!hidden, cx);
     });
 }
