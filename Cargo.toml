@@ -7,7 +7,7 @@ repository = "https://github.com/xacnio/capcove"
 publish = false
 
 [features]
-gpui-preview = ["dep:gpui", "dep:image", "dep:serde", "dep:serde_json", "dep:chrono"]
+gpui-preview = ["dep:gpui", "dep:image", "dep:serde", "dep:serde_json", "dep:chrono", "dep:ureq"]
 
 [target.'cfg(windows)'.dependencies]
 anyhow = "1"
@@ -16,6 +16,7 @@ image = { version = "0.25", default-features = false, features = ["png"], option
 serde = { version = "1", features = ["derive"], optional = true }
 serde_json = { version = "1", features = ["preserve_order"], optional = true }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"], optional = true }
+ureq = { version = "2", optional = true }
 windows = { version = "0.58", features = [
     "Win32_Media_MediaFoundation",
     "Win32_System_Com_StructuredStorage",

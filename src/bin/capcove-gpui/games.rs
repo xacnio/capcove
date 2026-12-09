@@ -49,6 +49,8 @@ struct DetectableApp {
     executables: Vec<Executable>,
     #[serde(default)]
     third_party_skus: Vec<Sku>,
+    #[serde(default)]
+    icon_hash: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -116,6 +118,56 @@ impl Catalog {
             .or_else(|| resource("games_catalog.json").and_then(|p| std::fs::read(p).ok()).and_then(|b| Self::parse(&b)))
             .unwrap_or_default()
     }
+}
+
+const CATALOG_URL: &str = "https://discord.com/api/v9/applications/detectable";
+
+/// Downloads the catalog, then every icon missing from the bundled pack and
+/// the catalog cache. Reports (done, total) icon progress; returns (games, icons).
+pub fn sync(progress: impl Fn(usize, usize) + Sync) -> Result<(usize, usize), String> {
+    let get = |url: &str| -> Option<Vec<u8>> {
+        let resp = ureq::get(url).timeout(std::time::Duration::from_secs(30)).call().ok()?;
+        let mut bytes = Vec::new();
+        resp.into_reader().take(64 << 20).read_to_end(&mut bytes).ok()?;
+        Some(bytes)
+    };
+    let bytes = get(CATALOG_URL).ok_or("Catalog download failed")?;
+    let apps: Vec<DetectableApp> = serde_json::from_slice(&bytes).map_err(|_| "Catalog response did not parse")?;
+    let games = Catalog::parse(&bytes).ok_or("Catalog response did not parse")?.by_exe.len();
+    let dir = config_dir().ok_or("No config folder")?;
+    let _ = std::fs::create_dir_all(dir.join("cache"));
+    let _ = std::fs::write(dir.join("cache").join("games_db.json"), &bytes);
+
+    let icons_dir = dir.join("icon_cache_catalog");
+    let _ = std::fs::create_dir_all(&icons_dir);
+    let mut seen = HashSet::new();
+    let missing: Vec<(PathBuf, String)> = apps
+        .iter()
+        .filter(|app| app.executables.iter().any(|e| !e.is_launcher && e.os.as_deref().is_none_or(|os| os == "win32")))
+        .filter_map(|app| Some((app.name.as_str(), app.id.as_deref()?, app.icon_hash.as_deref()?)))
+        .filter(|(name, _, _)| seen.insert(*name))
+        .map(|(name, id, hash)| {
+            (icons_dir.join(format!("{}.png", cache_key(name))), format!("https://cdn.discordapp.com/app-icons/{id}/{hash}.png?size=64"), name)
+        })
+        .filter(|(path, _, name)| !path.exists() && art(name, false).is_none())
+        .map(|(path, url, _)| (path, url))
+        .collect();
+
+    let total = missing.len();
+    let mut done = 0;
+    let mut downloaded = 0;
+    progress(0, total);
+    for chunk in missing.chunks(8) {
+        downloaded += std::thread::scope(|s| {
+            let get = &get;
+            let jobs: Vec<_> =
+                chunk.iter().map(|(path, url)| s.spawn(move || get(url).is_some_and(|b| std::fs::write(path, b).is_ok()))).collect();
+            jobs.into_iter().filter_map(|job| job.join().ok()).filter(|ok| *ok).count()
+        });
+        done += chunk.len();
+        progress(done, total);
+    }
+    Ok((games, downloaded))
 }
 
 #[derive(Clone)]

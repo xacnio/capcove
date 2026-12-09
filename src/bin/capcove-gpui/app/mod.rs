@@ -139,6 +139,9 @@ pub struct CapcoveApp {
     games_search: String,
     games_search_focus: FocusHandle,
     games_grid: bool,
+    /// Icon (done, total) while a catalog sync runs.
+    games_sync: Option<(usize, usize)>,
+    games_sync_task: Task<()>,
     game_detail: Option<String>,
     game_detail_focus: FocusHandle,
     new_game: Option<game_detail::NewGame>,
@@ -219,6 +222,8 @@ impl CapcoveApp {
             games_search: String::new(),
             games_search_focus: cx.focus_handle(),
             games_grid: false,
+            games_sync: None,
+            games_sync_task: Task::ready(()),
             game_detail: None,
             game_detail_focus: cx.focus_handle(),
             new_game: None,

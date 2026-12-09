@@ -1,7 +1,8 @@
 //! Settings → Games page.
 
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use gpui::{
     div, img, prelude::*, px, uniform_list, AnyElement, Context, Div, FontWeight, Image, ImageFormat, KeyDownEvent,
@@ -73,6 +74,89 @@ impl CapcoveApp {
             })
             .ok();
         });
+    }
+
+    fn sync_games(&mut self, cx: &mut Context<Self>) {
+        if self.games_sync.is_some() {
+            return;
+        }
+        self.games_sync = Some((0, 0));
+        // (icons done, icons total, finished)
+        let progress = Arc::new(Mutex::new((0, 0, false)));
+        self.games_sync_task = cx.spawn(async move |this, cx| {
+            let shared = progress.clone();
+            let job = cx.background_spawn(async move {
+                let result = games::sync(|done, total| *shared.lock().unwrap() = (done, total, false));
+                shared.lock().unwrap().2 = true;
+                result
+            });
+            loop {
+                cx.background_executor().timer(Duration::from_millis(200)).await;
+                let (done, total, finished) = *progress.lock().unwrap();
+                if finished {
+                    break;
+                }
+                let current = (done, total);
+                if this.update(cx, |this, cx| {
+                    this.games_sync = Some(current);
+                    cx.notify();
+                })
+                .is_err()
+                {
+                    return;
+                }
+            }
+            let result = job.await;
+            this.update(cx, |this, cx| {
+                this.games_sync = None;
+                match result {
+                    Ok(_) => {
+                        this.games = None;
+                        this.game_art.clear();
+                        this.load_games(cx);
+                    }
+                    Err(err) => this.settings_error = Some(SharedString::from(format!("Sync failed: {err}"))),
+                }
+                cx.notify();
+            })
+            .ok();
+        });
+    }
+
+    fn games_actions(&self, cx: &mut Context<Self>) -> AnyElement {
+        let label = match self.games_sync {
+            None => "Sync".to_owned(),
+            Some((_, 0)) => "Syncing…".to_owned(),
+            Some((done, total)) => format!("{done}/{total}"),
+        };
+        let busy = self.games_sync.is_some();
+        div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(self.add_game_button(cx))
+            .child(
+                div()
+                    .id("games-sync")
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .rounded(px(4.))
+                    .bg(c(STONE_800))
+                    .px(px(8.))
+                    .py(px(4.))
+                    .text_size(px(12.))
+                    .text_color(c(STONE_300))
+                    .when(busy, |s| s.opacity(0.6))
+                    .when(!busy, |s| s.cursor_pointer().hover(|s| s.bg(c(STONE_700))))
+                    .child(icon("sync", 13., STONE_300))
+                    .child(label)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.sync_games(cx);
+                        cx.notify();
+                    })),
+            )
+            .into_any_element()
     }
 
     /// Applies a preference change and rebuilds the rows from it.
@@ -482,6 +566,6 @@ impl CapcoveApp {
 
         let form = self.add_game_form(window, cx);
         let rows = form.into_iter().chain(my_games).chain([all_games]).collect();
-        vec![card_with(Some("Games"), Some(self.add_game_button(cx)), rows).into_any_element()]
+        vec![card_with(Some("Games"), Some(self.games_actions(cx)), rows).into_any_element()]
     }
 }
