@@ -40,42 +40,23 @@ mod updater;
 
 #[cfg(windows)]
 fn main() {
-    use gpui::{
-        point, px, size, AppContext, Application, Bounds, TitlebarOptions, WindowBounds,
-        WindowOptions,
-    };
+    use gpui::Application;
 
     if !engine::start() {
         return;
     }
     Application::new().with_assets(assets::Assets).run(|cx| {
         cx.on_window_closed(|cx| {
-            if cx.windows().is_empty() {
+            if cx.windows().is_empty() && !app::desktop_tray() {
                 cx.quit();
             }
         })
         .detach();
         cx.on_app_quit(|_| async { engine::shutdown() }).detach();
-        let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            titlebar: Some(TitlebarOptions {
-                title: Some("Capcove".into()),
-                appears_transparent: true,
-                traffic_light_position: Some(point(px(12.), px(12.))),
-            }),
-            window_min_size: Some(size(px(720.), px(480.))),
-            ..Default::default()
-        };
         // Started with Windows, or set not to open the gallery: stay in the tray.
         let hidden = engine::handle().is_some()
             && (std::env::args().any(|a| a == "--autostart") || !settings::Settings::load().bool(&["start_with_gallery"], true));
-        let options = WindowOptions { show: !hidden, focus: !hidden, ..options };
-        cx.open_window(options, |window, cx| cx.new(|cx| app::CapcoveApp::new(window, cx)))
-            .expect("open the Capcove window");
-        if !hidden {
-            cx.activate(true);
-        }
+        app::start(!hidden, cx);
     });
 }
 

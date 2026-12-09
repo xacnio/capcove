@@ -2000,6 +2000,12 @@ impl App {
         self.loading_assets.remove(&asset_id);
     }
 
+    /// Remove every asset from GPUI's cache
+    pub fn clear_assets(&mut self) {
+        self.loading_assets.clear();
+        self.loading_assets.shrink_to_fit();
+    }
+
     /// Asynchronously load an asset, if the asset hasn't finished loading this will return None.
     ///
     /// Note that the multiple calls to this method will only result in one `Asset::load` call at a

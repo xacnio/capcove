@@ -1,4 +1,4 @@
-//! Tray icon and menu, global shortcuts, and closing to the tray.
+//! Tray icon and menu and global shortcuts.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -48,7 +48,7 @@ pub struct Desktop {
 }
 
 /// Sets up the tray and shortcuts when this process runs the engine.
-pub fn init(window: &mut Window, cx: &mut Context<CapcoveApp>) -> Option<Desktop> {
+pub fn init(cx: &mut Context<CapcoveApp>) -> Option<Desktop> {
     let engine = crate::engine::handle()?;
     let (sender, receiver) = channel::<Command>();
     SENDER.with(|slot| *slot.borrow_mut() = Some(sender.clone()));
@@ -60,19 +60,13 @@ pub fn init(window: &mut Window, cx: &mut Context<CapcoveApp>) -> Option<Desktop
         }
     };
     match make_tray(sender, engine) {
-        Ok(tray) => {
-            TRAY.with(|slot| *slot.borrow_mut() = Some(tray));
-            window.on_window_should_close(cx, |window, _| {
-                hide(window);
-                false
-            });
-        }
+        Ok(tray) => TRAY.with(|slot| *slot.borrow_mut() = Some(tray)),
         Err(e) => log::warn!("tray icon unavailable: {e}"),
     }
-    cx.spawn_in(window, async move |this, cx| loop {
+    cx.spawn(async move |this, cx| loop {
         cx.background_executor().timer(Duration::from_millis(50)).await;
         while let Ok(command) = receiver.try_recv() {
-            if this.update_in(cx, |this, window, cx| this.run_desktop(command, window, cx)).is_err() {
+            if this.update(cx, |this, cx| this.run_desktop(command, cx)).is_err() {
                 return;
             }
         }
@@ -113,25 +107,25 @@ impl Desktop {
 }
 
 impl CapcoveApp {
-    fn run_desktop(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
+    fn run_desktop(&mut self, command: Command, cx: &mut Context<Self>) {
         let Some(engine) = crate::engine::handle() else { return };
         match command {
-            Command::Show => reveal(window, cx),
+            Command::Show => super::shell::show(cx),
             Command::Hotkey(id) => self.run_shortcut(&id, cx),
             Command::Play(name) => {
                 self.view = View::Gallery;
-                reveal(window, cx);
-                self.open_player(&name, window, cx);
+                self.pending_play = Some(name);
+                super::shell::show(cx);
             }
             Command::Pick(windows) => self.pick(windows, windows, cx),
             Command::Menu(id) => match id.as_str() {
                 "gallery" => {
                     self.view = View::Gallery;
-                    reveal(window, cx);
+                    super::shell::show(cx);
                 }
                 "settings" => {
                     self.view = View::Settings;
-                    reveal(window, cx);
+                    super::shell::show(cx);
                 }
                 "folder" => shortcuts::open_recordings_folder(engine),
                 "sync_now" => shortcuts::sync_now(engine),
@@ -355,15 +349,9 @@ pub(super) fn hwnd(window: &Window) -> Option<windows::Win32::Foundation::HWND> 
     }
 }
 
-/// Hides the window and its taskbar button; the app keeps running.
-pub fn hide(window: &mut Window) {
-    use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
-    match hwnd(window) {
-        Some(hwnd) => unsafe {
-            let _ = ShowWindow(hwnd, SW_HIDE);
-        },
-        None => window.minimize_window(),
-    }
+/// Whether the tray icon is up, so closing the window keeps the app running.
+pub fn has_tray() -> bool {
+    TRAY.with(|tray| tray.borrow().is_some())
 }
 
 pub fn reveal(window: &mut Window, cx: &mut gpui::App) {

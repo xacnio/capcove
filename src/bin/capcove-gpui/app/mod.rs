@@ -6,6 +6,7 @@ mod desktop;
 mod picker;
 mod recorder;
 mod session;
+mod shell;
 mod wheel;
 mod drive_sync;
 mod folder_edit;
@@ -34,6 +35,9 @@ mod tag_manage;
 mod update;
 mod whats_new;
 mod youtube_upload;
+
+pub use desktop::has_tray as desktop_tray;
+pub use shell::start;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -219,6 +223,8 @@ pub struct CapcoveApp {
     elevated: bool,
     flags: [Arc<Image>; 2],
     player: Option<gpui::Entity<player_view::PlayerView>>,
+    /// Opened once the window is up again.
+    pending_play: Option<String>,
     player_volume: f32,
     player_muted: bool,
     _load: Task<()>,
@@ -227,7 +233,7 @@ pub struct CapcoveApp {
 }
 
 impl CapcoveApp {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(cx: &mut Context<Self>) -> Self {
         Self {
             view: View::Gallery,
             library: None,
@@ -339,12 +345,36 @@ impl CapcoveApp {
             flags: [crate::assets::FLAG_GB, crate::assets::FLAG_TR]
                 .map(|bytes| Arc::new(Image::from_bytes(ImageFormat::Svg, bytes.to_vec()))),
             player: None,
+            pending_play: None,
             player_volume: 1.,
             player_muted: false,
             _load: Self::load(cx),
             _engine_events: Self::listen_engine(cx),
-            desktop: desktop::init(window, cx),
+            desktop: desktop::init(cx),
         }
+    }
+
+    /// Reloads what the closed window let go of.
+    fn window_opened(&mut self, cx: &mut Context<Self>) {
+        self._load = Self::load(cx);
+    }
+
+    /// Drops what only the window needs; the tray keeps the library.
+    fn window_closed(&mut self) {
+        self.player = None;
+        self.probed = HashMap::new();
+        self.game_art = HashMap::new();
+        self.games = None;
+        self.game_detail = None;
+        self.new_game = None;
+        self.size_calc = None;
+        self.wizard = None;
+        self.youtube_upload = None;
+        self.advanced_export = None;
+        self.whats_new = None;
+        self.legal_doc = None;
+        self.menu = None;
+        self.card_menu = None;
     }
 
     /// Reloads the gallery when the engine saves or removes recordings and
@@ -429,7 +459,7 @@ impl CapcoveApp {
                 break;
             }
             if show {
-                let _ = cx.update(|cx| cx.activate(true));
+                let _ = cx.update(shell::show);
             }
         }))
     }
@@ -468,11 +498,14 @@ impl CapcoveApp {
                     }
                 }
                 cx.notify();
+                if !shell::is_open() {
+                    return None;
+                }
                 let drive = crate::drive::account().map(|_| (this.drive_client(), this.drive_folder_name()));
                 this.drive_connected = drive.is_some();
-                (pending, youtube_thumbs, drive)
+                Some((pending, youtube_thumbs, drive))
             });
-            let Ok((pending, youtube_thumbs, drive)) = pending else { return };
+            let Ok(Some((pending, youtube_thumbs, drive))) = pending else { return };
             if let Some((client, folder)) = drive {
                 let listed = cx.background_spawn({
                     let client = client.clone();
@@ -567,6 +600,9 @@ pub(crate) fn icon(name: &str, size: f32, color: u32) -> Svg {
 
 impl Render for CapcoveApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(name) = self.pending_play.take() {
+            self.open_player(&name, window, cx);
+        }
         if let Some(player) = self.player.clone().filter(|p| p.read(cx).fullscreen) {
             return div().relative().size_full().bg(c(BLACK)).child(player).children(self.advanced_export_overlay(cx));
         }
