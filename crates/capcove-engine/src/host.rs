@@ -57,6 +57,8 @@ pub struct Paths {
     pub cache: PathBuf,
     pub log: PathBuf,
     pub resources: PathBuf,
+    /// Debug runs with `CAPCOVE_ISOLATED` set never touch the stored Google sign-in.
+    pub isolated: bool,
 }
 
 impl Paths {
@@ -70,6 +72,7 @@ impl Paths {
             cache: local.join(crate::IDENTIFIER),
             log: local.join(crate::IDENTIFIER).join("logs"),
             resources: exe_dir,
+            isolated: cfg!(debug_assertions) && std::env::var_os("CAPCOVE_ISOLATED").is_some(),
         }
     }
 }
@@ -101,6 +104,10 @@ impl AppHandle {
 
     pub fn app_handle(&self) -> &AppHandle {
         self
+    }
+
+    pub fn paths(&self) -> &Paths {
+        &self.0.paths
     }
 
     /// Runs `f` on the thread that owns the engine's own windows (toasts,
@@ -438,6 +445,8 @@ pub mod process {
             let mut cmd = self.std();
             cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
             let mut child = cmd.spawn()?;
+            #[cfg(windows)]
+            kill_with_parent(&child);
             let stdin = child.stdin.take();
             let stdout = child.stdout.take();
             let stderr = child.stderr.take();
@@ -471,6 +480,38 @@ pub mod process {
             });
 
             Ok((rx, CommandChild { child, stdin: Mutex::new(stdin), pid }))
+        }
+    }
+
+    /// Children join a job that closes with this process, so an abrupt exit
+    /// never leaves an encoder running.
+    #[cfg(windows)]
+    fn kill_with_parent(child: &std::process::Child) {
+        use std::os::windows::io::AsRawHandle;
+        use std::sync::OnceLock;
+        use windows::Win32::Foundation::HANDLE;
+        use windows::Win32::System::JobObjects::{
+            AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        };
+        static JOB: OnceLock<Option<isize>> = OnceLock::new();
+        let job = JOB.get_or_init(|| unsafe {
+            let job = CreateJobObjectW(None, None).ok()?;
+            let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                &info as *const _ as *const core::ffi::c_void,
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            )
+            .ok()?;
+            Some(job.0 as isize)
+        });
+        if let Some(job) = job {
+            unsafe {
+                let _ = AssignProcessToJobObject(HANDLE(*job as *mut _), HANDLE(child.as_raw_handle()));
+            }
         }
     }
 

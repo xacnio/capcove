@@ -213,6 +213,7 @@ pub struct CapcoveApp {
     player_volume: f32,
     player_muted: bool,
     _load: Task<()>,
+    _engine_events: Option<Task<()>>,
 }
 
 impl CapcoveApp {
@@ -327,7 +328,40 @@ impl CapcoveApp {
             player_volume: 1.,
             player_muted: false,
             _load: Self::load(cx),
+            _engine_events: Self::listen_engine(cx),
         }
+    }
+
+    /// Reloads the gallery when the engine saves or removes recordings and
+    /// brings the window up when another launch asks for it.
+    fn listen_engine(cx: &mut Context<Self>) -> Option<Task<()>> {
+        let events = crate::engine::events()?;
+        Some(cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(std::time::Duration::from_millis(200)).await;
+            let (mut reload, mut show) = (false, false);
+            while let Ok(event) = events.try_recv() {
+                match event.name.as_str() {
+                    "video-saved" | "library-changed" => reload = true,
+                    "show-main" => show = true,
+                    _ => {}
+                }
+            }
+            if !reload && !show {
+                continue;
+            }
+            let alive = this.update(cx, |this, cx| {
+                if reload {
+                    this._load = Self::load(cx);
+                }
+                cx.notify();
+            });
+            if alive.is_err() {
+                break;
+            }
+            if show {
+                let _ = cx.update(|cx| cx.activate(true));
+            }
+        }))
     }
 
     fn load(cx: &mut Context<Self>) -> Task<()> {

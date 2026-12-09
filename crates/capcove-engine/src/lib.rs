@@ -61,6 +61,13 @@ pub fn start(paths: host::Paths) -> AppHandle {
     let config_dir = app.path().app_config_dir().expect("config dir");
     let store = Arc::new(config::ConfigStore::load(config_dir.clone()));
     app.manage(store.clone());
+    #[cfg(debug_assertions)]
+    let drive = Arc::new(if app.paths().isolated {
+        drive::DriveClient::new_isolated(config_dir.clone())
+    } else {
+        drive::DriveClient::new(config_dir.clone())
+    });
+    #[cfg(not(debug_assertions))]
     let drive = Arc::new(drive::DriveClient::new(config_dir.clone()));
     app.manage(drive.clone());
     app.manage(Arc::new(sync::SyncState::load(config_dir.clone())));
@@ -116,4 +123,16 @@ pub fn start(paths: host::Paths) -> AppHandle {
     recording::game_detect::spawn_detection_loop(&app);
     recording::audio_capture::spawn_session_watcher();
     app
+}
+
+/// Finishes an active recording so its file is complete; call before exit.
+/// Encoders still running afterwards end with the process.
+pub fn shutdown(app: &AppHandle) {
+    use host::Manager;
+    use std::sync::Arc;
+    if app.state::<Arc<recording::RecordingManager>>().is_recording() {
+        if let Err(e) = recording::stop_recording(app) {
+            log::warn!("stopping the recording on exit failed: {e}");
+        }
+    }
 }

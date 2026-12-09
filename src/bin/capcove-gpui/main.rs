@@ -12,6 +12,8 @@ mod clip_export;
 mod drive;
 mod encoders;
 #[cfg(windows)]
+mod engine;
+#[cfg(windows)]
 mod format;
 #[cfg(windows)]
 mod games;
@@ -41,6 +43,9 @@ fn main() {
         WindowOptions,
     };
 
+    if !engine::start() {
+        return;
+    }
     Application::new().with_assets(assets::Assets).run(|cx| {
         cx.on_window_closed(|cx| {
             if cx.windows().is_empty() {
@@ -48,6 +53,7 @@ fn main() {
             }
         })
         .detach();
+        cx.on_app_quit(|_| async { engine::shutdown() }).detach();
         let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),

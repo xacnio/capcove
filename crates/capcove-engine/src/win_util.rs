@@ -523,6 +523,12 @@ const SINGLE_INSTANCE_PORT: u16 = 58312;
 /// to open its gallery window and returns `false`.
 #[cfg(windows)]
 pub fn acquire_single_instance() -> bool {
+    acquire_single_instance_with(true)
+}
+
+/// `notify` asks a running instance to show its window.
+#[cfg(windows)]
+pub fn acquire_single_instance_with(notify: bool) -> bool {
     use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
     use windows::Win32::System::Threading::CreateMutexW;
 
@@ -532,7 +538,9 @@ pub fn acquire_single_instance() -> bool {
         return true; // couldn't create the mutex — don't block startup over it
     };
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
-        notify_running_instance();
+        if notify {
+            notify_running_instance();
+        }
         return false;
     }
     // Never closed — the mutex stays held for the lifetime of this process;
