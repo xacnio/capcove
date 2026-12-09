@@ -994,9 +994,9 @@ pub async fn confirm_pending_clip(app: &AppHandle) -> Result<PathBuf, String> {
         // silently drop all but one audio track.
         "-map".into(), "0".into(), "-c".into(), "copy".into(),
     ];
-    push_segment_audio_bsf(&mut args, &entries);
+    let from_ts = push_segment_audio_bsf(&mut args, &entries);
     push_audio_title_metadata(&mut args, &read_audio_track_titles(&staging));
-    if let Some(flags) = container.movflags() {
+    if let Some(flags) = clip_movflags(&container, from_ts) {
         args.push("-movflags".into());
         args.push(flags.into());
     }
@@ -1038,8 +1038,9 @@ pub fn discard_pending_clip(app: &AppHandle) -> Result<(), String> {
 /// MPEG-TS (`.ts`) — TS carries AAC as ADTS, which must be stripped to raw
 /// access units for an MP4/MKV target. Fragmented-MP4 (`.mp4`) segments store
 /// raw AAC already and must NOT get the filter (it would error). A session's
-/// segments share one container, so the first file decides.
-fn push_segment_audio_bsf(args: &mut Vec<String>, segments: &[PathBuf]) {
+/// segments share one container, so the first file decides. Returns whether
+/// the segments are MPEG-TS.
+fn push_segment_audio_bsf(args: &mut Vec<String>, segments: &[PathBuf]) -> bool {
     let is_ts = segments
         .first()
         .and_then(|p| p.extension())
@@ -1048,6 +1049,19 @@ fn push_segment_audio_bsf(args: &mut Vec<String>, segments: &[PathBuf]) {
     if is_ts {
         args.push("-bsf:a".into());
         args.push("aac_adtstoasc".into());
+    }
+    is_ts
+}
+
+/// Output flags for a clip joined from segments. A fragmented MP4 writes its
+/// header before `aac_adtstoasc` has produced the AAC config, which leaves
+/// the audio without one, so clips from MPEG-TS segments are written as
+/// plain files. A clip is complete when written, so nothing is lost.
+fn clip_movflags(container: &crate::config::VideoContainer, from_ts: bool) -> Option<&'static str> {
+    use crate::config::VideoContainer;
+    match container {
+        VideoContainer::Mp4Fragmented | VideoContainer::MovFragmented if from_ts => Some("+faststart"),
+        other => other.movflags(),
     }
 }
 
@@ -1360,9 +1374,9 @@ pub fn save_replay(app: &AppHandle) -> Result<PathBuf, String> {
             // silently drop all but one audio track.
             "-map".into(), "0".into(), "-c".into(), "copy".into(),
         ];
-        push_segment_audio_bsf(&mut disk_args, &chosen);
+        let from_ts = push_segment_audio_bsf(&mut disk_args, &chosen);
         push_audio_title_metadata(&mut disk_args, &read_audio_track_titles(&segment_dir));
-        if let Some(flags) = container.movflags() {
+        if let Some(flags) = clip_movflags(&container, from_ts) {
             disk_args.push("-movflags".into());
             disk_args.push(flags.into());
         }
@@ -1504,9 +1518,9 @@ pub async fn recover_replay_buffer_crash(app: &AppHandle) -> Result<PathBuf, Str
         // silently drop all but one audio track.
         "-map".into(), "0".into(), "-c".into(), "copy".into(),
     ];
-    push_segment_audio_bsf(&mut args, &entries);
+    let from_ts = push_segment_audio_bsf(&mut args, &entries);
     push_audio_title_metadata(&mut args, &read_audio_track_titles(&staging));
-    if let Some(flags) = container.movflags() {
+    if let Some(flags) = clip_movflags(&container, from_ts) {
         args.push("-movflags".into());
         args.push(flags.into());
     }
