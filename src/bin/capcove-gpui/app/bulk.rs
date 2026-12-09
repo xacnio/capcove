@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui::{anchored, deferred, div, prelude::*, px, AnyElement, Context, FontWeight, Pixels, Point, SharedString};
+use gpui::{anchored, deferred, div, prelude::*, px, AnyElement, Context, FontWeight, Pixels, Point};
 use serde_json::{Map, Value};
 
 use super::{icon, CapcoveApp};
@@ -12,8 +12,16 @@ pub(super) struct BulkMenu {
     pub position: Point<Pixels>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum DeleteTarget {
+    Local,
+    Drive,
+    Both,
+}
+
 pub(super) struct ConfirmDelete {
     names: Vec<String>,
+    target: DeleteTarget,
 }
 
 fn config_dir() -> Option<PathBuf> {
@@ -76,7 +84,7 @@ fn delete_local(root: &Path, names: &[String], recycle_bin: bool) -> usize {
                 if let Some(entry) = entry.as_object_mut() {
                     entry.insert("kind".into(), "youtube_only".into());
                 }
-            } else if !uploaded.contains_key(name) {
+            } else if !uploaded.contains_key(&crate::drive::sanitize_filename(name)) && !uploaded.contains_key(name) {
                 meta.remove(name);
             }
         }
@@ -93,10 +101,14 @@ impl CapcoveApp {
     }
 
     pub(super) fn confirm_delete(&mut self, names: Vec<String>, cx: &mut Context<Self>) {
+        self.confirm_delete_from(names, DeleteTarget::Local, cx);
+    }
+
+    pub(super) fn confirm_delete_from(&mut self, names: Vec<String>, target: DeleteTarget, cx: &mut Context<Self>) {
         self.bulk_menu = None;
         self.card_menu = None;
         if !names.is_empty() {
-            self.confirm_delete = Some(ConfirmDelete { names });
+            self.confirm_delete = Some(ConfirmDelete { names, target });
         }
         cx.notify();
     }
@@ -114,7 +126,7 @@ impl CapcoveApp {
 
     /// Deletes without asking; used where the item has no local file to lose.
     pub(super) fn delete_now(&mut self, names: Vec<String>, cx: &mut Context<Self>) {
-        self.confirm_delete = Some(ConfirmDelete { names });
+        self.confirm_delete = Some(ConfirmDelete { names, target: DeleteTarget::Local });
         self.run_delete(cx);
     }
 
@@ -126,15 +138,40 @@ impl CapcoveApp {
             self.selected.remove(name);
         }
         self.deleting = confirm.names.iter().cloned().collect();
+        let target = confirm.target;
+        let remote = if target == DeleteTarget::Local { Vec::new() } else { self.drive_delete_jobs(&confirm.names) };
+        let client = self.drive_client();
+        let removed_ids: Vec<String> = remote.iter().map(|(_, id)| id.clone()).collect();
         cx.notify();
         self._load = cx.spawn(async move |this, cx| {
             let names = confirm.names;
-            let failed = cx.background_spawn(async move { delete_local(&root, &names, recycle_bin) }).await;
+            let (failed, drive_error) = cx
+                .background_spawn(async move {
+                    let mut drive_error = None;
+                    for (name, id) in &remote {
+                        if let Err(err) = crate::drive::delete_file(&client, id, name) {
+                            drive_error = Some(err);
+                        }
+                    }
+                    // Drive-only cards keep their metadata only while a copy exists somewhere.
+                    let local: Vec<String> = match target {
+                        DeleteTarget::Drive => names.into_iter().filter(|name| !root.join(name).exists()).collect(),
+                        _ => names,
+                    };
+                    (delete_local(&root, &local, recycle_bin), drive_error)
+                })
+                .await;
             let _ = this.update(cx, |this, cx| {
                 this.deleting.clear();
-                this.settings_error = (failed > 0).then(|| {
-                    SharedString::from(format!("{failed} file{} could not be deleted", if failed == 1 { "" } else { "s" }))
-                });
+                this.removed_drive_ids.extend(removed_ids);
+                if failed > 0 {
+                    this.show_toast(
+                        format!("{failed} file{} could not be deleted", if failed == 1 { "" } else { "s" }),
+                        cx,
+                    );
+                } else if let Some(err) = drive_error {
+                    this.show_toast(err, cx);
+                }
                 this._load = Self::load(cx);
                 cx.notify();
             });
@@ -283,12 +320,17 @@ impl CapcoveApp {
 
     pub(super) fn confirm_delete_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let confirm = self.confirm_delete.as_ref()?;
+        let place = match confirm.target {
+            DeleteTarget::Local => "local",
+            DeleteTarget::Drive => "Drive",
+            DeleteTarget::Both => "local and Drive",
+        };
         let message = match confirm.names.as_slice() {
             [name] => {
                 let file = name.rsplit('/').next().unwrap_or(name);
-                format!("\"{file}\" will be deleted from local. Are you sure?")
+                format!("\"{file}\" will be deleted from {place}. Are you sure?")
             }
-            names => format!("{} items will be deleted from local. Are you sure?", names.len()),
+            names => format!("{} items will be deleted from {place}. Are you sure?", names.len()),
         };
         let close = || {
             cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _: &mut gpui::Window, cx: &mut Context<Self>| {

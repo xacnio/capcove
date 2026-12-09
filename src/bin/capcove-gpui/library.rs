@@ -123,7 +123,7 @@ impl VideoItem {
 }
 
 fn drive_thumb_path(id: &str) -> Option<PathBuf> {
-    Some(dirs()?.cache.join("drive_thumbs").join(format!("{id}.jpg")))
+    Some(dirs()?.cache.join("drive_video_thumbs").join(format!("{id}.jpg")))
 }
 
 /// Caches Drive's preview image for a Drive-only card.

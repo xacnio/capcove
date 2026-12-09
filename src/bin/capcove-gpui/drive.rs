@@ -168,7 +168,13 @@ impl Client {
 
 fn error_text(err: ureq::Error) -> String {
     match err {
-        ureq::Error::Status(code, resp) => format!("{code}: {}", resp.into_string().unwrap_or_default()),
+        ureq::Error::Status(code, resp) => {
+            let body = resp.into_string().unwrap_or_default();
+            let message = serde_json::from_str::<Value>(&body)
+                .ok()
+                .and_then(|v| v["error"]["message"].as_str().or(v["error_description"].as_str()).map(str::to_owned));
+            format!("{code}: {}", message.unwrap_or(body))
+        }
         other => other.to_string(),
     }
 }
@@ -654,6 +660,176 @@ pub fn list_files(client: &Client, folder_name: &str) -> Result<Vec<DriveFile>> 
         }
     }
     Ok(out)
+}
+
+const UPLOAD_API: &str = "https://www.googleapis.com/upload/drive/v3";
+
+fn uploaded_path() -> Option<PathBuf> {
+    Some(config_dir()?.join("uploaded.json"))
+}
+
+/// Updates `uploaded.json`, the recorder's record of relative name -> Drive id.
+fn edit_uploaded(change: impl FnOnce(&mut serde_json::Map<String, Value>)) -> Result<()> {
+    let path = uploaded_path().ok_or("no config folder")?;
+    let mut map = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
+    change(&mut map);
+    let tmp = path.with_extension("json.tmp");
+    let text = serde_json::to_string_pretty(&map).map_err(|err| err.to_string())?;
+    std::fs::write(&tmp, text).map_err(|err| err.to_string())?;
+    std::fs::rename(tmp, path).map_err(|err| err.to_string())
+}
+
+pub fn record_upload(rel: &str, id: &str) -> Result<()> {
+    edit_uploaded(|map| {
+        map.insert(sanitize_filename(rel), Value::from(id));
+    })
+}
+
+fn forget_upload(rel: &str) -> Result<()> {
+    edit_uploaded(|map| {
+        map.remove(&sanitize_filename(rel));
+        map.remove(rel);
+    })
+}
+
+/// Id of a non-trashed item called `name`, under `parent` when given.
+fn find_item(token: &str, parent: Option<&str>, name: &str, folder: bool) -> Result<Option<String>> {
+    let mut query = format!("name='{}' and trashed=false", name.replace('\\', "\\\\").replace('\'', "\\'"));
+    if let Some(parent) = parent {
+        query.push_str(&format!(" and '{parent}' in parents"));
+    }
+    if folder {
+        query.push_str(&format!(" and mimeType='{FOLDER_MIME}'"));
+    }
+    let list = get(&format!("{API}/files"), token, &[("q", &query), ("fields", "files(id)")])?;
+    Ok(list["files"][0]["id"].as_str().map(str::to_owned))
+}
+
+fn ensure_folder(token: &str, parent: Option<&str>, name: &str) -> Result<String> {
+    if let Some(id) = find_item(token, parent, name, true)? {
+        return Ok(id);
+    }
+    let mut body = serde_json::json!({ "name": name, "mimeType": FOLDER_MIME });
+    if let Some(parent) = parent {
+        body["parents"] = serde_json::json!([parent]);
+    }
+    let resp = ureq::post(&format!("{API}/files"))
+        .timeout(Duration::from_secs(20))
+        .set("Authorization", &format!("Bearer {token}"))
+        .set("Content-Type", "application/json; charset=UTF-8")
+        .send_string(&body.to_string())
+        .map_err(|err| format!("Could not create the Drive folder: {}", error_text(err)))?;
+    json(resp)?["id"].as_str().map(str::to_owned).ok_or_else(|| "Drive did not return a folder id".into())
+}
+
+fn mime_of(path: &std::path::Path) -> &'static str {
+    match path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref() {
+        Some("mkv") => "video/x-matroska",
+        Some("mov") => "video/quicktime",
+        _ => "video/mp4",
+    }
+}
+
+/// Uploads a local recording into the mirrored Drive folder and records it.
+pub fn upload_file(
+    client: &Client,
+    folder_name: &str,
+    rel: &str,
+    path: &std::path::Path,
+    report: impl Fn(u64, u64),
+) -> Result<String> {
+    let token = access_token(client, MAIN_SLOT)?;
+    let mut segments: Vec<&str> = rel.split('/').collect();
+    let file_name = sanitize_filename(segments.pop().unwrap_or(rel));
+    let mut parent = ensure_folder(&token, None, folder_name)?;
+    for segment in segments {
+        parent = ensure_folder(&token, Some(&parent), &sanitize_filename(segment))?;
+    }
+    if let Some(id) = find_item(&token, Some(&parent), &file_name, false)? {
+        record_upload(rel, &id)?;
+        return Ok(id);
+    }
+
+    let file_meta = std::fs::metadata(path).map_err(|err| err.to_string())?;
+    let total = file_meta.len();
+    let mut meta = serde_json::json!({ "name": file_name, "parents": [parent] });
+    if let Some(modified) = file_meta.modified().ok().map(chrono::DateTime::<chrono::Utc>::from) {
+        meta["modifiedTime"] = Value::from(modified.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+    }
+    let mime = mime_of(path);
+    let init = ureq::post(&format!("{UPLOAD_API}/files"))
+        .timeout(Duration::from_secs(30))
+        .query("uploadType", "resumable")
+        .query("fields", "id")
+        .set("Authorization", &format!("Bearer {token}"))
+        .set("X-Upload-Content-Type", mime)
+        .set("X-Upload-Content-Length", &total.to_string())
+        .set("Content-Type", "application/json; charset=UTF-8")
+        .send_string(&meta.to_string())
+        .map_err(|err| format!("Failed to start the upload: {}", error_text(err)))?;
+    let location = init.header("location").ok_or("Drive did not return an upload URL")?.to_owned();
+    let file = std::fs::File::open(path).map_err(|err| err.to_string())?;
+    let body = Progress { inner: std::io::BufReader::with_capacity(256 << 10, file), sent: 0, total, report };
+    let agent = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(30)).build();
+    let sent = agent
+        .put(&location)
+        .set("Content-Type", mime)
+        .set("Content-Length", &total.to_string())
+        .send(body);
+    let id = match sent {
+        Ok(resp) => json(resp)?["id"].as_str().map(str::to_owned).ok_or("Drive did not return a file id")?,
+        // The upload may have finished even though the response was lost.
+        Err(err) => match find_item(&token, Some(&parent), &file_name, false).ok().flatten() {
+            Some(id) => id,
+            None => return Err(format!("Upload failed: {}", error_text(err))),
+        },
+    };
+    record_upload(rel, &id)?;
+    Ok(id)
+}
+
+/// Deletes a Drive file and forgets its record. A file already gone counts as deleted.
+pub fn delete_file(client: &Client, id: &str, rel: &str) -> Result<()> {
+    let token = access_token(client, MAIN_SLOT)?;
+    match ureq::delete(&format!("{API}/files/{id}"))
+        .timeout(Duration::from_secs(20))
+        .set("Authorization", &format!("Bearer {token}"))
+        .call()
+    {
+        Ok(_) | Err(ureq::Error::Status(404, _)) => {}
+        Err(err) => return Err(format!("Could not delete from Drive: {}", error_text(err))),
+    }
+    forget_upload(rel)
+}
+
+/// Streams a Drive file to `dest`; a partial file is removed on failure.
+pub fn download_file(client: &Client, id: &str, dest: &std::path::Path, report: impl Fn(u64, u64)) -> Result<()> {
+    let token = access_token(client, MAIN_SLOT)?;
+    let agent = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(30)).build();
+    let resp = agent
+        .get(&format!("{API}/files/{id}"))
+        .query("alt", "media")
+        .set("Authorization", &format!("Bearer {token}"))
+        .call()
+        .map_err(|err| format!("Download failed: {}", error_text(err)))?;
+    let total = resp.header("content-length").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
+    }
+    let result = (|| {
+        let mut file = std::fs::File::create(dest)?;
+        let mut reader = Progress { inner: resp.into_reader(), sent: 0, total, report };
+        std::io::copy(&mut reader, &mut file)?;
+        file.flush()
+    })();
+    if let Err(err) = result {
+        let _ = std::fs::remove_file(dest);
+        return Err(format!("Download failed: {err}"));
+    }
+    Ok(())
 }
 
 /// Drive's own preview image for a file, when it has made one.

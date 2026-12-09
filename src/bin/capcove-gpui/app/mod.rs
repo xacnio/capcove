@@ -2,6 +2,7 @@ mod advanced_export;
 mod bulk;
 mod card_menu;
 mod chrome;
+mod drive_sync;
 mod folder_edit;
 mod folders;
 mod gallery;
@@ -173,6 +174,11 @@ pub struct CapcoveApp {
     confirm_delete: Option<bulk::ConfirmDelete>,
     /// Items whose files are being deleted.
     deleting: HashSet<String>,
+    transfers: HashMap<String, drive_sync::Transfer>,
+    /// Deleted from Drive this session; the listing can lag behind.
+    removed_drive_ids: HashSet<String>,
+    drive_connected: bool,
+    toast: Option<(SharedString, Instant)>,
     storage_summary_checked: bool,
     game_detail: Option<String>,
     game_detail_focus: FocusHandle,
@@ -276,6 +282,10 @@ impl CapcoveApp {
             update_task: Task::ready(()),
             confirm_delete: None,
             deleting: HashSet::new(),
+            transfers: HashMap::new(),
+            removed_drive_ids: HashSet::new(),
+            drive_connected: false,
+            toast: None,
             storage_summary_checked: false,
             game_detail: None,
             game_detail_focus: cx.focus_handle(),
@@ -336,9 +346,8 @@ impl CapcoveApp {
                     }
                 }
                 cx.notify();
-                let drive = crate::drive::account().map(|_| {
-                    (this.drive_client(), this.str_at(&[], "drive_folder_name").unwrap_or_else(|| "Capcove".into()))
-                });
+                let drive = crate::drive::account().map(|_| (this.drive_client(), this.drive_folder_name()));
+                this.drive_connected = drive.is_some();
                 (pending, youtube_thumbs, drive)
             });
             let Ok((pending, youtube_thumbs, drive)) = pending else { return };
@@ -350,7 +359,8 @@ impl CapcoveApp {
                 .await;
                 let thumbs = this.update(cx, |this, cx| {
                     let library = this.library.as_mut()?;
-                    let files = listed.ok()?;
+                    let mut files = listed.ok()?;
+                    files.retain(|file| !this.removed_drive_ids.contains(&file.id));
                     let added = library::drive_only_items(library, files);
                     let thumbs: Vec<String> =
                         added.iter().filter(|item| item.thumb.is_none()).filter_map(|item| item.drive_id.clone()).collect();
@@ -493,5 +503,6 @@ impl Render for CapcoveApp {
             .children(self.whats_new_overlay(cx))
             .children(self.legal_doc_overlay(cx))
             .children(self.storage_summary_overlay(cx))
+            .children(self.toast_overlay())
     }
 }

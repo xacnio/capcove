@@ -12,6 +12,7 @@ use super::menus::MenuItem;
 use super::options::{Group, Sort};
 use super::{icon, CapcoveApp, Menu, View, ViewMode};
 use crate::format;
+use super::drive_sync::Direction;
 use crate::library::{Hosted, Kind, VideoItem};
 use crate::theme::*;
 
@@ -450,6 +451,7 @@ impl CapcoveApp {
         let probed_image = probed.and_then(|p| p.image.clone());
         let name = item.name.clone();
         let drive_only = item.hosted == Some(Hosted::Drive);
+        let transfer = self.transfers.get(&item.name).map(|t| (t.direction, t.fraction()));
 
         let thumb = div()
             .relative()
@@ -484,7 +486,39 @@ impl CapcoveApp {
                             }),
                     ),
             )
-            .when(item.hosted.is_none() && item.drive_id.is_some(), |s| {
+            .when_some(transfer, |s, (direction, fraction)| {
+                let tint = if direction == Direction::Upload { ACCENT_400 } else { EMERALD_400 };
+                s.child(
+                    div()
+                        .absolute()
+                        .left(px(8.))
+                        .bottom(px(8.))
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .rounded(px(4.))
+                        .bg(a(BLACK, 0.75))
+                        .px(px(6.))
+                        .py(px(4.))
+                        .text_size(px(10.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(c(tint))
+                        .child(icon(if direction == Direction::Upload { "cloud-upload" } else { "download" }, 11., tint))
+                        .when_some(fraction, |s, f| s.child(format!("{}%", (f * 100.).round() as u32))),
+                )
+                .child(
+                    div().absolute().left_0().right_0().bottom_0().h(px(4.)).bg(a(BLACK, 0.4)).child(
+                        div()
+                            .h_full()
+                            .bg(c(tint))
+                            .map(|s| match fraction {
+                                Some(f) => s.w(gpui::relative(f)),
+                                None => s.w_full().opacity(0.5),
+                            }),
+                    ),
+                )
+            })
+            .when(transfer.is_none() && item.hosted.is_none() && item.drive_id.is_some(), |s| {
                 s.child(
                     div()
                         .absolute()

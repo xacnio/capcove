@@ -5,6 +5,7 @@ use gpui::{
     KeyDownEvent, ObjectFit, Pixels, Point, SharedString, Window,
 };
 
+use super::bulk::DeleteTarget;
 use super::folders::Location;
 use super::{icon, CapcoveApp, View};
 use crate::format;
@@ -30,6 +31,9 @@ enum Action {
     Tags,
     UploadYoutube,
     RemoveFromList,
+    UploadDrive,
+    DownloadDrive,
+    DeleteFrom(DeleteTarget),
 }
 
 impl CapcoveApp {
@@ -73,10 +77,18 @@ impl CapcoveApp {
             )));
             entries.push(None);
         }
+        let busy = self.transfers.contains_key(&item.name);
+        if drive_only && !busy {
+            entries.push(Some(("download", "Download to device", ACCENT_300, Action::DownloadDrive)));
+        }
+        if !hosted && item.drive_id.is_none() && self.drive_connected && !busy {
+            entries.push(Some(("cloud-upload", "Upload to Drive", STONE_200, Action::UploadDrive)));
+        }
         if let Some(url) = item.drive_url() {
-            let color = if drive_only { ACCENT_300 } else { STONE_200 };
-            entries.push(Some(("external", "Open in Drive", color, Action::OpenUrl(url.clone()))));
+            entries.push(Some(("external", "Open in Drive", STONE_200, Action::OpenUrl(url.clone()))));
             entries.push(Some(("link", "Copy Drive link", STONE_200, Action::Copy(url))));
+        }
+        if matches!(entries.last(), Some(Some(_))) {
             entries.push(None);
         }
         if item.on_youtube_only() {
@@ -92,7 +104,16 @@ impl CapcoveApp {
                 entries.push(Some(("folders", "Show in Folder View", STONE_200, Action::ShowInFolderView)));
             }
             entries.push(None);
-            entries.push(Some(("delete-outline", "Delete local copy", RED_400, Action::Delete)));
+            entries.push(Some(("hard-drive", "Delete local copy", RED_400, Action::Delete)));
+            if item.drive_id.is_some() && !busy {
+                entries.push(Some(("cloud", "Remove Drive backup", RED_400, Action::DeleteFrom(DeleteTarget::Drive))));
+                entries.push(None);
+                entries.push(Some(("delete-outline", "Delete everywhere", RED_400, Action::DeleteFrom(DeleteTarget::Both))));
+            }
+        }
+        if drive_only && !busy {
+            entries.push(None);
+            entries.push(Some(("delete-outline", "Delete from Drive", RED_400, Action::DeleteFrom(DeleteTarget::Drive))));
         }
 
         let tags_top = 6.
@@ -195,6 +216,9 @@ impl CapcoveApp {
             Action::RemoveFromList => self.delete_now(vec![name.to_owned()], cx),
             Action::Tags => {}
             Action::UploadYoutube => self.open_youtube_upload(name, window, cx),
+            Action::UploadDrive => self.upload_to_drive(name, cx),
+            Action::DownloadDrive => self.download_from_drive(name, cx),
+            Action::DeleteFrom(target) => self.confirm_delete_from(vec![name.to_owned()], *target, cx),
             Action::ShowInFolderView => {
                 let target = Location {
                     game: item.app.clone(),

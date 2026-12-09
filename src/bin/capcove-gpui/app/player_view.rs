@@ -1211,6 +1211,15 @@ impl Render for PlayerView {
 
 impl CapcoveApp {
     pub(super) fn open_player(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let drive_only = self
+            .library
+            .as_ref()
+            .and_then(|library| library.items.iter().find(|item| item.name == name))
+            .is_some_and(|item| item.hosted == Some(crate::library::Hosted::Drive));
+        if drive_only {
+            self.download_from_drive(name, cx);
+            return;
+        }
         let hosted_url = self
             .library
             .as_ref()
