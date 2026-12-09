@@ -718,6 +718,32 @@ impl CapcoveApp {
             ))
             .when(capture_open, |s| s.child(self.capture_rows(cx)))
             .into_any_element();
-        vec![card(Some("Recording Quality"), vec![body, capture]).into_any_element()]
+        let tools = div()
+            .mb(px(4.))
+            .flex()
+            .items_center()
+            .justify_end()
+            .gap(px(8.))
+            .child(
+                div()
+                    .id("open-size-calc")
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .rounded(px(8.))
+                    .bg(c(STONE_900))
+                    .px(px(12.))
+                    .py(px(6.))
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(c(STONE_400))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(c(STONE_800)).text_color(c(STONE_200)))
+                    .child(icon("calculate", 14., STONE_400))
+                    .child("Size Calculator")
+                    .on_click(cx.listener(|this, _, window, cx| this.open_size_calculator(window, cx))),
+            )
+            .into_any_element();
+        vec![tools, card(Some("Recording Quality"), vec![body, capture]).into_any_element()]
     }
 }

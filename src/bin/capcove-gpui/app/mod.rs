@@ -13,6 +13,7 @@ mod settings_quality;
 mod settings_shortcuts;
 mod settings_storage;
 mod settings_youtube;
+mod size_calculator;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -126,6 +127,9 @@ pub struct CapcoveApp {
     shortcut_label_focus: FocusHandle,
     yt_title_focus: FocusHandle,
     yt_advanced_open: bool,
+    size_calc: Option<size_calculator::SizeCalculator>,
+    size_calc_focus: FocusHandle,
+    size_calc_minutes_focus: FocusHandle,
     audio_outputs: Vec<crate::audio_devices::Device>,
     audio_inputs: Vec<crate::audio_devices::Device>,
     audio_loaded: bool,
@@ -188,6 +192,9 @@ impl CapcoveApp {
             shortcut_label_focus: cx.focus_handle(),
             yt_title_focus: cx.focus_handle(),
             yt_advanced_open: false,
+            size_calc: None,
+            size_calc_focus: cx.focus_handle(),
+            size_calc_minutes_focus: cx.focus_handle(),
             audio_outputs: Vec::new(),
             audio_inputs: Vec::new(),
             audio_loaded: false,
@@ -306,5 +313,6 @@ impl Render for CapcoveApp {
             )
             .children(self.card_menu_overlay(cx))
             .children(self.details_overlay(cx))
+            .children(self.size_calculator_overlay(window, cx))
     }
 }

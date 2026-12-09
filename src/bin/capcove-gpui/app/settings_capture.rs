@@ -72,7 +72,7 @@ pub(super) fn bitrate_label(rate_control: &str) -> &'static str {
     }
 }
 
-fn dimensions(resolution: &str) -> (f64, f64) {
+pub(super) fn dimensions(resolution: &str) -> (f64, f64) {
     match resolution {
         "p2160" => (3840., 2160.),
         "p1440" => (2560., 1440.),
@@ -82,7 +82,7 @@ fn dimensions(resolution: &str) -> (f64, f64) {
     }
 }
 
-fn encoder_efficiency(encoder: &str) -> f64 {
+pub(super) fn encoder_efficiency(encoder: &str) -> f64 {
     if encoder.contains("av1") {
         0.5
     } else if encoder.contains("hevc") || encoder == "x265_software" {
