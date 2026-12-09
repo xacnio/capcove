@@ -578,27 +578,41 @@ impl CapcoveApp {
     fn page_header(&self) -> AnyElement {
         let page = self.settings_page;
         div()
-            .mb(px(12.))
             .flex()
-            .flex_col()
             .items_center()
-            .gap(px(10.))
-            .child(icon(page.icon(), 44., ACCENT_300))
+            .gap(px(14.))
+            .px(px(4.))
             .child(
                 div()
-                    .text_size(px(24.))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(c(STONE_100))
-                    .child(t(page.label())),
+                    .size(px(40.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(12.))
+                    .bg(super::glass::lit())
+                    .border_1()
+                    .border_color(a(ACCENT_400, 0.3))
+                    .child(icon(page.icon(), 20., ACCENT_300)),
             )
             .child(
                 div()
-                    .max_w(px(520.))
-                    .text_center()
-                    .text_size(px(13.))
-                    .line_height(px(20.))
-                    .text_color(c(STONE_400))
-                    .child(t(page.desc())),
+                    .flex_1()
+                    .min_w(px(0.))
+                    .child(
+                        div()
+                            .text_size(px(19.))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(c(STONE_100))
+                            .child(t(page.label())),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.5))
+                            .line_height(px(18.))
+                            .text_color(c(STONE_400))
+                            .child(t(page.desc())),
+                    ),
             )
             .into_any_element()
     }
