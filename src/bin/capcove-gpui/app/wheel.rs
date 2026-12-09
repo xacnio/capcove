@@ -1164,6 +1164,7 @@ impl Render for Wheel {
         let clips_in = progress(self.opened, 170., 300.);
         div()
             .id("wheel")
+            .font_family(super::FONT)
             .size_full()
             .relative()
             .flex()

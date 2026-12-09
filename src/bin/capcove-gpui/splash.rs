@@ -301,7 +301,7 @@ unsafe fn run() {
     if RegisterClassW(&wc) == 0 {
         return;
     }
-    let scale = GetDpiForSystem() as f32 / 96.0;
+    let scale = GetDpiForSystem() as f32 / 96.0 * gpui::text_scale();
     let Ok(hwnd) = CreateWindowExW(
         WS_EX_APPWINDOW,
         class,
@@ -812,7 +812,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         WM_GETMINMAXINFO => {
             let info = &mut *(lparam.0 as *mut MINMAXINFO);
-            let scale = GetDpiForSystem() as f32 / 96.0;
+            let scale = GetDpiForSystem() as f32 / 96.0 * gpui::text_scale();
             info.ptMinTrackSize = POINT { x: (MIN_W * scale) as i32, y: (MIN_H * scale) as i32 };
             DefWindowProcW(hwnd, msg, wparam, lparam)
         }

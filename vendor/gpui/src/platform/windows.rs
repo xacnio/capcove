@@ -26,7 +26,7 @@ pub(crate) use dispatcher::*;
 pub(crate) use display::*;
 pub(crate) use events::*;
 pub(crate) use gpu_slot::GpuSlot;
-pub use gpu_slot::{adopt_window, prepare_gpu, retain_gpu, warm_gpu};
+pub use gpu_slot::{adopt_window, prepare_gpu, retain_gpu, text_scale, warm_gpu};
 pub(crate) use keyboard::*;
 pub(crate) use platform::*;
 pub(crate) use system_settings::*;

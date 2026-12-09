@@ -151,18 +151,19 @@ pub(super) fn card(title: Option<&'static str>, rows: Vec<AnyElement>) -> Div {
 /// Card whose header also carries `right` (buttons, switches) next to the title.
 pub(super) fn card_with(title: Option<&'static str>, right: Option<AnyElement>, rows: Vec<AnyElement>) -> Div {
     div()
-        .rounded(px(12.))
+        .rounded(px(16.))
         .border_1()
         .border_color(super::glass::edge())
         .bg(super::glass::card())
+        .shadow_md()
         .when_some(title, |s, title| {
             s.child(
                 div()
                     .border_b_1()
                     .border_color(a(WHITE, 0.07))
-                    .px(px(16.))
-                    .py(px(12.))
-                    .text_size(px(14.))
+                    .px(px(22.))
+                    .py(px(16.))
+                    .text_size(px(15.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(c(STONE_100))
                     .flex()
@@ -173,7 +174,7 @@ pub(super) fn card_with(title: Option<&'static str>, right: Option<AnyElement>, 
                     .children(right),
             )
         })
-        .child(div().px(px(16.)).children(rows.into_iter().enumerate().map(|(ix, row)| {
+        .child(div().px(px(22.)).py(px(4.)).children(rows.into_iter().enumerate().map(|(ix, row)| {
             div()
                 .when(ix > 0, |s| s.border_t_1().border_color(a(WHITE, 0.07)))
                 .child(row)
@@ -185,15 +186,15 @@ pub(super) fn row(label: &'static str, hint: Option<&'static str>, controls: Vec
         .flex()
         .items_center()
         .justify_between()
-        .gap(px(16.))
-        .py(px(12.))
+        .gap(px(20.))
+        .py(px(16.))
         .child(
             div()
                 .flex_1()
                 .min_w(px(0.))
                 .child(div().text_size(px(14.)).text_color(c(STONE_200)).child(t(label)))
                 .when_some(hint, |s, hint| {
-                    s.child(div().mt(px(2.)).text_size(px(12.)).text_color(c(STONE_500)).child(t(hint)))
+                    s.child(div().mt(px(4.)).text_size(px(12.5)).line_height(px(18.)).text_color(c(STONE_400)).child(t(hint)))
                 }),
         )
         .child(div().flex_none().flex().items_center().gap(px(8.)).children(controls))
@@ -418,12 +419,12 @@ impl CapcoveApp {
                         div()
                             .mx_auto()
                             .w_full()
-                            .max_w(px(672.))
-                            .px(px(24.))
-                            .py(px(32.))
+                            .max_w(px(860.))
+                            .px(px(40.))
+                            .py(px(36.))
                             // Block layout: a flex column measures wrapped text too short.
                             .children(sections.into_iter().enumerate().map(|(ix, section)| {
-                                div().when(ix > 0, |s| s.mt(px(16.))).child(section)
+                                div().when(ix > 0, |s| s.mt(px(20.))).child(section)
                             })),
                     ),
             )
@@ -441,10 +442,13 @@ impl CapcoveApp {
                 .collect();
             (!pages.is_empty()).then(|| {
                 div()
-                    .mb(px(16.))
+                    .mb(px(18.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
                     .child(
                         div()
-                            .mb(px(6.))
+                            .mb(px(4.))
                             .px(px(12.))
                             .text_size(px(10.))
                             .font_weight(FontWeight::SEMIBOLD)
@@ -456,10 +460,10 @@ impl CapcoveApp {
                         div()
                             .id(SharedString::from(format!("settings-nav-{}", page as u8)))
                             .w_full()
-                            .rounded(px(8.))
+                            .rounded(px(10.))
                             .px(px(12.))
-                            .py(px(8.))
-                            .text_size(px(13.))
+                            .py(px(9.))
+                            .text_size(px(14.))
                             .cursor_pointer()
                             .when(active, |s| {
                                 s.bg(super::glass::lit()).font_weight(FontWeight::MEDIUM).text_color(c(STONE_100))
@@ -482,7 +486,7 @@ impl CapcoveApp {
         });
 
         div()
-            .w(px(236.))
+            .w(px(260.))
             .ml(px(8.))
             .mb(px(10.))
             .flex_none()
@@ -500,8 +504,8 @@ impl CapcoveApp {
                     .flex_1()
                     .min_h(px(0.))
                     .overflow_y_scroll()
-                    .px(px(8.))
-                    .pb(px(8.))
+                    .px(px(10.))
+                    .pb(px(10.))
                     .children(groups),
             )
             .child(
@@ -574,26 +578,26 @@ impl CapcoveApp {
     fn page_header(&self) -> AnyElement {
         let page = self.settings_page;
         div()
-            .mb(px(8.))
+            .mb(px(12.))
             .flex()
             .flex_col()
             .items_center()
-            .gap(px(8.))
-            .child(icon(page.icon(), 40., STONE_300))
+            .gap(px(10.))
+            .child(icon(page.icon(), 44., ACCENT_300))
             .child(
                 div()
-                    .text_size(px(20.))
+                    .text_size(px(24.))
                     .font_weight(FontWeight::BOLD)
                     .text_color(c(STONE_100))
                     .child(t(page.label())),
             )
             .child(
                 div()
-                    .max_w(px(448.))
+                    .max_w(px(520.))
                     .text_center()
-                    .text_size(px(12.))
-                    .line_height(px(19.))
-                    .text_color(c(STONE_500))
+                    .text_size(px(13.))
+                    .line_height(px(20.))
+                    .text_color(c(STONE_400))
                     .child(t(page.desc())),
             )
             .into_any_element()

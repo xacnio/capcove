@@ -340,6 +340,7 @@ impl Render for Overlay {
         };
         div()
             .id("picker")
+            .font_family(super::FONT)
             .size_full()
             .relative()
             // A faint fill keeps the transparent window clickable.

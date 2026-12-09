@@ -119,7 +119,7 @@ fn topmost(hwnd: windows::Win32::Foundation::HWND) {
 /// Bottom-right corner of the primary monitor, logical px.
 fn corner(engine: &capcove_engine::AppHandle) -> (f32, f32) {
     let Some(m) = engine.primary_monitor().ok().flatten() else { return (100., 100.) };
-    let s = m.scale_factor() as f32;
+    let s = m.scale_factor() as f32 * gpui::text_scale();
     let (x, y) = (m.position().x as f32 / s, m.position().y as f32 / s);
     let (w, h) = (m.size().width as f32 / s, m.size().height as f32 / s);
     (x + w - BAR_W - MARGIN, y + h - BAR_H - MARGIN)
@@ -488,6 +488,7 @@ impl Render for Bar {
 
         div()
             .id("recorder")
+            .font_family(super::FONT)
             .size_full()
             .flex()
             .items_center()
@@ -571,7 +572,7 @@ fn open_picker(cx: &mut App) {
         .ok()
         .flatten()
         .map(|m| {
-            let s = m.scale_factor() as f32;
+            let s = m.scale_factor() as f32 * gpui::text_scale();
             ((m.size().width as f32 / s * 0.7).max(720.), (m.size().height as f32 / s * 0.7).max(480.))
         })
         .unwrap_or((900., 620.));
@@ -719,6 +720,7 @@ impl Render for Picker {
         };
         div()
             .size_full()
+            .font_family(super::FONT)
             .flex()
             .flex_col()
             .bg(c(0x0f0f0f))

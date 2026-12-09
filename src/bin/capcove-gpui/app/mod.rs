@@ -53,6 +53,9 @@ use gpui::{
 
 use crate::library::{self, Kind, Library};
 use crate::theme::*;
+
+/// UI typeface, bundled.
+pub(crate) const FONT: &str = "Manrope";
 use crate::thumbs;
 use options::{Group, Sort};
 
@@ -634,7 +637,7 @@ impl Render for CapcoveApp {
             .flex_col()
             .bg(glass::backdrop())
             .text_color(c(STONE_100))
-            .font_family("Segoe UI")
+            .font_family(FONT)
             .child(self.titlebar(window, cx))
             .child(
                 div()

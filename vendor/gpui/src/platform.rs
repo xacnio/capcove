@@ -82,7 +82,7 @@ pub(crate) use test::*;
 #[cfg(target_os = "windows")]
 pub(crate) use windows::*;
 #[cfg(target_os = "windows")]
-pub use windows::{adopt_window, prepare_gpu, retain_gpu, warm_gpu};
+pub use windows::{adopt_window, prepare_gpu, retain_gpu, text_scale, warm_gpu};
 
 #[cfg(any(test, feature = "test-support"))]
 pub use test::{TestDispatcher, TestScreenCaptureSource, TestScreenCaptureStream};

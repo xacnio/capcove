@@ -167,3 +167,30 @@ pub fn warm_gpu() {
         })
         .ok();
 }
+
+/// The system text size setting (Accessibility > Text size), applied to the whole UI
+/// like browsers do. 1.0 when unset.
+pub fn text_scale() -> f32 {
+    static SCALE: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    *SCALE.get_or_init(|| {
+        use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
+        let mut value = 0u32;
+        let mut size = std::mem::size_of::<u32>() as u32;
+        let status = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                windows::core::w!(r"Software\Microsoft\Accessibility"),
+                windows::core::w!("TextScaleFactor"),
+                RRF_RT_REG_DWORD,
+                None,
+                Some(&mut value as *mut u32 as *mut _),
+                Some(&mut size),
+            )
+        };
+        if status.is_ok() && (100..=225).contains(&value) {
+            value as f32 / 100.
+        } else {
+            1.
+        }
+    })
+}

@@ -784,7 +784,7 @@ impl WindowsWindowInner {
         let new_dpi = wparam.loword() as f32;
         let mut lock = self.state.borrow_mut();
         let is_maximized = lock.is_maximized();
-        let new_scale_factor = new_dpi / USER_DEFAULT_SCREEN_DPI as f32;
+        let new_scale_factor = new_dpi / USER_DEFAULT_SCREEN_DPI as f32 * super::text_scale();
         lock.scale_factor = new_scale_factor;
         lock.border_offset.update(handle).log_err();
         drop(lock);
