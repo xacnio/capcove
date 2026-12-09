@@ -46,11 +46,13 @@ pub(super) struct Finished {
     pub name: String,
     pub direction: Direction,
     pub error: Option<String>,
+    pub at: chrono::DateTime<chrono::Local>,
 }
 
 const TOAST_FOR: Duration = Duration::from_secs(5);
 const PARALLEL_TRANSFERS: usize = 2;
-const HISTORY_LEN: usize = 8;
+const HISTORY_LEN: usize = 50;
+const PANEL_HISTORY: usize = 8;
 const THUMB_RETRY: Duration = Duration::from_secs(60);
 const CANCELLED: &str = "Cancelled";
 
@@ -101,12 +103,20 @@ impl CapcoveApp {
     }
 
     pub(super) fn show_toast(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.toast_with(text.into(), true, cx);
+    }
+
+    pub(super) fn show_note(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.toast_with(text.into(), false, cx);
+    }
+
+    fn toast_with(&mut self, text: SharedString, error: bool, cx: &mut Context<Self>) {
         let shown = Instant::now();
-        self.toast = Some((text.into(), shown));
+        self.toast = Some((text, shown, error));
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(TOAST_FOR).await;
             this.update(cx, |this, cx| {
-                if this.toast.as_ref().is_some_and(|(_, at)| *at == shown) {
+                if this.toast.as_ref().is_some_and(|(_, at, _)| *at == shown) {
                     this.toast = None;
                     cx.notify();
                 }
@@ -159,7 +169,12 @@ impl CapcoveApp {
                     if result.as_ref().err().is_none_or(|err| err != CANCELLED) {
                         this.transfer_history.insert(
                             0,
-                            Finished { name: name.clone(), direction, error: result.as_ref().err().cloned() },
+                            Finished {
+                                name: name.clone(),
+                                direction,
+                                error: result.as_ref().err().cloned(),
+                                at: chrono::Local::now(),
+                            },
                         );
                         this.transfer_history.truncate(HISTORY_LEN);
                     }
@@ -208,6 +223,46 @@ impl CapcoveApp {
                 }
             }
         })
+    }
+
+    /// Uploads every local recording not on Drive yet; Full mode also downloads Drive-only ones.
+    pub(super) fn sync_now(&mut self, cx: &mut Context<Self>) {
+        let mode = self.str_at(&[], "sync_mode").unwrap_or_else(|| "local_first".into());
+        if !self.settings.bool(&["sync_enabled"], true) || mode == "manual" {
+            self.show_note("Sync is set to Manual. Upload recordings from the gallery instead.", cx);
+            return;
+        }
+        if crate::drive::account().is_none() {
+            self.show_toast("Connect a Google account first.", cx);
+            return;
+        }
+        let Some(library) = &self.library else { return };
+        let blocked = |folder_id: &Option<String>| {
+            folder_id
+                .as_ref()
+                .is_some_and(|id| library.folders.iter().any(|f| &f.id == id && f.never_upload))
+        };
+        let uploads: Vec<String> = library
+            .items
+            .iter()
+            .filter(|item| item.hosted.is_none() && item.drive_id.is_none() && !blocked(&item.folder_id))
+            .map(|item| item.name.clone())
+            .collect();
+        let downloads: Vec<String> = if mode == "full" {
+            library.items.iter().filter(|item| item.hosted == Some(Hosted::Drive)).map(|item| item.name.clone()).collect()
+        } else {
+            Vec::new()
+        };
+        if uploads.is_empty() && downloads.is_empty() {
+            self.show_note("Everything is already on Drive.", cx);
+            return;
+        }
+        for name in &uploads {
+            self.upload_to_drive(name, cx);
+        }
+        for name in &downloads {
+            self.download_from_drive(name, cx);
+        }
     }
 
     pub(super) fn toggle_queue_pause(&mut self, cx: &mut Context<Self>) {
@@ -284,7 +339,7 @@ impl CapcoveApp {
     }
 
     pub(super) fn toast_overlay(&self) -> Option<AnyElement> {
-        let (text, _) = self.toast.as_ref()?;
+        let (text, _, error) = self.toast.as_ref()?;
         Some(
             div()
                 .absolute()
@@ -309,7 +364,7 @@ impl CapcoveApp {
                         .text_size(px(13.))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(c(STONE_200))
-                        .child(icon("warning", 14., RED_400))
+                        .child(if *error { icon("warning", 14., RED_400) } else { icon("info", 14., ACCENT_400) })
                         .child(div().min_w(px(0.)).child(text.clone())),
                 )
                 .into_any_element(),
@@ -399,7 +454,7 @@ impl CapcoveApp {
             let started = transfer.started();
             rows.push(transfer_row(name, transfer.direction, started.then(|| transfer.fraction()), None, Some(started)));
         }
-        for finished in &self.transfer_history {
+        for finished in self.transfer_history.iter().take(PANEL_HISTORY) {
             rows.push(transfer_row(&finished.name, finished.direction, None, Some(finished.error.as_deref()), None));
         }
         let body = div()

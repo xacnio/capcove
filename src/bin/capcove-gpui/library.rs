@@ -46,6 +46,7 @@ pub struct RecordingFolder {
     pub id: String,
     pub name: String,
     pub game: Option<String>,
+    pub never_upload: bool,
 }
 
 #[derive(Clone)]
@@ -288,6 +289,7 @@ fn recording_folders(settings: &Value) -> Vec<RecordingFolder> {
                 id: folder.get("id")?.as_str()?.to_string(),
                 name: folder.get("name")?.as_str()?.to_string(),
                 game: folder.get("game").and_then(Value::as_str).map(str::to_string),
+                never_upload: folder.get("never_upload_to_drive").and_then(Value::as_bool).unwrap_or(false),
             })
         })
         .collect()

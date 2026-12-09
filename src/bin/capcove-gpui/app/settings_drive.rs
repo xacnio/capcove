@@ -700,11 +700,34 @@ impl CapcoveApp {
                     .into_any_element(),
             );
         }
-        buttons.push(button("drive-sync-now", "Sync now", false).into_any_element());
+        buttons.push(
+            button("drive-sync-now", "Sync now", false)
+                .on_click(cx.listener(|this, _, _, cx| this.sync_now(cx)))
+                .into_any_element(),
+        );
         div().flex().flex_wrap().items_center().gap(px(8.)).py(px(12.)).children(buttons).into_any_element()
     }
 
-    fn transfer_history() -> AnyElement {
+    fn transfer_history(&self, cx: &mut Context<Self>) -> AnyElement {
+        let mut rows: Vec<AnyElement> = Vec::new();
+        let mut running: Vec<_> = self.transfers.iter().collect();
+        running.sort_by_key(|(name, t)| (!t.started(), (*name).clone()));
+        for (name, transfer) in running {
+            let (mark, color, note) = match (transfer.started(), transfer.fraction()) {
+                (true, Some(f)) => ("↑", SKY_400, Some(format!("{}%", (f * 100.).round() as u32))),
+                (true, None) => ("↑", SKY_400, None),
+                (false, _) => ("·", STONE_500, Some("Waiting".to_owned())),
+            };
+            let mark = if transfer.direction == super::drive_sync::Direction::Download && mark == "↑" { "↓" } else { mark };
+            rows.push(history_row(name, mark, color, note, None));
+        }
+        for finished in &self.transfer_history {
+            let (mark, color) = if finished.error.is_some() { ("✗", RED_400) } else { ("✓", EMERALD_400) };
+            let verb = if finished.direction == super::drive_sync::Direction::Upload { "Uploaded" } else { "Downloaded" };
+            let note = finished.error.clone().unwrap_or_else(|| verb.to_owned());
+            rows.push(history_row(&finished.name, mark, color, Some(note), Some(finished.at.format("%H:%M:%S").to_string())));
+        }
+        let has_history = !self.transfer_history.is_empty();
         div()
             .mb(px(12.))
             .rounded(px(8.))
@@ -713,6 +736,9 @@ impl CapcoveApp {
             .bg(c(STONE_950))
             .child(
                 div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
                     .border_b_1()
                     .border_color(c(STONE_800))
                     .px(px(12.))
@@ -720,16 +746,34 @@ impl CapcoveApp {
                     .text_size(px(12.))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(c(STONE_400))
-                    .child("Transfer History"),
+                    .child("Transfer History")
+                    .when(has_history, |s| {
+                        s.child(
+                            div()
+                                .id("drive-history-clear")
+                                .cursor_pointer()
+                                .font_weight(FontWeight::NORMAL)
+                                .text_color(c(STONE_600))
+                                .hover(|s| s.text_color(c(STONE_400)))
+                                .child("Clear")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.transfer_history.clear();
+                                    cx.notify();
+                                })),
+                        )
+                    }),
             )
-            .child(
+            .child(if rows.is_empty() {
                 div()
                     .px(px(12.))
                     .py(px(12.))
                     .text_size(px(12.))
                     .text_color(c(STONE_600))
-                    .child("No transfers yet. Transfers will appear here when sync starts."),
-            )
+                    .child("No transfers yet. Transfers will appear here when sync starts.")
+                    .into_any_element()
+            } else {
+                div().id("drive-history").max_h(px(192.)).overflow_y_scroll().children(rows).into_any_element()
+            })
             .into_any_element()
     }
 
@@ -826,7 +870,7 @@ impl CapcoveApp {
             }
         }
         extra.push(self.drive_actions(cx));
-        extra.push(Self::transfer_history());
+        extra.push(self.transfer_history(cx));
         extra.push(
             div()
                 .pb(px(12.))
@@ -856,4 +900,28 @@ fn image_format(bytes: &[u8]) -> ImageFormat {
         [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => ImageFormat::Webp,
         _ => ImageFormat::Jpeg,
     }
+}
+
+fn history_row(name: &str, mark: &'static str, color: u32, note: Option<String>, time: Option<String>) -> AnyElement {
+    div()
+        .flex()
+        .items_start()
+        .gap(px(8.))
+        .border_b_1()
+        .border_color(a(STONE_800, 0.6))
+        .px(px(12.))
+        .py(px(6.))
+        .text_size(px(12.))
+        .child(div().flex_none().text_color(c(color)).child(mark))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.))
+                .child(div().truncate().text_color(c(STONE_300)).child(name.to_owned()))
+                .when_some(note, |s, note| {
+                    s.child(div().truncate().text_color(c(if color == RED_400 { RED_400 } else { STONE_500 })).child(note))
+                }),
+        )
+        .when_some(time, |s, time| s.child(div().flex_none().text_color(c(STONE_600)).child(time)))
+        .into_any_element()
 }

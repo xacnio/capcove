@@ -181,7 +181,8 @@ pub struct CapcoveApp {
     /// Deleted from Drive this session; the listing can lag behind.
     removed_drive_ids: HashSet<String>,
     drive_connected: bool,
-    toast: Option<(SharedString, Instant)>,
+    /// Text, when shown, and whether it reports an error.
+    toast: Option<(SharedString, Instant, bool)>,
     _drive_thumbs: Task<()>,
     storage_summary_checked: bool,
     game_detail: Option<String>,
