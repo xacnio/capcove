@@ -41,6 +41,35 @@ pub struct VideoFrame {
     pub pixels: Vec<u8>,
 }
 
+impl VideoFrame {
+    /// Shrinks the frame to at most `max_width`, averaging each block of pixels.
+    pub fn downscaled(self, max_width: u32) -> VideoFrame {
+        let step = self.width.div_ceil(max_width.max(1)).max(1) as usize;
+        if step == 1 {
+            return self;
+        }
+        let (width, height) = (self.width as usize / step, self.height as usize / step);
+        let row = self.width as usize * 4;
+        let mut pixels = Vec::with_capacity(width * height * 4);
+        for y in 0..height {
+            for x in 0..width {
+                let mut sum = [0u32; 3];
+                for dy in 0..step {
+                    let start = (y * step + dy) * row + x * step * 4;
+                    for px in self.pixels[start..start + step * 4].chunks_exact(4) {
+                        sum[0] += px[0] as u32;
+                        sum[1] += px[1] as u32;
+                        sum[2] += px[2] as u32;
+                    }
+                }
+                let n = (step * step) as u32;
+                pixels.extend_from_slice(&[(sum[0] / n) as u8, (sum[1] / n) as u8, (sum[2] / n) as u8, 255]);
+            }
+        }
+        VideoFrame { timestamp: self.timestamp, width: width as u32, height: height as u32, pixels }
+    }
+}
+
 /// A synchronous preview decoder. Open and use it on a playback worker thread.
 pub struct VideoReader {
     source: MediaSource,
@@ -111,6 +140,20 @@ impl VideoReader {
         }
         last.map(|(sample, timestamp, layout)| layout.frame(&sample, timestamp))
             .transpose()
+    }
+
+    /// Jumps to the keyframe at or before `position` and returns it. Much
+    /// cheaper than `seek`, for scrubbing and previews.
+    pub fn seek_keyframe(&mut self, position: Duration) -> Result<Option<VideoFrame>> {
+        let ticks = i64::try_from(position.as_nanos() / 100).context("Video seek out of range")?;
+        // SAFETY: GUID_NULL selects 100 ns ticks represented by VT_I8.
+        unsafe {
+            self.source
+                .reader
+                .SetCurrentPosition(&GUID::zeroed(), &PROPVARIANT::from(ticks))
+        }
+        .context("Seeking video")?;
+        self.next_frame()
     }
 
     fn read_sample(&mut self) -> Result<Option<(IMFSample, i64)>> {
@@ -467,4 +510,3 @@ mod tests {
         assert!(layout.copy_rows(&[0; 11], 0, 8).is_err());
     }
 }
-

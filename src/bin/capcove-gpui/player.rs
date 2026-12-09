@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
+
+use anyhow::Context as _;
 use std::time::{Duration, Instant};
 
 use capcove::media::{AudioReader, AudioTrack, VideoReader};
@@ -36,6 +38,8 @@ struct Shared {
     frame_seq: AtomicU64,
     seek_seq: AtomicU64,
     seek_target: Mutex<Duration>,
+    /// The last seek only needs the nearest keyframe.
+    seek_fast: AtomicBool,
     /// f32 bits; already includes mute.
     volume: AtomicU32,
     stop: AtomicBool,
@@ -48,30 +52,39 @@ pub struct Player {
 
 impl Player {
     pub fn open(path: &Path, volume: f32) -> anyhow::Result<Self> {
-        let reader = VideoReader::open(path)?;
-        let info = reader.info();
-        let size = (info.width, info.height);
-        let audio_track = main_audio(&info.audio_tracks);
-        let shared = Arc::new(Shared {
-            clock: Mutex::new(Clock { base: Duration::ZERO, started: None }),
-            duration: info.duration.unwrap_or_default(),
-            frame: Mutex::new(None),
-            frame_seq: AtomicU64::new(0),
-            seek_seq: AtomicU64::new(0),
-            seek_target: Mutex::new(Duration::ZERO),
-            volume: AtomicU32::new(volume.to_bits()),
-            stop: AtomicBool::new(false),
-        });
-        // The reader is bound to the thread that opened it, so the decoder
-        // thread reopens the file.
-        drop(reader);
+        // The reader is bound to the thread that opens it, so the decoder
+        // thread opens the file and reports what it found.
+        let (info_tx, info_rx) = std::sync::mpsc::sync_channel(1);
         let video_path = path.to_path_buf();
-        let video_shared = shared.clone();
         thread::spawn(move || {
-            if let Err(err) = video_loop(&video_path, &video_shared) {
+            let reader = match VideoReader::open(&video_path) {
+                Ok(reader) => reader,
+                Err(err) => {
+                    let _ = info_tx.send(Err(err));
+                    return;
+                }
+            };
+            let info = reader.info();
+            let shared = Arc::new(Shared {
+                clock: Mutex::new(Clock { base: Duration::ZERO, started: None }),
+                duration: info.duration.unwrap_or_default(),
+                frame: Mutex::new(None),
+                frame_seq: AtomicU64::new(0),
+                seek_seq: AtomicU64::new(0),
+                seek_target: Mutex::new(Duration::ZERO),
+                seek_fast: AtomicBool::new(false),
+                volume: AtomicU32::new(volume.to_bits()),
+                stop: AtomicBool::new(false),
+            });
+            let found = ((info.width, info.height), main_audio(&info.audio_tracks), shared.clone());
+            if info_tx.send(Ok(found)).is_err() {
+                return;
+            }
+            if let Err(err) = video_loop(reader, &shared) {
                 eprintln!("video playback stopped: {err:#}");
             }
         });
+        let (size, audio_track, shared) = info_rx.recv().context("Video decoder stopped")??;
         if let Some(stream) = audio_track {
             let audio_path: PathBuf = path.to_path_buf();
             let audio_shared = shared.clone();
@@ -115,6 +128,15 @@ impl Player {
     }
 
     pub fn seek(&self, target: Duration) {
+        self.seek_with(target, false);
+    }
+
+    /// Like `seek`, but shows the nearest keyframe so dragging stays smooth.
+    pub fn scrub(&self, target: Duration) {
+        self.seek_with(target, true);
+    }
+
+    fn seek_with(&self, target: Duration, fast: bool) {
         let target = target.min(self.shared.duration);
         let mut clock = self.shared.clock.lock().unwrap();
         clock.base = target;
@@ -122,6 +144,7 @@ impl Player {
             clock.started = Some(Instant::now());
         }
         *self.shared.seek_target.lock().unwrap() = target;
+        self.shared.seek_fast.store(fast, Ordering::SeqCst);
         self.shared.seek_seq.fetch_add(1, Ordering::SeqCst);
     }
 
@@ -159,8 +182,7 @@ fn finish(shared: &Shared) {
     *clock = Clock { base: shared.duration, started: None };
 }
 
-fn video_loop(path: &Path, shared: &Shared) -> anyhow::Result<()> {
-    let mut reader = VideoReader::open(path)?;
+fn video_loop(mut reader: VideoReader, shared: &Shared) -> anyhow::Result<()> {
     if let Some(frame) = reader.next_frame()? {
         publish(shared, frame);
     }
@@ -174,7 +196,12 @@ fn video_loop(path: &Path, shared: &Shared) -> anyhow::Result<()> {
             let target = *shared.seek_target.lock().unwrap();
             pending = None;
             ended = false;
-            if let Some(frame) = reader.seek(target)? {
+            let frame = if shared.seek_fast.load(Ordering::SeqCst) {
+                reader.seek_keyframe(target)?
+            } else {
+                reader.seek(target)?
+            };
+            if let Some(frame) = frame {
                 publish(shared, frame);
             }
             continue;
@@ -359,6 +386,53 @@ fn audio_loop(path: &Path, stream: u32, shared: &Shared) -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+/// A silent, small slideshow of keyframes across a video, for hovering a card.
+pub struct Preview {
+    frame: Arc<Mutex<(u64, Option<Arc<RenderImage>>)>>,
+    stop: Arc<AtomicBool>,
+}
+
+const PREVIEW_WIDTH: u32 = 384;
+const PREVIEW_STEPS: u32 = 12;
+const PREVIEW_INTERVAL: Duration = Duration::from_millis(450);
+
+impl Preview {
+    pub fn start(path: PathBuf) -> Self {
+        let frame = Arc::new(Mutex::new((0, None)));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (shared, done) = (frame.clone(), stop.clone());
+        thread::spawn(move || {
+            let Ok(mut reader) = VideoReader::open(&path) else { return };
+            let duration = reader.info().duration.unwrap_or_default();
+            for step in (0..PREVIEW_STEPS).cycle() {
+                if done.load(Ordering::Relaxed) {
+                    return;
+                }
+                let started = Instant::now();
+                let at = duration.mul_f64((step as f64 + 0.5) / PREVIEW_STEPS as f64);
+                let Ok(Some(frame)) = reader.seek_keyframe(at) else { return };
+                if let Some(image) = to_image(frame.downscaled(PREVIEW_WIDTH)) {
+                    let mut slot = shared.lock().unwrap();
+                    *slot = (slot.0 + 1, Some(image));
+                }
+                thread::sleep(PREVIEW_INTERVAL.saturating_sub(started.elapsed()));
+            }
+        });
+        Self { frame, stop }
+    }
+
+    /// The latest frame and a counter that changes with it.
+    pub fn frame(&self) -> (u64, Option<Arc<RenderImage>>) {
+        self.frame.lock().unwrap().clone()
+    }
+}
+
+impl Drop for Preview {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
 }
 
 /// Peak level per column across the main audio track, scaled to 0..=1.

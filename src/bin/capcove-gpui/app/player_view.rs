@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gpui::{
-    anchored, canvas, deferred, div, fill, img, linear_color_stop, linear_gradient, point, prelude::*, px, size,
+    anchored, canvas, deferred, div, img, linear_color_stop, linear_gradient, point, prelude::*, px,
     AnyElement, Bounds, Context, Corner, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent,
     MouseMoveEvent, ObjectFit, Pixels, RenderImage, SharedString, Task, WeakEntity, Window,
 };
@@ -19,7 +19,7 @@ use crate::library::{self, Kind, VideoItem};
 use crate::player::{self, Player};
 use crate::theme::*;
 
-const WAVEFORM_COLUMNS: usize = 400;
+const WAVEFORM_COLUMNS: usize = 2000;
 const SEEK_STEP: Duration = Duration::from_secs(10);
 const MIN_TRIM_GAP: f32 = 0.3;
 
@@ -239,11 +239,17 @@ impl PlayerView {
         self.drag_moved = true;
         let shown = if self.drag == Some(Drag::TrimStart) { self.trim_start } else { self.trim_end() };
         if let Some(player) = self.player() {
-            player.seek(Duration::from_secs_f32(shown));
+            player.scrub(Duration::from_secs_f32(shown));
         }
     }
 
     fn end_drag(&mut self, cx: &mut Context<Self>) {
+        // Scrubbing showed keyframes; land on the exact frame.
+        if self.drag == Some(Drag::Seek) && self.drag_moved {
+            if let Some(player) = self.player() {
+                player.seek(player.position());
+            }
+        }
         let trimming = matches!(self.drag, Some(Drag::TrimStart | Drag::TrimEnd));
         if trimming && self.drag_moved {
             let start = Duration::from_secs_f32(self.trim_start);
@@ -421,11 +427,16 @@ impl PlayerView {
             .ok();
     }
 
-    fn seek_to_x(&self, x: Pixels) {
+    fn seek_to_x(&self, x: Pixels, scrub: bool) {
         let bounds = self.seek_bounds.get();
         if let Some(player) = self.player().filter(|_| bounds.size.width > px(0.)) {
             let ratio = ((x - bounds.origin.x) / bounds.size.width).clamp(0., 1.);
-            player.seek(player.duration().mul_f32(ratio));
+            let target = player.duration().mul_f32(ratio);
+            if scrub {
+                player.scrub(target);
+            } else {
+                player.seek(target);
+            }
         }
     }
 
@@ -706,15 +717,8 @@ impl PlayerView {
                     move |bounds, _, _| bounds_cell.set(bounds),
                     move |bounds, _, window, _| {
                         let Some(peaks) = &peaks else { return };
-                        if peaks.is_empty() {
-                            return;
-                        }
-                        let column = bounds.size.width / peaks.len() as f32;
-                        let mid = bounds.center().y;
-                        for (ix, peak) in peaks.iter().enumerate() {
-                            let height = (bounds.size.height * 0.9 * *peak).max(px(1.));
-                            let origin = point(bounds.origin.x + column * ix as f32, mid - height / 2.);
-                            window.paint_quad(fill(Bounds::new(origin, size(column, height)), a(WHITE, 0.55)));
+                        if let Some(path) = waveform_path(peaks, bounds) {
+                            window.paint_path(path, a(WHITE, 0.55));
                         }
                     },
                 )
@@ -757,7 +761,8 @@ impl PlayerView {
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, _, cx| {
                     this.drag = Some(Drag::Seek);
-                    this.seek_to_x(event.position.x);
+                    this.drag_moved = false;
+                    this.seek_to_x(event.position.x, false);
                     cx.stop_propagation();
                     cx.notify();
                 }),
@@ -1181,7 +1186,8 @@ impl Render for PlayerView {
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
                 match (this.drag, event.pressed_button) {
                     (Some(Drag::Seek), Some(MouseButton::Left)) => {
-                        this.seek_to_x(event.position.x);
+                        this.drag_moved = true;
+                        this.seek_to_x(event.position.x, true);
                         cx.notify();
                     }
                     (Some(Drag::Volume), Some(MouseButton::Left)) => this.volume_from_x(event.position.x, cx),
@@ -1210,8 +1216,47 @@ impl Render for PlayerView {
     }
 }
 
+/// The waveform as one smooth shape mirrored around the middle, one point
+/// every 2 pixels.
+fn waveform_path(peaks: &[f32], bounds: Bounds<Pixels>) -> Option<gpui::Path<Pixels>> {
+    let width = f32::from(bounds.size.width);
+    if peaks.is_empty() || width < 2. {
+        return None;
+    }
+    let points = ((width / 2.) as usize).max(2);
+    let mut levels: Vec<f32> = (0..points)
+        .map(|ix| {
+            let from = ix * peaks.len() / points;
+            let to = ((ix + 1) * peaks.len() / points).max(from + 1).min(peaks.len());
+            peaks[from..to].iter().copied().fold(0., f32::max)
+        })
+        .collect();
+    // Light smoothing so neighbouring columns blend instead of stepping.
+    let raw = levels.clone();
+    for ix in 0..points {
+        let prev = raw[ix.saturating_sub(1)];
+        let next = raw[(ix + 1).min(points - 1)];
+        levels[ix] = raw[ix] * 0.5 + (prev + next) * 0.25;
+    }
+    let half = f32::from(bounds.size.height) * 0.45;
+    let mid = bounds.center().y;
+    let x = |ix: usize| bounds.origin.x + px(ix as f32 * width / (points - 1) as f32);
+    let y = |level: f32| px((level * half).max(0.5));
+    let mut path = gpui::PathBuilder::fill();
+    path.move_to(point(x(0), mid - y(levels[0])));
+    for (ix, level) in levels.iter().enumerate().skip(1) {
+        path.line_to(point(x(ix), mid - y(*level)));
+    }
+    for (ix, level) in levels.iter().enumerate().rev() {
+        path.line_to(point(x(ix), mid + y(*level)));
+    }
+    path.close();
+    path.build().ok()
+}
+
 impl CapcoveApp {
     pub(super) fn open_player(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.end_preview();
         let drive_only = self
             .library
             .as_ref()
