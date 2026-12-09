@@ -16,7 +16,7 @@ icons!(
     "gear", "grid-large", "grid-small", "grid-xl", "grid-xxl", "hard-drive", "layout-grid",
     "monitor", "more-vertical", "pencil", "play", "refresh", "rows", "search", "star",
     "star-fill", "tag", "win-close", "win-max", "win-min", "win-restore", "window", "youtube",
-    "zap",
+    "zap", "info", "x",
 );
 
 pub const LOGO: &[u8] = include_bytes!("../../assets/logo.png");

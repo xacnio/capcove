@@ -75,6 +75,15 @@ pub fn when(ms: i64) -> String {
     }
 }
 
+/// e.g. "December 3, 2026 at 1:37:27 AM".
+pub fn full_date(ms: i64) -> String {
+    Local
+        .timestamp_millis_opt(ms)
+        .single()
+        .map(|time| time.format("%B %-d, %Y at %-I:%M:%S %p").to_string())
+        .unwrap_or_default()
+}
+
 /// Date group label in the given `strftime` pattern, e.g. "DECEMBER 9, 2026".
 pub fn date_label(ms: Option<i64>, pattern: &str) -> String {
     ms.and_then(|ms| Local.timestamp_millis_opt(ms).single())

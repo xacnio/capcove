@@ -1,3 +1,4 @@
+mod card_menu;
 mod chrome;
 mod folders;
 mod gallery;
@@ -89,6 +90,9 @@ pub struct CapcoveApp {
     search_focus: FocusHandle,
     menu: Option<Menu>,
     menu_closed: Option<(Menu, Instant)>,
+    card_menu: Option<card_menu::CardMenu>,
+    details: Option<String>,
+    details_focus: FocusHandle,
     nav: Vec<folders::Location>,
     nav_index: usize,
     selected: HashSet<String>,
@@ -114,6 +118,9 @@ impl CapcoveApp {
             search_focus: cx.focus_handle(),
             menu: None,
             menu_closed: None,
+            card_menu: None,
+            details: None,
+            details_focus: cx.focus_handle(),
             nav: vec![folders::Location::default()],
             nav_index: 0,
             selected: HashSet::new(),
@@ -205,6 +212,7 @@ impl Render for CapcoveApp {
                 .into_any_element(),
         };
         div()
+            .relative()
             .size_full()
             .flex()
             .flex_col()
@@ -220,5 +228,7 @@ impl Render for CapcoveApp {
                     .child(self.rail(cx))
                     .child(div().flex_1().min_w(px(0.)).flex().flex_col().child(content)),
             )
+            .children(self.card_menu_overlay(cx))
+            .children(self.details_overlay(cx))
     }
 }

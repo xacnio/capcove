@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    div, img, prelude::*, px, AnyElement, Context, ElementId, FontWeight, ObjectFit,
+    div, img, prelude::*, px, AnyElement, ClickEvent, Context, MouseButton, MouseDownEvent, ElementId, FontWeight, ObjectFit,
     RenderImage, SharedString, Stateful, Div, Window,
 };
 
@@ -31,6 +31,19 @@ fn toolbar_button(id: &'static str, name: &'static str, size: f32) -> Stateful<D
         .cursor_pointer()
         .hover(|s| s.bg(c(STONE_800)))
         .child(icon(name, size, STONE_400).group_hover(id, |s| s.text_color(c(STONE_200))))
+}
+
+fn more_button(name: &str, cx: &mut Context<CapcoveApp>) -> Stateful<Div> {
+    let id = SharedString::from(format!("more:{name}"));
+    let name = name.to_string();
+    div()
+        .id(id)
+        .hover(|s| s.bg(a(STONE_700, 0.6)))
+        .child(icon("more-vertical", 15., STONE_500))
+        .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+            cx.stop_propagation();
+            this.open_card_menu(name.clone(), event.position(), cx);
+        }))
 }
 
 fn separator() -> Div {
@@ -649,20 +662,25 @@ impl CapcoveApp {
                         .gap(px(2.))
                         .opacity(0.)
                         .group_hover("card", |s| s.opacity(1.))
-                        .child(
+                        .child({
+                            let url = item
+                                .youtube_id
+                                .as_ref()
+                                .map(|id| format!("https://youtube.com/watch?v={id}"));
                             div()
+                                .id(SharedString::from(format!("yt:{}", item.name)))
                                 .p(px(6.))
                                 .rounded(px(4.))
                                 .hover(|s| s.bg(a(STONE_700, 0.6)))
-                                .child(icon("youtube", 14., if item.youtube_id.is_some() { RED_500 } else { STONE_500 })),
-                        )
-                        .child(
-                            div()
-                                .p(px(6.))
-                                .rounded(px(4.))
-                                .hover(|s| s.bg(a(STONE_700, 0.6)))
-                                .child(icon("more-vertical", 15., STONE_500)),
-                        ),
+                                .child(icon("youtube", 14., if url.is_some() { RED_500 } else { STONE_500 }))
+                                .on_click(move |_, _, cx| {
+                                    cx.stop_propagation();
+                                    if let Some(url) = &url {
+                                        cx.open_url(url);
+                                    }
+                                })
+                        })
+                        .child(more_button(&item.name, cx).p(px(6.)).rounded(px(4.))),
                 )
             });
 
@@ -688,6 +706,12 @@ impl CapcoveApp {
                         .border_2()
                         .border_color(c(ACCENT_400)),
                 )
+            })
+            .on_mouse_down(MouseButton::Right, {
+                let name = name.clone();
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    this.open_card_menu(name.clone(), event.position, cx);
+                })
             })
             .on_click(cx.listener(move |this, _, _, cx| {
                 if has_selection {
@@ -797,8 +821,14 @@ impl CapcoveApp {
                     .justify_center()
                     .opacity(0.)
                     .group_hover("card", |s| s.opacity(1.))
-                    .child(icon("more-vertical", 15., STONE_500)),
+                    .child(more_button(&item.name, cx)),
             )
+            .on_mouse_down(MouseButton::Right, {
+                let name = name.clone();
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    this.open_card_menu(name.clone(), event.position, cx);
+                })
+            })
             .on_click(cx.listener(move |this, _, _, cx| {
                 if has_selection {
                     this.selected.clear();

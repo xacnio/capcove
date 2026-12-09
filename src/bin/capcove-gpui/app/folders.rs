@@ -47,7 +47,7 @@ impl CapcoveApp {
         &self.nav[self.nav_index]
     }
 
-    fn navigate(&mut self, target: Location, cx: &mut Context<Self>) {
+    pub(super) fn navigate(&mut self, target: Location, cx: &mut Context<Self>) {
         self.nav.truncate(self.nav_index + 1);
         self.nav.push(target);
         self.nav_index = self.nav.len() - 1;
