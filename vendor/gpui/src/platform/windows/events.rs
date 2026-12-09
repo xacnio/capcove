@@ -268,6 +268,9 @@ impl WindowsWindowInner {
         if let Some(callback) = callback {
             callback();
         }
+        // Revoke while the handle is still valid, or the drop target keeps
+        // the window state alive.
+        let _ = unsafe { windows::Win32::System::Ole::RevokeDragDrop(handle) };
         unsafe {
             PostMessageW(
                 Some(self.platform_window_handle),
