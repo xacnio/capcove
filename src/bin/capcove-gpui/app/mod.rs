@@ -7,6 +7,7 @@ mod options;
 mod player_view;
 mod settings;
 mod settings_alerts;
+mod settings_capture;
 mod settings_storage;
 
 use std::collections::{HashMap, HashSet};
@@ -112,6 +113,7 @@ pub struct CapcoveApp {
     settings_error: Option<SharedString>,
     settings_popover: Option<SharedString>,
     popover_closed: Option<(SharedString, Instant)>,
+    slider_drag: Option<&'static str>,
     windows_sounds: Vec<(String, PathBuf)>,
     elevated: bool,
     flags: [Arc<Image>; 2],
@@ -157,6 +159,7 @@ impl CapcoveApp {
             settings_error: None,
             settings_popover: None,
             popover_closed: None,
+            slider_drag: None,
             windows_sounds: crate::sound::windows_sounds(),
             elevated: settings::is_elevated(),
             flags: [crate::assets::FLAG_GB, crate::assets::FLAG_TR]

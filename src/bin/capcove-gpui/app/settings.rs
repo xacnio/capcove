@@ -46,7 +46,7 @@ const GROUPS: [(&str, &[Page]); 4] = [
     ("Cloud & Storage", &[Page::Drive, Page::Storage]),
 ];
 
-const LANGUAGES: [(&str, &str); 2] = [("en", "English"), ("tr", "TÃ¼rkÃ§e")];
+const LANGUAGES: [(&str, &str); 2] = [("en", "English"), ("tr", "Türkçe")];
 
 const CREDITS: &[(&str, &str, &str)] = &[
     ("GPUI", "Apache-2.0", "https://www.gpui.rs"),
@@ -108,7 +108,7 @@ impl Page {
             Page::Replay => "Keep the last few minutes buffered so you can save them after the fact.",
             Page::Youtube => "Settings for streaming your gameplay live to YouTube.",
             Page::Audio => "Pick which system outputs and microphones get recorded.",
-            Page::Games => "Which games auto-detection reacts to â€” toggle games on or off, sync the catalog, add your own.",
+            Page::Games => "Which games auto-detection reacts to — toggle games on or off, sync the catalog, add your own.",
             Page::Indicator => "Corner for the on-screen recording/replay/mic badges.",
             Page::Notifications => "Corner and which on-screen alerts Capcove shows you.",
             Page::Sounds => "Sound effects for recording and replay-buffer start/stop/save, each on its own switch.",
@@ -120,7 +120,7 @@ impl Page {
     /// Extra words the sidebar search matches for pages with real content.
     fn keywords(self) -> &'static str {
         match self {
-            Page::General => "language english tÃ¼rkÃ§e startup system administrator logs",
+            Page::General => "language english türkçe startup system administrator logs",
             Page::About => "version updates license developer terms privacy github credits",
             _ => "",
         }
@@ -382,6 +382,7 @@ impl CapcoveApp {
             Page::Sounds => self.sounds_page(cx),
             Page::Mode => self.mode_page(cx),
             Page::Storage => self.storage_page(cx),
+            Page::Replay => self.replay_page(cx),
             _ => vec![card(
                 None,
                 vec![div()
@@ -760,7 +761,7 @@ impl CapcoveApp {
             .on_click(cx.listener(|_, _, _, cx| cx.open_url(&format!("{REPO}/blob/master/LICENSE"))))
             .into_any_element();
         let facts = panel()
-            .child(info_row("Developer", value("Alperen Ã‡etin (xacnio)"), false))
+            .child(info_row("Developer", value("Alperen Çetin (xacnio)"), false))
             .child(info_row("Platform", value("Windows (GPUI)"), false))
             .child(info_row("License", license, true));
 
