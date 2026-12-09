@@ -19,7 +19,7 @@ const HARDWARE: [(&str, &str); 9] = [
 const SOFTWARE: [&str; 4] = ["x264_software", "x265_software", "svt_av1", "aom_av1"];
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-fn ffmpeg() -> Option<PathBuf> {
+pub fn ffmpeg() -> Option<PathBuf> {
     let bundled = std::env::current_exe().ok()?.parent()?.join("ffmpeg.exe");
     if bundled.is_file() {
         return Some(bundled);

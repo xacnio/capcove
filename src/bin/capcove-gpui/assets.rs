@@ -22,7 +22,7 @@ icons!(
     "info-outline", "pause", "replay-10", "forward-10", "volume-off", "volume-down", "md-fullscreen",
     "md-fullscreen-exit", "close", "unfold-more", "desktop-windows", "upload", "external", "copy", "link", "calendar", "delete-outline", "mic", "apps", "calculate", "auto-awesome",
     "md-star", "balance", "compress", "workspace-premium", "gps-fixed", "groups", "explore", "apartment", "chat",
-    "arrow-back", "md-check", "add", "aspect-ratio", "speed", "graphic-eq", "memory", "verified", "sync", "cleaning", "warning",
+    "arrow-back", "md-check", "add", "aspect-ratio", "speed", "graphic-eq", "memory", "verified", "sync", "cleaning", "warning", "content-cut",
     "hud-dot", "hud-camera", "hud-square", "hud-controller", "hud-flame", "hud-target",
     "hud-history", "hud-rewind", "hud-bolt", "hud-sparkle", "hud-hourglass", "hud-mic",
     "hud-mic-alt", "hud-speaker", "hud-headset", "hud-star", "hud-heart", "hud-diamond",

@@ -2,7 +2,7 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gpui::{
@@ -12,18 +12,22 @@ use gpui::{
 };
 
 use super::{icon, CapcoveApp};
+use crate::clip_export;
 use crate::format;
-use crate::library::VideoItem;
+use crate::library::{self, Kind, VideoItem};
 use crate::player::{self, Player};
 use crate::theme::*;
 
 const WAVEFORM_COLUMNS: usize = 400;
 const SEEK_STEP: Duration = Duration::from_secs(10);
+const MIN_TRIM_GAP: f32 = 0.3;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Drag {
     Seek,
     Volume,
+    TrimStart,
+    TrimEnd,
 }
 
 pub struct TagInfo {
@@ -47,9 +51,16 @@ pub struct PlayerView {
     seek_bounds: Rc<Cell<Bounds<Pixels>>>,
     volume_bounds: Rc<Cell<Bounds<Pixels>>>,
     drag: Option<Drag>,
+    drag_moved: bool,
     original_size: bool,
     pub(super) fullscreen: bool,
+    trim_start: f32,
+    trim_end: Option<f32>,
+    play_selection: bool,
+    saving: Option<Arc<Mutex<f32>>>,
+    save_error: Option<SharedString>,
     _open: Task<()>,
+    _save: Task<()>,
     _ticker: Task<()>,
 }
 
@@ -70,9 +81,10 @@ impl PlayerView {
         let ticker = cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(Duration::from_millis(16)).await;
             let alive = this.update(cx, |this, cx| {
-                let changed = this.player.as_ref().and_then(|p| p.as_ref().ok()).is_some_and(|player| {
-                    player.playing() || player.frame().0 != this.shown_seq
-                });
+                let changed = this.saving.is_some()
+                    || this.player.as_ref().and_then(|p| p.as_ref().ok()).is_some_and(|player| {
+                        player.playing() || player.frame().0 != this.shown_seq
+                    });
                 if changed {
                     cx.notify();
                 }
@@ -97,9 +109,16 @@ impl PlayerView {
             seek_bounds: Rc::default(),
             volume_bounds: Rc::default(),
             drag: None,
+            drag_moved: false,
             original_size: false,
             fullscreen: false,
+            trim_start: 0.,
+            trim_end: None,
+            play_selection: false,
+            saving: None,
+            save_error: None,
             _open: Task::ready(()),
+            _save: Task::ready(()),
             _ticker: ticker,
         };
         view.open_current(cx);
@@ -121,6 +140,10 @@ impl PlayerView {
         self.player = None;
         self.waveform = None;
         self.shown_seq = 0;
+        self.trim_start = 0.;
+        self.trim_end = None;
+        self.play_selection = false;
+        self.save_error = None;
         let path = self.item().path.clone();
         let volume = self.effective_volume();
         self._open = cx.spawn(async move |this, cx| {
@@ -159,14 +182,169 @@ impl PlayerView {
     }
 
     fn toggle_play(&mut self, cx: &mut Context<Self>) {
+        let (start, end) = (self.trim_start, self.trim_end());
         if let Some(player) = self.player() {
             if player.playing() {
                 player.pause();
             } else {
+                let now = player.position().as_secs_f32();
+                if self.play_selection && (now < start || now >= end - 0.05) {
+                    player.seek(Duration::from_secs_f32(start));
+                }
                 player.play();
             }
         }
         cx.notify();
+    }
+
+    fn duration(&self) -> f32 {
+        self.player().map_or(0., |p| p.duration().as_secs_f32())
+    }
+
+    fn trim_end(&self) -> f32 {
+        self.trim_end.unwrap_or_else(|| self.duration())
+    }
+
+    fn is_trimmed(&self) -> bool {
+        let duration = self.duration();
+        duration > 0. && (self.trim_start > 0.05 || self.trim_end() < duration - 0.05)
+    }
+
+    fn time_from_x(&self, x: Pixels) -> f32 {
+        let bounds = self.seek_bounds.get();
+        if bounds.size.width <= px(0.) {
+            return 0.;
+        }
+        ((x - bounds.origin.x) / bounds.size.width).clamp(0., 1.) * self.duration()
+    }
+
+    fn set_trim_start(&mut self, time: f32) {
+        self.trim_start = time.min(self.trim_end() - MIN_TRIM_GAP).max(0.);
+    }
+
+    fn set_trim_end(&mut self, time: f32) {
+        self.trim_end = Some(time.max(self.trim_start + MIN_TRIM_GAP).min(self.duration()));
+    }
+
+    fn drag_trim(&mut self, x: Pixels) {
+        let time = self.time_from_x(x);
+        match self.drag {
+            Some(Drag::TrimStart) => self.set_trim_start(time),
+            Some(Drag::TrimEnd) => self.set_trim_end(time),
+            _ => return,
+        }
+        self.drag_moved = true;
+        let shown = if self.drag == Some(Drag::TrimStart) { self.trim_start } else { self.trim_end() };
+        if let Some(player) = self.player() {
+            player.seek(Duration::from_secs_f32(shown));
+        }
+    }
+
+    fn end_drag(&mut self, cx: &mut Context<Self>) {
+        let trimming = matches!(self.drag, Some(Drag::TrimStart | Drag::TrimEnd));
+        if trimming && self.drag_moved {
+            let start = Duration::from_secs_f32(self.trim_start);
+            if let Some(player) = self.player() {
+                player.seek(start);
+                player.play();
+            }
+        }
+        self.drag = None;
+        self.drag_moved = false;
+        cx.notify();
+    }
+
+    /// Selection mode stops at the trim end instead of playing on.
+    fn stop_at_selection_end(&self) {
+        let end = self.trim_end();
+        if let Some(player) = self.player().filter(|p| self.play_selection && p.playing()) {
+            if player.position().as_secs_f32() >= end - 0.02 {
+                player.pause();
+                player.seek(Duration::from_secs_f32(end));
+            }
+        }
+    }
+
+    fn save_clip(&mut self, cx: &mut Context<Self>) {
+        if self.saving.is_some() || !self.is_trimmed() {
+            return;
+        }
+        let source = self.item().clone();
+        let start_ms = (self.trim_start * 1000.).round() as u64;
+        let end_ms = (self.trim_end() * 1000.).round() as u64;
+        let progress = Arc::new(Mutex::new(0.));
+        self.saving = Some(progress.clone());
+        self.save_error = None;
+        cx.notify();
+
+        let job = cx.background_spawn({
+            let progress = progress.clone();
+            let path = source.path.clone();
+            async move {
+                let options = clip_export::Options::from_settings(&crate::settings::Settings::load());
+                clip_export::export(&path, start_ms, end_ms, &options, |p| *progress.lock().unwrap() = p)
+            }
+        });
+        self._save = cx.spawn(async move |this, cx| {
+            let result = job.await;
+            this.update(cx, |this, cx| {
+                this.saving = None;
+                match result {
+                    Ok(path) => this.clip_saved(&source, path, (end_ms - start_ms) as f64 / 1000., cx),
+                    Err(err) => this.save_error = Some(format!("Couldn't save clip: {err}").into()),
+                }
+                cx.notify();
+            })
+            .ok();
+        });
+    }
+
+    fn clip_saved(&mut self, source: &VideoItem, path: std::path::PathBuf, duration: f64, cx: &mut Context<Self>) {
+        let file_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let name = match source.name.rsplit_once('/') {
+            Some((dir, _)) => format!("{dir}/{file_name}"),
+            None => file_name,
+        };
+        library::edit_metadata(|map| {
+            let inherited = map.get(&source.name).cloned();
+            let field = |key: &str| inherited.as_ref().and_then(|m| m.get(key)).filter(|v| !v.is_null()).cloned();
+            let mut entry = serde_json::Map::new();
+            if let Some(title) = field("title") {
+                entry.insert("title".into(), title);
+            }
+            if let Some(app) = field("app") {
+                entry.insert("app".into(), app);
+            }
+            entry.insert("created".into(), chrono::Utc::now().timestamp().into());
+            entry.insert("kind".into(), "clip".into());
+            map.insert(name.clone(), serde_json::Value::Object(entry));
+        })
+        .ok();
+
+        let clip = VideoItem {
+            name,
+            size: std::fs::metadata(&path).map_or(0, |m| m.len()),
+            path,
+            modified_ms: Some(chrono::Utc::now().timestamp_millis()),
+            kind: Kind::Clip,
+            favorite: false,
+            youtube_id: None,
+            thumb: None,
+            duration_secs: Some(duration),
+            tags: Vec::new(),
+            ..source.clone()
+        };
+        let at = self.items.iter().position(|item| item.name == source.name).map_or(self.items.len(), |ix| ix + 1);
+        self.items.insert(at, clip);
+        self.tags.insert(at, Vec::new());
+        self.index = at;
+        self.open_current(cx);
+        self.app
+            .update(cx, |app, cx| {
+                app._load = CapcoveApp::load(cx);
+                cx.notify();
+            })
+            .ok();
     }
 
     fn seek_by(&mut self, forward: bool, cx: &mut Context<Self>) {
@@ -462,6 +640,49 @@ impl PlayerView {
         let ratio = if duration > 0. { (position / duration).clamp(0., 1.) } else { 0. };
         let bounds_cell = self.seek_bounds.clone();
         let peaks = self.waveform.clone();
+        let (start, end) = if duration > 0. {
+            ((self.trim_start / duration).clamp(0., 1.), (self.trim_end() / duration).clamp(0., 1.))
+        } else {
+            (0., 1.)
+        };
+        let handle = |id: &'static str, at: f32, drag: Drag| {
+            div()
+                .id(id)
+                .group(id)
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(gpui::relative(at))
+                .ml(px(-8.))
+                .w(px(16.))
+                .flex()
+                .justify_center()
+                .cursor_ew_resize()
+                .child(
+                    div()
+                        .h_full()
+                        .w(px(6.))
+                        .rounded_full()
+                        .bg(c(WHITE))
+                        .border_2()
+                        .border_color(c(ACCENT_400))
+                        .group_hover(id, |s| s.border_color(c(ACCENT_300))),
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                        this.drag = Some(drag);
+                        this.drag_moved = false;
+                        this.play_selection = true;
+                        if let Some(player) = this.player() {
+                            player.pause();
+                        }
+                        cx.stop_propagation();
+                        cx.notify();
+                    }),
+                )
+        };
+        let trimmed = self.is_trimmed();
         div()
             .id("seek-bar")
             .group("seek-bar")
@@ -493,6 +714,19 @@ impl PlayerView {
                 .inset_0()
                 .size_full(),
             )
+            .when(trimmed, |s| {
+                s.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left(gpui::relative(start))
+                        .w(gpui::relative(end - start))
+                        .bg(a(AMBER_400, 0.25))
+                        .border_1()
+                        .border_color(a(AMBER_400, 0.5)),
+                )
+            })
             .child(div().absolute().top_0().bottom_0().left_0().w(gpui::relative(ratio)).bg(a(ACCENT_400, 0.4)))
             .child(
                 div()
@@ -506,6 +740,11 @@ impl PlayerView {
                     .invisible()
                     .group_hover("seek-bar", |s| s.visible()),
             )
+            .child(div().absolute().top_0().bottom_0().left_0().w(gpui::relative(start)).bg(a(BLACK, 0.7)))
+            .child(div().absolute().top_0().bottom_0().right_0().w(gpui::relative(1. - end)).bg(a(BLACK, 0.7)))
+            .when(duration > 0., |s| {
+                s.child(handle("trim-start", start, Drag::TrimStart)).child(handle("trim-end", end, Drag::TrimEnd))
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, _, cx| {
@@ -558,6 +797,24 @@ impl PlayerView {
                 .when(!active, |s| s.text_color(a(WHITE, 0.6)).hover(|s| s.text_color(a(WHITE, 0.9))))
                 .child(label)
         };
+        let bracket = |id: &'static str, label: &'static str| {
+            div()
+                .id(id)
+                .size(px(32.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .font_family("Consolas")
+                .text_size(px(14.))
+                .font_weight(FontWeight::BOLD)
+                .text_color(a(WHITE, 0.8))
+                .cursor_pointer()
+                .hover(|s| s.bg(a(WHITE, 0.1)).text_color(c(WHITE)))
+                .child(label)
+        };
+        let trimmed = self.is_trimmed();
 
         div()
             .flex_none()
@@ -566,6 +823,9 @@ impl PlayerView {
             .pt(px(14.))
             .pb(px(12.))
             .child(self.seek_bar(cx))
+            .when_some(self.save_error.clone(), |s, err| {
+                s.child(div().mb(px(6.)).text_size(px(11.)).text_color(c(RED_400)).child(err))
+            })
             .child(
                 div()
                     .flex()
@@ -642,6 +902,51 @@ impl PlayerView {
                             .child(format!("{} / {}", format::clock(position), format::clock(duration))),
                     )
                     .child(div().flex_1())
+                    .child(bracket("trim-set-start", "[").on_click(cx.listener(|this, _, _, cx| {
+                        let now = this.player().map_or(0., |p| p.position().as_secs_f32());
+                        this.set_trim_start(now);
+                        cx.notify();
+                    })))
+                    .child(bracket("trim-set-end", "]").on_click(cx.listener(|this, _, _, cx| {
+                        let now = this.player().map_or(0., |p| p.position().as_secs_f32());
+                        this.set_trim_end(now);
+                        cx.notify();
+                    })))
+                    .when(trimmed, |s| {
+                        s.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .rounded_full()
+                                .bg(a(WHITE, 0.1))
+                                .p(px(2.))
+                                .text_size(px(11.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(pill("play-full", "Full Video", !self.play_selection).on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.play_selection = false;
+                                        cx.notify();
+                                    },
+                                )))
+                                .child(
+                                    div()
+                                        .id("play-selection")
+                                        .rounded_full()
+                                        .px(px(8.))
+                                        .py(px(4.))
+                                        .cursor_pointer()
+                                        .when(self.play_selection, |s| s.bg(c(AMBER_400)).text_color(c(STONE_950)))
+                                        .when(!self.play_selection, |s| {
+                                            s.text_color(a(WHITE, 0.6)).hover(|s| s.text_color(a(WHITE, 0.9)))
+                                        })
+                                        .child("Selection")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.play_selection = true;
+                                            cx.notify();
+                                        })),
+                                ),
+                        )
+                    })
                     .child(
                         div()
                             .flex()
@@ -662,6 +967,7 @@ impl PlayerView {
                                 },
                             ))),
                     )
+                    .when(trimmed, |s| s.child(self.save_button(cx)))
                     .child(
                         Self::control_button(
                             "fullscreen",
@@ -671,6 +977,46 @@ impl PlayerView {
                         .on_click(cx.listener(|this, _, window, cx| this.toggle_fullscreen(window, cx))),
                     ),
             )
+            .into_any_element()
+    }
+
+    fn save_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        let progress = self.saving.as_ref().map(|p| *p.lock().unwrap());
+        div()
+            .id("save-clip")
+            .relative()
+            .h(px(32.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .px(px(12.))
+            .overflow_hidden()
+            .rounded_full()
+            .bg(a(ACCENT_400, 0.9))
+            .text_size(px(12.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(c(STONE_950))
+            .when(progress.is_none(), |s| s.cursor_pointer().hover(|s| s.bg(c(ACCENT_400))))
+            .when(progress.is_some(), |s| s.opacity(0.8))
+            .child(icon("content-cut", 15., STONE_950))
+            .child(match progress {
+                Some(p) => format!("Saving clip… {}%", (p * 100.).round() as u32),
+                None => "Save Clip".to_owned(),
+            })
+            .when_some(progress, |s, p| {
+                s.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .h(px(2.))
+                        .bg(a(STONE_950, 0.3))
+                        .child(div().h_full().w(gpui::relative(p)).bg(a(STONE_950, 0.7))),
+                )
+            })
+            .on_click(cx.listener(|this, _, _, cx| this.save_clip(cx)))
             .into_any_element()
     }
 
@@ -704,6 +1050,7 @@ impl Render for PlayerView {
         for image in self.retired.drain(..) {
             window.drop_image(image).ok();
         }
+        self.stop_at_selection_end();
         if let Some((seq, Some(frame))) = self.player().map(Player::frame) {
             if seq != self.shown_seq {
                 self.shown_seq = seq;
@@ -730,20 +1077,15 @@ impl Render for PlayerView {
                         cx.notify();
                     }
                     (Some(Drag::Volume), Some(MouseButton::Left)) => this.volume_from_x(event.position.x, cx),
-                    (Some(_), _) => {
-                        this.drag = None;
+                    (Some(Drag::TrimStart | Drag::TrimEnd), Some(MouseButton::Left)) => {
+                        this.drag_trim(event.position.x);
                         cx.notify();
                     }
+                    (Some(_), _) => this.end_drag(cx),
                     _ => {}
                 }
             }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    this.drag = None;
-                    cx.notify();
-                }),
-            )
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.end_drag(cx)))
             .when(!self.fullscreen, |s| s.child(self.header(cx)))
             .child(
                 div()

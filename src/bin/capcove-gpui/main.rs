@@ -7,6 +7,8 @@ mod assets;
 #[cfg(windows)]
 mod audio_devices;
 #[cfg(windows)]
+mod clip_export;
+#[cfg(windows)]
 mod drive;
 mod encoders;
 #[cfg(windows)]
