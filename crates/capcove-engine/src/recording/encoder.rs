@@ -1,5 +1,5 @@
 //! FFmpeg sidecar process management: builds the encode command for the
-//! chosen codec/vendor, spawns it, and pipes raw BGRA frames to its stdin.
+//! chosen codec/vendor, spawns it, and pipes raw NV12 frames to its stdin.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -368,12 +368,47 @@ pub(crate) fn fit_frame_to_dims(bgra: &[u8], src_w: u32, src_h: u32, dst_w: u32,
     std::borrow::Cow::Owned(resized.into_raw())
 }
 
+/// Tags the video as BT.709 limited range, matching what the frames are.
+fn push_color_tags(args: &mut Vec<String>) {
+    for (key, value) in [("-color_range", "tv"), ("-colorspace", "bt709"), ("-color_primaries", "bt709"), ("-color_trc", "bt709")] {
+        args.push(key.into());
+        args.push(value.into());
+    }
+}
+
+/// A captured frame as NV12 at the encoder's size.
+pub(crate) fn frame_to_nv12(msg: super::capture_session::FrameMsg, width: u32, height: u32) -> Arc<[u8]> {
+    if msg.nv12 && (msg.width, msg.height) == (width, height) {
+        return Arc::from(msg.pixels);
+    }
+    if msg.nv12 {
+        // Converted for an older size; never expected, so just blank it.
+        return Arc::from(vec![16u8; super::nv12::frame_len(width, height)]);
+    }
+    let fitted = fit_frame_to_dims(&msg.pixels, msg.width, msg.height, width, height);
+    Arc::from(super::nv12::from_bgra(&fitted, width, height))
+}
+
+/// Whether a captured frame is (near-)black.
+pub(crate) fn frame_is_black(msg: &super::capture_session::FrameMsg) -> bool {
+    if msg.nv12 {
+        super::nv12::is_mostly_black(&msg.pixels, msg.width, msg.height)
+    } else {
+        super::placeholder::is_mostly_black(&msg.pixels)
+    }
+}
+
+/// A placeholder card as NV12.
+pub(crate) fn card_nv12(width: u32, height: u32, text: &str) -> Arc<[u8]> {
+    Arc::from(super::nv12::from_bgra(&super::placeholder::render(width, height, text), width, height))
+}
+
 pub struct EncodeJob {
     pub child: CommandChild,
 }
 
 impl EncodeJob {
-    /// Writes one frame's raw BGRA bytes to ffmpeg's stdin. Blocking — call
+    /// Writes one frame's raw NV12 bytes to ffmpeg's stdin. Blocking — call
     /// from a dedicated writer thread, never from the capture callback.
     pub fn write_frame(&mut self, bgra: &[u8]) -> Result<(), String> {
         self.child.write(bgra).map_err(|e| e.to_string())
@@ -639,9 +674,14 @@ fn raw_input_args(even_w: u32, even_h: u32, fps: u32, audio: &[AudioStreamSpec])
     let mut args: Vec<String> = vec![
         "-y".into(),
         "-f".into(), "rawvideo".into(),
-        "-pix_fmt".into(), "bgra".into(),
+        "-pix_fmt".into(), "nv12".into(),
         "-s".into(), format!("{even_w}x{even_h}"),
         "-r".into(), fps.to_string(),
+        // The capture path converts to BT.709 limited range.
+        "-color_range".into(), "tv".into(),
+        "-colorspace".into(), "bt709".into(),
+        "-color_primaries".into(), "bt709".into(),
+        "-color_trc".into(), "bt709".into(),
         "-i".into(), "-".into(),
     ];
     for a in audio {
@@ -717,6 +757,7 @@ pub fn spawn_local(
     args.append(&mut rate_args);
     args.push("-pix_fmt".into());
     args.push("yuv420p".into());
+    push_color_tags(&mut args);
     push_scale_args(&mut args, resolution);
     // A short, explicit GOP (muxers write in keyframe-aligned chunks) keeps
     // a reader tailing the growing file close to the live edge.
@@ -787,6 +828,7 @@ pub fn spawn_live(
     args.append(&mut live_cbr_args(encoder, params.bitrate_kbps, params.cbr_buffer_secs));
     args.push("-pix_fmt".into());
     args.push("yuv420p".into());
+    push_color_tags(&mut args);
     // One combined filter — resolution cap and the live-only fps ceiling
     // both resample the same stream, and ffmpeg only takes one `-vf` chain
     // per output.
@@ -833,7 +875,7 @@ pub fn spawn_fmp4_stream(
     let mut args: Vec<String> = vec![
         "-y".into(),
         "-f".into(), "rawvideo".into(),
-        "-pix_fmt".into(), "bgra".into(),
+        "-pix_fmt".into(), "nv12".into(),
         "-s".into(), format!("{even_w}x{even_h}"),
         // No `-r` here: rawvideo has its own fixed-count-based PTS generator
         // that overrides `-use_wallclock_as_timestamps` whenever `-r` is also
@@ -846,6 +888,11 @@ pub fn spawn_fmp4_stream(
         // filter below reconforms this to a strict constant rate afterwards,
         // duplicating/dropping based on these real timestamps.
         "-use_wallclock_as_timestamps".into(), "1".into(),
+        // The capture path converts to BT.709 limited range.
+        "-color_range".into(), "tv".into(),
+        "-colorspace".into(), "bt709".into(),
+        "-color_primaries".into(), "bt709".into(),
+        "-color_trc".into(), "bt709".into(),
         "-i".into(), "-".into(),
     ];
     push_wallclock_audio_inputs(&mut args, audio);
@@ -857,6 +904,7 @@ pub fn spawn_fmp4_stream(
     args.append(&mut rate_args);
     args.push("-pix_fmt".into());
     args.push("yuv420p".into());
+    push_color_tags(&mut args);
     args.push("-vf".into());
     args.push(scale_and_fps_filter(resolution, fps));
     // Frequent keyframes bound how much footage is unrecoverable when
@@ -905,7 +953,7 @@ pub fn spawn_segmented(
     let mut args: Vec<String> = vec![
         "-y".into(),
         "-f".into(), "rawvideo".into(),
-        "-pix_fmt".into(), "bgra".into(),
+        "-pix_fmt".into(), "nv12".into(),
         "-s".into(), format!("{even_w}x{even_h}"),
         // No `-r` — see `spawn_fmp4_stream`'s identical input args for why:
         // it silently overrides `-use_wallclock_as_timestamps`, defeating the
@@ -913,6 +961,11 @@ pub fn spawn_segmented(
         // the encoded duration below the real elapsed capture time (which
         // otherwise makes saved clips play back sped up).
         "-use_wallclock_as_timestamps".into(), "1".into(),
+        // The capture path converts to BT.709 limited range.
+        "-color_range".into(), "tv".into(),
+        "-colorspace".into(), "bt709".into(),
+        "-color_primaries".into(), "bt709".into(),
+        "-color_trc".into(), "bt709".into(),
         "-i".into(), "-".into(),
     ];
     push_wallclock_audio_inputs(&mut args, audio);
@@ -924,6 +977,7 @@ pub fn spawn_segmented(
     args.append(&mut rate_args);
     args.push("-pix_fmt".into());
     args.push("yuv420p".into());
+    push_color_tags(&mut args);
     args.push("-vf".into());
     args.push(scale_and_fps_filter(resolution, fps));
     // Frequent keyframes keep each 15s segment boundary close to a real

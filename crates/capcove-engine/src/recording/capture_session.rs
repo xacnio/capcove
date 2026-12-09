@@ -20,7 +20,9 @@ use windows_capture::window::Window;
 pub struct FrameMsg {
     pub width: u32,
     pub height: u32,
-    pub bgra: Vec<u8>,
+    pub pixels: Vec<u8>,
+    /// NV12 already at the mailbox's target size; otherwise BGRA.
+    pub nv12: bool,
 }
 
 pub enum PopResult {
@@ -33,11 +35,22 @@ pub struct FrameMailbox {
     slot: Mutex<Option<FrameMsg>>,
     cond: Condvar,
     closed: AtomicBool,
+    target: Mutex<Option<(u32, u32)>>,
 }
 
 impl FrameMailbox {
     pub fn new() -> Arc<Self> {
-        Arc::new(Self { slot: Mutex::new(None), cond: Condvar::new(), closed: AtomicBool::new(false) })
+        Arc::new(Self { slot: Mutex::new(None), cond: Condvar::new(), closed: AtomicBool::new(false), target: Mutex::new(None) })
+    }
+
+    /// The encoder's frame size, once known. From then on the capture
+    /// thread delivers NV12 frames of exactly this size when it can.
+    pub fn set_target(&self, size: (u32, u32)) {
+        *self.target.lock().unwrap() = Some(size);
+    }
+
+    fn target(&self) -> Option<(u32, u32)> {
+        *self.target.lock().unwrap()
     }
 
     fn push(&self, msg: FrameMsg) {
@@ -87,6 +100,8 @@ pub struct FrameSourceFlags {
 pub struct FrameSource {
     mailbox: Arc<FrameMailbox>,
     crop: Option<CropRect>,
+    gpu: Option<super::nv12::GpuConverter>,
+    gpu_failed: bool,
 }
 
 impl GraphicsCaptureApiHandler for FrameSource {
@@ -94,7 +109,7 @@ impl GraphicsCaptureApiHandler for FrameSource {
     type Error = BoxError;
 
     fn new(ctx: Context<Self::Flags>) -> Result<Self, Self::Error> {
-        Ok(Self { mailbox: ctx.flags.mailbox, crop: ctx.flags.crop })
+        Ok(Self { mailbox: ctx.flags.mailbox, crop: ctx.flags.crop, gpu: None, gpu_failed: false })
     }
 
     fn on_frame_arrived(
@@ -102,15 +117,33 @@ impl GraphicsCaptureApiHandler for FrameSource {
         frame: &mut Frame,
         _capture_control: InternalCaptureControl,
     ) -> Result<(), Self::Error> {
-        let mut buffer = frame.buffer()?;
-        let full_w = buffer.width();
-        let full_h = buffer.height();
-        let data = buffer.as_nopadding_buffer()?;
-
+        let full_w = frame.width();
+        let full_h = frame.height();
         // `Window::title_bar_height()` double-applies DPI scaling on a
         // per-monitor-aware caller, which can wrap negative into a huge
         // `u32` — skip a crop that would eat half the frame or more.
         let crop = self.crop.filter(|&(_, cy, _, _)| cy < full_h / 2);
+
+        if let Some(target) = self.mailbox.target().filter(|_| !self.gpu_failed) {
+            let (cx, cy, cw, ch) = crop.unwrap_or((0, 0, full_w, full_h));
+            let cx = cx.min(full_w.saturating_sub(1));
+            let cy = cy.min(full_h.saturating_sub(1));
+            let region = (cx, cy, cw.min(full_w - cx).max(1), ch.min(full_h - cy).max(1));
+            match self.convert_on_gpu(frame, region, target) {
+                Ok(pixels) => {
+                    self.mailbox.push(FrameMsg { width: target.0, height: target.1, pixels, nv12: true });
+                    return Ok(());
+                }
+                Err(e) => {
+                    log::warn!("GPU frame conversion unavailable, converting on the CPU: {e}");
+                    self.gpu_failed = true;
+                    self.gpu = None;
+                }
+            }
+        }
+
+        let mut buffer = frame.buffer()?;
+        let data = buffer.as_nopadding_buffer()?;
 
         if let Some((cx, cy, cw, ch)) = crop {
             let cx = cx.min(full_w.saturating_sub(1));
@@ -125,9 +158,9 @@ impl GraphicsCaptureApiHandler for FrameSource {
                 let end = start + (cw * 4) as usize;
                 out.extend_from_slice(&data[start..end]);
             }
-            self.mailbox.push(FrameMsg { width: cw, height: ch, bgra: out });
+            self.mailbox.push(FrameMsg { width: cw, height: ch, pixels: out, nv12: false });
         } else {
-            self.mailbox.push(FrameMsg { width: full_w, height: full_h, bgra: data.to_vec() });
+            self.mailbox.push(FrameMsg { width: full_w, height: full_h, pixels: data.to_vec(), nv12: false });
         }
         Ok(())
     }
@@ -135,6 +168,24 @@ impl GraphicsCaptureApiHandler for FrameSource {
     fn on_closed(&mut self) -> Result<(), Self::Error> {
         self.mailbox.close();
         Ok(())
+    }
+}
+
+impl FrameSource {
+    fn convert_on_gpu(&mut self, frame: &Frame, region: CropRect, target: (u32, u32)) -> windows::core::Result<Vec<u8>> {
+        use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11Texture2D};
+        use windows::core::Interface as _;
+        use windows_core_capture::Interface as _;
+        // The capture crate uses a newer windows-rs; hand the COM pointer over.
+        let raw = unsafe { frame.as_raw_texture() }.as_raw();
+        let texture = unsafe { ID3D11Texture2D::from_raw_borrowed(&raw) }
+            .ok_or_else(|| windows::core::Error::from(windows::Win32::Foundation::E_POINTER))?;
+        let device: ID3D11Device = unsafe { texture.GetDevice()? };
+        let source = (region.2, region.3);
+        if !self.gpu.as_ref().is_some_and(|gpu| gpu.fits(&device, source, target)) {
+            self.gpu = Some(super::nv12::GpuConverter::new(&device, source, target)?);
+        }
+        self.gpu.as_mut().expect("just made").convert(texture, region)
     }
 }
 
@@ -231,3 +282,5 @@ pub fn monitor_index_and_origin_at(x: i32, y: i32) -> Result<(usize, i32, i32), 
     }
     Err("no monitor contains that point".into())
 }
+
+

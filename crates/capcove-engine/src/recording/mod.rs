@@ -4,6 +4,7 @@ pub mod encoder;
 #[cfg(windows)]
 pub mod game_detect;
 pub mod hud;
+pub mod nv12;
 pub mod placeholder;
 pub mod replay_buffer;
 
@@ -711,6 +712,7 @@ fn spawn_writer_thread(
                         // placeholder cards are cropped/rendered to match.
                         dims = Some(encoder::even_dims(msg.width, msg.height));
                         let (w, h) = dims.unwrap();
+                        mailbox.set_target((w, h));
                         log::info!("first capture frame {}x{} — starting encoder at {w}x{h}", msg.width, msg.height);
                         if let Some(path) = pending_local.take() {
                             match encoder::spawn_local(&app, w, h, fps, &encoder, bitrate_kbps, rate_control, quality, &audio_specs, &audio_codec, &resolution, &container, &path) {
@@ -743,7 +745,7 @@ fn spawn_writer_thread(
                     // picture until a real frame arrives (bounded by the grace window).
                     let in_grace = minimized_behavior == crate::config::MinimizedBehavior::Freeze
                         && (was_minimized || restore_grace.map(|u| std::time::Instant::now() < u).unwrap_or(false));
-                    if in_grace && placeholder::is_mostly_black(&msg.bgra) {
+                    if in_grace && encoder::frame_is_black(&msg) {
                         // swallow it — last_frame stays frozen
                     } else {
                         restore_grace = None;
@@ -752,7 +754,7 @@ fn spawn_writer_thread(
                         // if the recorded window's been resized since (see
                         // `encoder::fit_frame_to_dims`).
                         let (dw, dh) = dims.unwrap();
-                        last_frame = Some(Arc::from(encoder::fit_frame_to_dims(&msg.bgra, msg.width, msg.height, dw, dh).into_owned()));
+                        last_frame = Some(encoder::frame_to_nv12(msg, dw, dh));
                     }
                 }
                 PopResult::TimedOut => {}
@@ -778,7 +780,7 @@ fn spawn_writer_thread(
             let card_text = placeholder::card_for(occlusion, minimized_behavior);
             let bytes: Option<Arc<[u8]>> = match (card_text, dims) {
                 (Some(text), Some((w, h))) => Some(
-                    cards.entry(text).or_insert_with(|| Arc::from(placeholder::render(w, h, text))).clone(),
+                    cards.entry(text).or_insert_with(|| encoder::card_nv12(w, h, text)).clone(),
                 ),
                 _ => last_frame.clone(),
             };
@@ -842,27 +844,22 @@ fn spawn_writer_thread(
 
 /// Best-effort thumbnail for the gallery's in-progress card, encoded off-thread
 /// from the raw frame already in hand (the output file isn't safe to read mid-mux).
-fn spawn_live_thumbnail_snapshot(app: AppHandle, bgra: Arc<[u8]>, width: u32, height: u32) {
+fn spawn_live_thumbnail_snapshot(app: AppHandle, nv12: Arc<[u8]>, width: u32, height: u32) {
     std::thread::spawn(move || {
-        let Some(jpeg) = bgra_to_jpeg(&bgra, width, height) else { return };
+        let Some(jpeg) = nv12_to_jpeg(&nv12, width, height) else { return };
         use base64::Engine;
         let data_url = format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(jpeg));
         let _ = app.emit("recording-thumbnail", serde_json::json!({ "data_url": data_url }));
     });
 }
 
-/// BGRA raw bytes to a downscaled JPEG — same ~320px-wide convention as the
+/// An NV12 frame to a downscaled JPEG — same ~320px-wide convention as the
 /// gallery's cached thumbnails.
-fn bgra_to_jpeg(bgra: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
+fn nv12_to_jpeg(nv12: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
     if width == 0 || height == 0 {
         return None;
     }
-    let mut rgb = vec![0u8; (width as usize) * (height as usize) * 3];
-    for (src, dst) in bgra.chunks_exact(4).zip(rgb.chunks_exact_mut(3)) {
-        dst[0] = src[2];
-        dst[1] = src[1];
-        dst[2] = src[0];
-    }
+    let rgb = nv12::to_rgb(nv12, width, height)?;
     let img = image::RgbImage::from_raw(width, height, rgb)?;
     let target_w = width.min(320).max(1);
     let target_h = (((height as u64) * (target_w as u64)) / (width.max(1) as u64)).max(1) as u32;

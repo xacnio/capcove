@@ -465,6 +465,7 @@ fn spawn_segment_writer(
                                 encoder_open.store(true, Ordering::Relaxed);
                                 // Even size ffmpeg was told via `-s` — see `encoder::fit_frame_to_dims`.
                                 dims = Some((w, h));
+                                mailbox.set_target((w, h));
                             }
                             Err(e) => {
                                 log::error!("failed to start replay buffer encoder: {e}");
@@ -476,7 +477,7 @@ fn spawn_segment_writer(
                     // frames delivered right after a restore.
                     let in_grace = minimized_behavior == crate::config::MinimizedBehavior::Freeze
                         && (was_minimized || restore_grace.map(|u| std::time::Instant::now() < u).unwrap_or(false));
-                    if in_grace && placeholder::is_mostly_black(&msg.bgra) {
+                    if in_grace && encoder::frame_is_black(&msg) {
                         // swallow it — last_frame stays frozen
                     } else if let Some((dw, dh)) = dims {
                         restore_grace = None;
@@ -484,7 +485,7 @@ fn spawn_segment_writer(
                         // — `msg.width/height` can differ from `dims` if the
                         // recorded window's been resized since (see
                         // `encoder::fit_frame_to_dims`).
-                        last_frame = Some(Arc::from(encoder::fit_frame_to_dims(&msg.bgra, msg.width, msg.height, dw, dh).into_owned()));
+                        last_frame = Some(encoder::frame_to_nv12(msg, dw, dh));
                     }
                 }
                 PopResult::TimedOut => {}
@@ -555,7 +556,7 @@ fn spawn_segment_writer(
             let card_text = placeholder::card_for(occlusion, minimized_behavior);
             let bytes: Option<Arc<[u8]>> = match (card_text, dims) {
                 (Some(text), Some((w, h))) => Some(
-                    cards.entry(text).or_insert_with(|| Arc::from(placeholder::render(w, h, text))).clone(),
+                    cards.entry(text).or_insert_with(|| encoder::card_nv12(w, h, text)).clone(),
                 ),
                 _ => last_frame.clone(),
             };
