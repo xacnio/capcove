@@ -3,6 +3,7 @@ mod bulk;
 mod card_menu;
 mod chrome;
 mod desktop;
+mod picker;
 mod drive_sync;
 mod folder_edit;
 mod folders;

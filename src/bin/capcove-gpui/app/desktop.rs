@@ -136,10 +136,30 @@ impl CapcoveApp {
         let Some(engine) = crate::engine::handle() else { return };
         match shortcuts::run_slot_id(engine, slot) {
             None => {}
-            Some(Request::PickWindow { .. } | Request::PickArea | Request::Wheel) => {
+            Some(Request::Wheel) => {
                 self.toast_with(crate::i18n::t("Not available yet").into(), true, cx);
             }
+            Some(Request::PickWindow { multi_monitor }) => self.pick(true, multi_monitor, cx),
+            Some(Request::PickArea) => self.pick(false, false, cx),
         }
+    }
+
+    fn pick(&mut self, windows: bool, every_monitor: bool, cx: &mut Context<Self>) {
+        if super::picker::is_open() {
+            return;
+        }
+        let Some(engine) = crate::engine::handle().cloned() else { return };
+        cx.spawn(async move |this, cx| {
+            let plan = cx.background_executor().spawn(async move { super::picker::prepare(&engine, windows, every_monitor) }).await;
+            let error = match plan {
+                Ok(plan) => cx.update(|cx| super::picker::open(plan, cx)).ok().and_then(|r| r.err()).map(|e| e.to_string()),
+                Err(error) => Some(error),
+            };
+            if let Some(error) = error {
+                let _ = this.update(cx, |this, cx| this.toast_with(error.into(), true, cx));
+            }
+        })
+        .detach();
     }
 
     /// Engine events that change the tray or the shortcuts.
@@ -298,7 +318,7 @@ impl Hotkeys {
     }
 }
 
-fn hwnd(window: &Window) -> Option<windows::Win32::Foundation::HWND> {
+pub(super) fn hwnd(window: &Window) -> Option<windows::Win32::Foundation::HWND> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     match HasWindowHandle::window_handle(window).ok()?.as_raw() {
         RawWindowHandle::Win32(handle) => Some(windows::Win32::Foundation::HWND(handle.hwnd.get() as *mut _)),

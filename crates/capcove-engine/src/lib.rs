@@ -48,7 +48,7 @@ pub(crate) fn notify(app: &AppHandle, title: &str, body: &str) {
     toast::show(app, "info", toast::ToastCategory::General, title, body);
 }
 
-pub(crate) fn notify_error(app: &AppHandle, body: &str) {
+pub fn notify_error(app: &AppHandle, body: &str) {
     toast::show(app, "error", toast::ToastCategory::General, "Capcove — Error", body);
 }
 
