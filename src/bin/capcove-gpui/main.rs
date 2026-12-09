@@ -35,6 +35,8 @@ mod sound;
 mod theme;
 #[cfg(windows)]
 mod thumbs;
+#[cfg(windows)]
+mod updater;
 
 #[cfg(windows)]
 fn main() {

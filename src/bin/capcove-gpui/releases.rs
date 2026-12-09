@@ -39,6 +39,8 @@ pub fn fetch() -> Result<Vec<Release>, String> {
 pub struct Update {
     pub version: String,
     pub notes: String,
+    /// Set when this copy can install the release itself.
+    pub package: Option<crate::updater::Package>,
 }
 
 /// The newer release the installer feed points at, if any.
@@ -54,6 +56,7 @@ pub fn check_update() -> Result<Option<Update>, String> {
     Ok((compare(version, CURRENT) == Ordering::Greater).then(|| Update {
         version: version.to_owned(),
         notes: feed["notes"].as_str().unwrap_or_default().to_owned(),
+        package: crate::updater::package(&feed),
     }))
 }
 

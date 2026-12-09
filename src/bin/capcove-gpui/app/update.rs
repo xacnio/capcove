@@ -1,5 +1,9 @@
 //! Update check: status in Settings → About and the "update available" modal.
 
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
 use crate::i18n::{t, tf};
 use gpui::{div, prelude::*, px, relative, AnyElement, Context, FontWeight, SharedString};
 
@@ -16,6 +20,32 @@ pub(super) enum UpdateStatus {
     UpToDate,
     Error(SharedString),
     Available(Update),
+    Downloading(Arc<AtomicU8>),
+    Installing,
+}
+
+impl UpdateStatus {
+    fn busy(&self) -> bool {
+        matches!(self, Self::Checking | Self::Downloading(_) | Self::Installing)
+    }
+
+    /// Progress text while an update is being fetched or started.
+    fn progress(&self) -> Option<String> {
+        match self {
+            Self::Downloading(done) => Some(tf("Downloading update… {}%", &[&done.load(Ordering::Relaxed).to_string()])),
+            Self::Installing => Some(t("Starting the installer…").into()),
+            _ => None,
+        }
+    }
+}
+
+/// What the main update button says.
+fn action_label(update: &Update) -> String {
+    if update.package.is_some() {
+        t("Download & Install").into()
+    } else {
+        t("Open download page").into()
+    }
 }
 
 fn check_button(cx: &mut Context<CapcoveApp>) -> AnyElement {
@@ -42,7 +72,7 @@ fn check_button(cx: &mut Context<CapcoveApp>) -> AnyElement {
 impl CapcoveApp {
     /// `startup` shows the modal when a newer version exists.
     pub(super) fn check_for_update(&mut self, startup: bool, cx: &mut Context<Self>) {
-        if matches!(self.update_status, UpdateStatus::Checking) {
+        if self.update_status.busy() {
             return;
         }
         self.update_status = UpdateStatus::Checking;
@@ -61,6 +91,60 @@ impl CapcoveApp {
                     Err(err) => UpdateStatus::Error(err.into()),
                 };
                 cx.notify();
+            })
+            .ok();
+        });
+    }
+
+    /// Installs when the feed has a package for this copy, otherwise opens the release page.
+    fn run_update(&mut self, update: Update, cx: &mut Context<Self>) {
+        let Some(package) = update.package.clone() else {
+            cx.open_url(&releases::release_page(&update.version));
+            self.update_modal = None;
+            cx.notify();
+            return;
+        };
+        if self.update_status.busy() {
+            return;
+        }
+        let done = Arc::new(AtomicU8::new(0));
+        self.update_status = UpdateStatus::Downloading(done.clone());
+        cx.notify();
+        self.update_task = cx.spawn(async move |this, cx| {
+            let download = cx.background_spawn({
+                let (package, done) = (package.clone(), done.clone());
+                async move { crate::updater::download(&package, &done) }
+            });
+            let ticker = cx.spawn({
+                let this = this.clone();
+                async move |cx| loop {
+                    cx.background_executor().timer(Duration::from_millis(200)).await;
+                    if this.update(cx, |_, cx| cx.notify()).is_err() {
+                        break;
+                    }
+                }
+            });
+            let result = download.await;
+            drop(ticker);
+            let result = match result {
+                Ok(data) => {
+                    this.update(cx, |this, cx| {
+                        this.update_status = UpdateStatus::Installing;
+                        cx.notify();
+                    })
+                    .ok();
+                    cx.background_spawn(async move { crate::updater::install(&package, &data) }).await
+                }
+                Err(err) => Err(err),
+            };
+            this.update(cx, |this, cx| match result {
+                Ok(()) => cx.quit(),
+                Err(err) => {
+                    log::error!("update failed: {err}");
+                    this.update_status = UpdateStatus::Error(err.into());
+                    this.update_modal = None;
+                    cx.notify();
+                }
             })
             .ok();
         });
@@ -85,8 +169,11 @@ impl CapcoveApp {
                 .child(line(format!("Couldn't check for updates: {err}"), RED_400))
                 .child(check_button(cx))
                 .into_any_element(),
+            UpdateStatus::Downloading(_) | UpdateStatus::Installing => {
+                line(self.update_status.progress().unwrap_or_default(), ACCENT_400).into_any_element()
+            }
             UpdateStatus::Available(update) => {
-                let version = update.version.clone();
+                let target = update.clone();
                 div()
                     .flex()
                     .flex_col()
@@ -119,8 +206,8 @@ impl CapcoveApp {
                             .text_color(c(ACCENT_400))
                             .cursor_pointer()
                             .hover(|s| s.bg(a(ACCENT_700, 0.3)).text_color(c(ACCENT_300)))
-                            .child(t("Open download page"))
-                            .on_click(move |_, _, cx| cx.open_url(&releases::release_page(&version))),
+                            .child(action_label(update))
+                            .on_click(cx.listener(move |this, _, _, cx| this.run_update(target.clone(), cx))),
                     )
                     .into_any_element()
             }
@@ -130,7 +217,9 @@ impl CapcoveApp {
 
     pub(super) fn update_modal_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let update = self.update_modal.as_ref()?;
-        let version = update.version.clone();
+        let target = update.clone();
+        let progress = self.update_status.progress();
+        let busy = progress.is_some();
         let close = cx.listener(|this, _, _, cx| {
             this.update_modal = None;
             cx.notify();
@@ -199,7 +288,7 @@ impl CapcoveApp {
                             .cursor_pointer()
                             .hover(|s| s.bg(a(STONE_700, 0.6)).text_color(c(STONE_100)))
                             .child(t("Later"))
-                            .on_click(close),
+                            .when(!busy, |s| s.on_click(close)),
                     )
                     .child(
                         div()
@@ -216,12 +305,8 @@ impl CapcoveApp {
                             .text_color(c(STONE_950))
                             .cursor_pointer()
                             .hover(|s| s.bg(c(ACCENT_400)))
-                            .child(t("Open download page"))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.open_url(&releases::release_page(&version));
-                                this.update_modal = None;
-                                cx.notify();
-                            })),
+                            .child(progress.unwrap_or_else(|| action_label(update)))
+                            .when(!busy, |s| s.on_click(cx.listener(move |this, _, _, cx| this.run_update(target.clone(), cx)))),
                     ),
             );
         Some(
