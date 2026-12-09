@@ -50,6 +50,7 @@ pub(crate) struct DirectXDevices {
 
 impl DirectXDevices {
     pub(crate) fn new() -> Result<Self> {
+        let started = std::time::Instant::now();
         let debug_layer_available = check_debug_layer_available();
         let dxgi_factory =
             get_dxgi_factory(debug_layer_available).context("Creating DXGI factory")?;
@@ -70,6 +71,7 @@ impl DirectXDevices {
             }
             _ => unreachable!(),
         }
+        log::info!("DirectX devices ready in {:?}", started.elapsed());
         Ok(Self {
             adapter,
             dxgi_factory,

@@ -1,0 +1,116 @@
+//! The shared GPU device. The driver keeps a lot of memory per device, so it
+//! is released after a while without windows and made again when needed.
+
+use std::{
+    sync::{
+        Arc, OnceLock, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+use anyhow::{Context as _, Result};
+use parking_lot::{Mutex, RwLock};
+use smallvec::SmallVec;
+
+use crate::{DirectWriteTextSystem, DirectXDevices, SafeHwnd};
+
+const IDLE_RELEASE: Duration = Duration::from_secs(30);
+
+static SLOT: OnceLock<Arc<GpuSlot>> = OnceLock::new();
+
+pub(crate) struct GpuSlot {
+    devices: Mutex<Option<DirectXDevices>>,
+    last_used: Mutex<Instant>,
+    retain: AtomicBool,
+    text_system: Weak<DirectWriteTextSystem>,
+    windows: Weak<RwLock<SmallVec<[SafeHwnd; 4]>>>,
+}
+
+impl GpuSlot {
+    pub(crate) fn new(
+        devices: DirectXDevices,
+        text_system: Weak<DirectWriteTextSystem>,
+        windows: Weak<RwLock<SmallVec<[SafeHwnd; 4]>>>,
+    ) -> Arc<Self> {
+        let slot = Arc::new(Self {
+            devices: Mutex::new(Some(devices)),
+            last_used: Mutex::new(Instant::now()),
+            retain: AtomicBool::new(false),
+            text_system,
+            windows,
+        });
+        let _ = SLOT.set(slot.clone());
+        slot
+    }
+
+    /// The device, made again when it was released.
+    pub(crate) fn get(&self) -> Result<DirectXDevices> {
+        let mut slot = self.devices.lock();
+        *self.last_used.lock() = Instant::now();
+        if let Some(devices) = slot.as_ref() {
+            return Ok(devices.clone());
+        }
+        let devices = DirectXDevices::new().context("Creating DirectX devices")?;
+        if let Some(text_system) = self.text_system.upgrade() {
+            text_system.handle_gpu_lost(&devices);
+        }
+        *slot = Some(devices.clone());
+        Ok(devices)
+    }
+
+    pub(crate) fn current(&self) -> Option<DirectXDevices> {
+        self.devices.lock().clone()
+    }
+
+    pub(crate) fn replace(&self, devices: &DirectXDevices) {
+        *self.devices.lock() = Some(devices.clone());
+    }
+
+    /// Frees the device once no window has used it for a while.
+    pub(crate) fn release_if_idle(&self) {
+        if self.retain.load(Ordering::Relaxed) {
+            return;
+        }
+        let mut slot = self.devices.lock();
+        if slot.is_none() || self.last_used.lock().elapsed() < IDLE_RELEASE {
+            return;
+        }
+        let has_windows = self.windows.upgrade().is_some_and(|w| !w.read().is_empty());
+        if has_windows {
+            *self.last_used.lock() = Instant::now();
+            return;
+        }
+        slot.take();
+        if let Some(text_system) = self.text_system.upgrade() {
+            text_system.release_gpu();
+        }
+        log::info!("Released the DirectX devices");
+    }
+}
+
+/// Keeps the GPU device ready, so windows open without delay, until called
+/// again with `false`.
+pub fn retain_gpu(retain: bool) {
+    let Some(slot) = SLOT.get() else { return };
+    slot.retain.store(retain, Ordering::Relaxed);
+    *slot.last_used.lock() = Instant::now();
+    if retain && slot.current().is_none() {
+        warm_gpu();
+    }
+}
+
+/// Makes the GPU device in the background, ahead of a window.
+pub fn warm_gpu() {
+    let Some(slot) = SLOT.get().cloned() else { return };
+    *slot.last_used.lock() = Instant::now();
+    if slot.current().is_some() {
+        return;
+    }
+    std::thread::Builder::new()
+        .name("GpuWarmup".to_owned())
+        .spawn(move || {
+            let _ = slot.get();
+        })
+        .ok();
+}

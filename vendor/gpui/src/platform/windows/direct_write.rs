@@ -40,7 +40,8 @@ struct DirectWriteComponent {
     builder: IDWriteFontSetBuilder1,
     text_renderer: Arc<TextRendererWrapper>,
 
-    gpu_state: GPUState,
+    /// Built while a device is up; color glyphs need it.
+    gpu_state: Option<GPUState>,
 }
 
 struct GPUState {
@@ -70,7 +71,7 @@ struct FontIdentifier {
 }
 
 impl DirectWriteComponent {
-    pub fn new(directx_devices: &DirectXDevices) -> Result<Self> {
+    pub fn new() -> Result<Self> {
         // todo: ideally this would not be a large unsafe block but smaller isolated ones for easier auditing
         unsafe {
             let factory: IDWriteFactory5 = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
@@ -85,15 +86,13 @@ impl DirectWriteComponent {
             let locale = String::from_utf16_lossy(&locale_vec);
             let text_renderer = Arc::new(TextRendererWrapper::new(&locale));
 
-            let gpu_state = GPUState::new(directx_devices)?;
-
             Ok(DirectWriteComponent {
                 locale,
                 factory,
                 in_memory_loader,
                 builder,
                 text_renderer,
-                gpu_state,
+                gpu_state: None,
             })
         }
     }
@@ -183,8 +182,8 @@ impl GPUState {
 }
 
 impl DirectWriteTextSystem {
-    pub(crate) fn new(directx_devices: &DirectXDevices) -> Result<Self> {
-        let components = DirectWriteComponent::new(directx_devices)?;
+    pub(crate) fn new() -> Result<Self> {
+        let components = DirectWriteComponent::new()?;
         let system_font_collection = unsafe {
             let mut result = std::mem::zeroed();
             components
@@ -213,6 +212,11 @@ impl DirectWriteTextSystem {
 
     pub(crate) fn handle_gpu_lost(&self, directx_devices: &DirectXDevices) {
         self.0.write().handle_gpu_lost(directx_devices);
+    }
+
+    /// Drops the GPU objects so the device can be freed.
+    pub(crate) fn release_gpu(&self) {
+        self.0.write().components.gpu_state = None;
     }
 }
 
@@ -855,6 +859,7 @@ impl DirectWriteState {
         params: &RenderGlyphParams,
         glyph_bounds: Bounds<DevicePixels>,
     ) -> Result<Vec<u8>> {
+        let gpu_state = self.components.gpu_state.as_ref().context("no GPU device")?;
         let bitmap_size = glyph_bounds.size;
         let subpixel_shift = params
             .subpixel_variant
@@ -949,7 +954,7 @@ impl DirectWriteState {
                     };
                     let bounds = bounds(point(color_bounds.left, color_bounds.top), color_size);
                     glyph_layers.push(GlyphLayerTexture::new(
-                        &self.components.gpu_state,
+                        gpu_state,
                         run_color,
                         bounds,
                         &alpha_data,
@@ -965,7 +970,6 @@ impl DirectWriteState {
             }
         }
 
-        let gpu_state = &self.components.gpu_state;
         let params_buffer = {
             let desc = D3D11_BUFFER_DESC {
                 ByteWidth: std::mem::size_of::<GlyphLayerTextureParams>() as u32,
@@ -1218,7 +1222,7 @@ impl DirectWriteState {
     fn handle_gpu_lost(&mut self, directx_devices: &DirectXDevices) {
         try_to_recover_from_device_lost(
             || GPUState::new(directx_devices).context("Recreating GPU state for DirectWrite"),
-            |gpu_state| self.components.gpu_state = gpu_state,
+            |gpu_state| self.components.gpu_state = Some(gpu_state),
             || {
                 log::error!(
                     "Failed to recreate GPU state for DirectWrite after multiple attempts."

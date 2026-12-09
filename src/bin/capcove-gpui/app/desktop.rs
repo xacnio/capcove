@@ -279,6 +279,9 @@ fn make_tray(sender: Sender<Command>, engine: &capcove_engine::AppHandle) -> Res
     let icon = base_image().and_then(to_icon).ok_or("icon")?;
     let clicks = sender.clone();
     TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
+        if matches!(event, TrayIconEvent::Enter { .. }) {
+            gpui::warm_gpu();
+        }
         let show = matches!(
             event,
             TrayIconEvent::DoubleClick { button: MouseButton::Left, .. }
@@ -314,6 +317,7 @@ impl Hotkeys {
         let lookup = slots.clone();
         GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {
             if event.state == HotKeyState::Pressed {
+                gpui::warm_gpu();
                 if let Some(slot) = lookup.lock().ok().and_then(|slots| slots.get(&event.id).cloned()) {
                     let _ = sender.send(Command::Hotkey(slot));
                 }

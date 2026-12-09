@@ -92,6 +92,11 @@ impl CapcoveApp {
                 }
                 // Redraw only while a badge is showing or one comes or goes.
                 changed |= this.live.active() || live.active() || this.live.playing != live.playing;
+                // Keep the GPU ready while the wheel or recorder bar may be called up.
+                let hold = |live: &Live| live.recording.is_some() || live.buffer.is_some() || live.playing.is_some();
+                if hold(&this.live) != hold(&live) {
+                    gpui::retain_gpu(hold(&live));
+                }
                 let same = this.live.recording.as_ref().map(|s| &s.id) == live.recording.as_ref().map(|s| &s.id);
                 let (thumb, bytes) = if same { (this.live.thumb.take(), this.live.bytes) } else { (None, None) };
                 this.live = Live { thumb, bytes, ..live };
