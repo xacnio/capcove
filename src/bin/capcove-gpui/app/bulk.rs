@@ -6,6 +6,7 @@ use gpui::{anchored, deferred, div, prelude::*, px, AnyElement, Context, FontWei
 use serde_json::{Map, Value};
 
 use super::{icon, CapcoveApp};
+use crate::library::Hosted;
 use crate::theme::*;
 
 pub(super) struct BulkMenu {
@@ -17,6 +18,15 @@ pub(super) enum DeleteTarget {
     Local,
     Drive,
     Both,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BulkAction {
+    Upload,
+    Download,
+    RemoveDrive,
+    DeleteLocal,
+    DeleteAll,
 }
 
 pub(super) struct ConfirmDelete {
@@ -113,15 +123,43 @@ impl CapcoveApp {
         cx.notify();
     }
 
-    /// Selected items that can be deleted here; Drive-only cards have nothing local.
-    fn selected_names(&self) -> Vec<String> {
+    /// Selected items `action` applies to.
+    fn selection_for(&self, action: BulkAction) -> Vec<String> {
         let Some(library) = &self.library else { return Vec::new() };
         library
             .items
             .iter()
-            .filter(|item| self.selected.contains(&item.name) && item.hosted != Some(crate::library::Hosted::Drive))
+            .filter(|item| self.selected.contains(&item.name) && !self.transfers.contains_key(&item.name))
+            .filter(|item| match action {
+                BulkAction::Upload => item.hosted.is_none() && item.drive_id.is_none() && self.drive_connected,
+                BulkAction::Download => item.hosted == Some(Hosted::Drive),
+                BulkAction::RemoveDrive => item.hosted.is_none() && item.drive_id.is_some(),
+                BulkAction::DeleteLocal => item.hosted.is_none(),
+                BulkAction::DeleteAll => true,
+            })
             .map(|item| item.name.clone())
             .collect()
+    }
+
+    fn run_bulk(&mut self, action: BulkAction, cx: &mut Context<Self>) {
+        let names = self.selection_for(action);
+        self.bulk_menu = None;
+        match action {
+            BulkAction::Upload | BulkAction::Download => {
+                self.selected.clear();
+                for name in &names {
+                    if action == BulkAction::Upload {
+                        self.upload_to_drive(name, cx);
+                    } else {
+                        self.download_from_drive(name, cx);
+                    }
+                }
+            }
+            BulkAction::RemoveDrive => self.confirm_delete_from(names, DeleteTarget::Drive, cx),
+            BulkAction::DeleteLocal => self.confirm_delete_from(names, DeleteTarget::Local, cx),
+            BulkAction::DeleteAll => self.confirm_delete_from(names, DeleteTarget::Both, cx),
+        }
+        cx.notify();
     }
 
     /// Deletes without asking; used where the item has no local file to lose.
@@ -228,27 +266,35 @@ impl CapcoveApp {
                             .child(format!("{count} selected")),
                     ),
             )
-            .child(
-                div()
-                    .id("selection-delete")
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .rounded_full()
-                    .bg(a(RED_500, 0.15))
-                    .px(px(12.))
-                    .py(px(6.))
-                    .text_size(px(12.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(c(RED_400))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(a(RED_500, 0.25)))
-                    .child(icon("delete-outline", 13., RED_400))
-                    .child("Delete")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        let names = this.selected_names();
-                        this.confirm_delete(names, cx);
-                    })),
+            .children(
+                [
+                    (BulkAction::Upload, "cloud-upload", "Upload to Drive", false),
+                    (BulkAction::Download, "download", "Download", false),
+                    (BulkAction::RemoveDrive, "cloud", "Remove Drive backup", false),
+                    (BulkAction::DeleteAll, "delete-outline", "Delete", true),
+                ]
+                .into_iter()
+                .filter(|(action, ..)| !self.selection_for(*action).is_empty())
+                .map(|(action, icon_name, label, danger)| {
+                    let (bg, color) = if danger { (RED_500, RED_400) } else { (STONE_800, STONE_200) };
+                    div()
+                        .id(label)
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .rounded_full()
+                        .bg(if danger { a(bg, 0.15) } else { c(bg) })
+                        .px(px(12.))
+                        .py(px(6.))
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(c(color))
+                        .cursor_pointer()
+                        .hover(move |s| if danger { s.bg(a(RED_500, 0.25)) } else { s.bg(c(STONE_700)) })
+                        .child(icon(icon_name, 13., color))
+                        .child(label)
+                        .on_click(cx.listener(move |this, _, _, cx| this.run_bulk(action, cx)))
+                }),
             );
         Some(
             div()
@@ -265,6 +311,44 @@ impl CapcoveApp {
 
     pub(super) fn bulk_menu_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let menu = self.bulk_menu.as_ref()?;
+        let groups: [&[(BulkAction, &str, &str, u32)]; 2] = [
+            &[
+                (BulkAction::Upload, "cloud-upload", "Upload to Drive", STONE_200),
+                (BulkAction::Download, "download", "Download", STONE_200),
+            ],
+            &[
+                (BulkAction::DeleteLocal, "hard-drive", "Delete local copy", RED_400),
+                (BulkAction::RemoveDrive, "cloud", "Remove Drive backup", RED_400),
+                (BulkAction::DeleteAll, "delete-outline", "Delete everywhere", RED_400),
+            ],
+        ];
+        let mut rows: Vec<AnyElement> = Vec::new();
+        for group in groups {
+            let available: Vec<_> = group.iter().filter(|(action, ..)| !self.selection_for(*action).is_empty()).collect();
+            if available.is_empty() {
+                continue;
+            }
+            rows.push(div().my(px(4.)).h(px(1.)).bg(c(STONE_800)).into_any_element());
+            for &&(action, icon_name, label, color) in &available {
+                rows.push(
+                    div()
+                        .id(label)
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .px(px(14.))
+                        .py(px(8.))
+                        .text_size(px(13.))
+                        .text_color(c(color))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(c(STONE_800)))
+                        .child(icon(icon_name, 14., color))
+                        .child(label)
+                        .on_click(cx.listener(move |this, _, _, cx| this.run_bulk(action, cx)))
+                        .into_any_element(),
+                );
+            }
+        }
         Some(
             deferred(
                 anchored().position(menu.position).snap_to_window_with_margin(px(8.)).child(
@@ -287,26 +371,7 @@ impl CapcoveApp {
                                 .text_color(c(STONE_500))
                                 .child(format!("{} SELECTED", self.selected.len())),
                         )
-                        .child(div().my(px(4.)).h(px(1.)).bg(c(STONE_800)))
-                        .child(
-                            div()
-                                .id("bulk-delete-local")
-                                .flex()
-                                .items_center()
-                                .gap(px(10.))
-                                .px(px(14.))
-                                .py(px(8.))
-                                .text_size(px(13.))
-                                .text_color(c(RED_400))
-                                .cursor_pointer()
-                                .hover(|s| s.bg(c(STONE_800)))
-                                .child(icon("hard-drive", 14., RED_400))
-                                .child("Delete local copy")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    let names = this.selected_names();
-                                    this.confirm_delete(names, cx);
-                                })),
-                        )
+                        .children(rows)
                         .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                             this.bulk_menu = None;
                             cx.notify();
@@ -323,7 +388,21 @@ impl CapcoveApp {
         let place = match confirm.target {
             DeleteTarget::Local => "local",
             DeleteTarget::Drive => "Drive",
-            DeleteTarget::Both => "local and Drive",
+            DeleteTarget::Both => {
+                let items: Vec<_> = self
+                    .library
+                    .iter()
+                    .flat_map(|library| library.items.iter())
+                    .filter(|item| confirm.names.contains(&item.name))
+                    .collect();
+                let local = items.iter().any(|item| item.hosted.is_none());
+                let drive = items.iter().any(|item| item.drive_id.is_some());
+                match (local, drive) {
+                    (true, true) => "local and Drive",
+                    (false, true) => "Drive",
+                    _ => "local",
+                }
+            }
         };
         let message = match confirm.names.as_slice() {
             [name] => {

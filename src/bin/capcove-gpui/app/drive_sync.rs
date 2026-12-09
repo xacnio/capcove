@@ -1,6 +1,6 @@
 //! Manual Drive transfers from the gallery: upload, download and delete.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui::{div, prelude::*, px, AnyElement, Context, FontWeight, SharedString};
@@ -37,6 +37,29 @@ impl Transfer {
 }
 
 const TOAST_FOR: Duration = Duration::from_secs(5);
+const PARALLEL_TRANSFERS: usize = 2;
+
+static RUNNING: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
+
+/// Limits how many transfers run at once; the rest wait their turn.
+struct Slot;
+
+impl Slot {
+    fn acquire() -> Slot {
+        let (count, freed) = &RUNNING;
+        let mut running = freed.wait_while(count.lock().unwrap(), |n| *n >= PARALLEL_TRANSFERS).unwrap();
+        *running += 1;
+        Slot
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        let (count, freed) = &RUNNING;
+        *count.lock().unwrap() -= 1;
+        freed.notify_one();
+    }
+}
 
 impl CapcoveApp {
     pub(super) fn drive_folder_name(&self) -> String {
@@ -72,9 +95,10 @@ impl CapcoveApp {
         }
         let job = Arc::new(Mutex::new(Job::default()));
         self.transfers.insert(name.clone(), Transfer { direction, job: job.clone() });
-        cx.background_spawn({
+        std::thread::spawn({
             let job = job.clone();
-            async move {
+            move || {
+                let _slot = Slot::acquire();
                 let report = |sent, total| {
                     let mut job = job.lock().unwrap();
                     job.sent = sent;
@@ -83,8 +107,7 @@ impl CapcoveApp {
                 let result = work(&report);
                 job.lock().unwrap().result = Some(result);
             }
-        })
-        .detach();
+        });
         cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(Duration::from_millis(200)).await;
             let result = job.lock().unwrap().result.take();

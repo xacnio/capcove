@@ -744,10 +744,16 @@ pub fn upload_file(
     let token = access_token(client, MAIN_SLOT)?;
     let mut segments: Vec<&str> = rel.split('/').collect();
     let file_name = sanitize_filename(segments.pop().unwrap_or(rel));
-    let mut parent = ensure_folder(&token, None, folder_name)?;
-    for segment in segments {
-        parent = ensure_folder(&token, Some(&parent), &sanitize_filename(segment))?;
-    }
+    let parent = {
+        // Parallel uploads into a new folder would otherwise each create their own copy of it.
+        static RESOLVING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = RESOLVING.lock().unwrap_or_else(|e| e.into_inner());
+        let mut parent = ensure_folder(&token, None, folder_name)?;
+        for segment in segments {
+            parent = ensure_folder(&token, Some(&parent), &sanitize_filename(segment))?;
+        }
+        parent
+    };
     if let Some(id) = find_item(&token, Some(&parent), &file_name, false)? {
         record_upload(rel, &id)?;
         return Ok(id);
