@@ -16,7 +16,7 @@ const REFRESH_AFTER: Duration = Duration::from_secs(7 * 24 * 3600);
 /// Build-time snapshot of the catalog, so a fresh install has the full game
 /// list immediately, offline included. Superseded by the disk cache once
 /// refresh/sync writes one.
-const EMBEDDED_CATALOG: &[u8] = include_bytes!("../resources/games_catalog.json");
+pub const EMBEDDED_CATALOG: &[u8] = include_bytes!("../resources/games_catalog.json");
 
 /// Shared format for `game_icons.pack`/`game_covers.pack`: `[u32 LE index
 /// length][index JSON {name: [offset, len]}][blob bytes]`. Bundled as

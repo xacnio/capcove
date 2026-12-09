@@ -1,4 +1,4 @@
-// Regenerates src-tauri/resources/games_catalog.json — the embedded snapshot the
+// Regenerates crates/capcove-engine/resources/games_catalog.json — the embedded snapshot the
 // app falls back to before its first live catalog refresh (games_db::refresh_catalog).
 // Downloads Discord's detectable-apps list and keeps only the fields detection and
 // art need, including third_party_skus for store-based (Steam/Epic/Xbox) detection.
@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, "$1")), "..");
-const OUT = path.join(ROOT, "src-tauri", "resources", "games_catalog.json");
+const OUT = path.join(ROOT, "crates", "capcove-engine", "resources", "games_catalog.json");
 const CATALOG_URL = "https://discord.com/api/v9/applications/detectable";
 
 console.log("downloading detectable-apps catalog…");

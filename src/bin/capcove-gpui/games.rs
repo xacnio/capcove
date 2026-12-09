@@ -115,7 +115,7 @@ impl Catalog {
         config_dir()
             .and_then(|dir| std::fs::read(dir.join("cache").join("games_db.json")).ok())
             .and_then(|bytes| Self::parse(&bytes))
-            .or_else(|| resource("games_catalog.json").and_then(|p| std::fs::read(p).ok()).and_then(|b| Self::parse(&b)))
+            .or_else(|| Self::parse(capcove_engine::games_db::EMBEDDED_CATALOG))
             .unwrap_or_default()
     }
 }
@@ -607,5 +607,13 @@ fn render_icon(hicon: windows::Win32::UI::WindowsAndMessaging::HICON, size: i32)
         let mut png = Vec::new();
         image.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).ok()?;
         Some(png)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn embedded_catalog_parses() {
+        assert!(super::Catalog::parse(capcove_engine::games_db::EMBEDDED_CATALOG).is_some());
     }
 }
