@@ -23,6 +23,7 @@ pub const AMBER_500: u32 = 0xf59e0b;
 pub const RED_400: u32 = 0xf87171;
 pub const RED_500: u32 = 0xef4444;
 pub const RED_600: u32 = 0xdc2626;
+pub const SKY_400: u32 = 0x38bdf8;
 pub const EMERALD_400: u32 = 0x34d399;
 pub const EMERALD_500: u32 = 0x10b981;
 pub const WHITE: u32 = 0xffffff;

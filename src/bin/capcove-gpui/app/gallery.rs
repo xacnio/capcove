@@ -487,7 +487,7 @@ impl CapcoveApp {
                     ),
             )
             .when_some(transfer, |s, (direction, fraction)| {
-                let tint = if direction == Direction::Upload { ACCENT_400 } else { EMERALD_400 };
+                let tint = if direction == Direction::Upload { ACCENT_400 } else { SKY_400 };
                 s.child(
                     div()
                         .absolute()

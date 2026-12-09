@@ -14,7 +14,7 @@ use crate::theme::*;
 const TITLEBAR_H: f32 = 56.;
 
 impl CapcoveApp {
-    pub(super) fn titlebar(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn titlebar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let maximized = window.is_maximized();
         let wide = window.viewport_size().width >= px(640.);
 
@@ -162,7 +162,35 @@ impl CapcoveApp {
                     .px(px(10.))
                     .child(round_button("wheel", "donut", 18.))
                     .child(modes)
-                    .child(round_button("transfers", "cloud", 18.))
+                    .child(
+                        div()
+                            .relative()
+                            .child(round_button("transfers", "cloud", 18.).on_click(cx.listener(|this, _, _, cx| {
+                                let just_closed = this.transfer_panel_closed.is_some_and(|at| at.elapsed().as_millis() < 300);
+                                this.transfer_panel = !this.transfer_panel && !just_closed;
+                                cx.notify();
+                            })))
+                            .when(!self.transfers.is_empty(), |s| {
+                                s.child(
+                                    div()
+                                        .absolute()
+                                        .top(px(2.))
+                                        .right(px(2.))
+                                        .min_w(px(16.))
+                                        .h(px(16.))
+                                        .px(px(4.))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .rounded_full()
+                                        .bg(c(ACCENT_500))
+                                        .text_size(px(9.))
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(c(STONE_950))
+                                        .child(self.transfers.len().to_string()),
+                                )
+                            }),
+                    )
                     .child(avatar),
             )
             .child(

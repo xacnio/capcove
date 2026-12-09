@@ -175,6 +175,9 @@ pub struct CapcoveApp {
     /// Items whose files are being deleted.
     deleting: HashSet<String>,
     transfers: HashMap<String, drive_sync::Transfer>,
+    transfer_history: Vec<drive_sync::Finished>,
+    transfer_panel: bool,
+    transfer_panel_closed: Option<Instant>,
     /// Deleted from Drive this session; the listing can lag behind.
     removed_drive_ids: HashSet<String>,
     drive_connected: bool,
@@ -283,6 +286,9 @@ impl CapcoveApp {
             confirm_delete: None,
             deleting: HashSet::new(),
             transfers: HashMap::new(),
+            transfer_history: Vec::new(),
+            transfer_panel: false,
+            transfer_panel_closed: None,
             removed_drive_ids: HashSet::new(),
             drive_connected: false,
             toast: None,
@@ -503,6 +509,7 @@ impl Render for CapcoveApp {
             .children(self.whats_new_overlay(cx))
             .children(self.legal_doc_overlay(cx))
             .children(self.storage_summary_overlay(cx))
+            .children(self.transfer_panel_overlay(cx))
             .children(self.toast_overlay())
     }
 }

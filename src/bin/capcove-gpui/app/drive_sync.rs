@@ -18,6 +18,8 @@ pub(super) enum Direction {
 
 #[derive(Default)]
 struct Job {
+    started: bool,
+    cancelled: bool,
     sent: u64,
     total: u64,
     result: Option<Result<(), String>>,
@@ -34,31 +36,62 @@ impl Transfer {
         let job = self.job.lock().unwrap();
         (job.total > 0).then(|| (job.sent as f32 / job.total as f32).min(1.))
     }
+
+    pub fn started(&self) -> bool {
+        self.job.lock().unwrap().started
+    }
+}
+
+pub(super) struct Finished {
+    pub name: String,
+    pub direction: Direction,
+    pub error: Option<String>,
 }
 
 const TOAST_FOR: Duration = Duration::from_secs(5);
 const PARALLEL_TRANSFERS: usize = 2;
+const HISTORY_LEN: usize = 8;
+const CANCELLED: &str = "Cancelled";
 
-static RUNNING: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
+struct Queue {
+    running: usize,
+    paused: bool,
+}
 
-/// Limits how many transfers run at once; the rest wait their turn.
+static QUEUE: (Mutex<Queue>, Condvar) = (Mutex::new(Queue { running: 0, paused: false }), Condvar::new());
+
+/// Limits how many transfers run at once; the rest wait their turn or while paused.
 struct Slot;
 
 impl Slot {
-    fn acquire() -> Slot {
-        let (count, freed) = &RUNNING;
-        let mut running = freed.wait_while(count.lock().unwrap(), |n| *n >= PARALLEL_TRANSFERS).unwrap();
-        *running += 1;
-        Slot
+    /// `None` when the job was cancelled while waiting.
+    fn acquire(job: &Mutex<Job>) -> Option<Slot> {
+        let (queue, changed) = &QUEUE;
+        let mut queue = changed
+            .wait_while(queue.lock().unwrap(), |q| {
+                !job.lock().unwrap().cancelled && (q.paused || q.running >= PARALLEL_TRANSFERS)
+            })
+            .unwrap();
+        let mut job = job.lock().unwrap();
+        if job.cancelled {
+            return None;
+        }
+        job.started = true;
+        queue.running += 1;
+        Some(Slot)
     }
 }
 
 impl Drop for Slot {
     fn drop(&mut self) {
-        let (count, freed) = &RUNNING;
-        *count.lock().unwrap() -= 1;
-        freed.notify_one();
+        let (queue, changed) = &QUEUE;
+        queue.lock().unwrap().running -= 1;
+        changed.notify_all();
     }
+}
+
+pub(super) fn queue_paused() -> bool {
+    QUEUE.0.lock().unwrap().paused
 }
 
 impl CapcoveApp {
@@ -98,7 +131,10 @@ impl CapcoveApp {
         std::thread::spawn({
             let job = job.clone();
             move || {
-                let _slot = Slot::acquire();
+                let Some(_slot) = Slot::acquire(&job) else {
+                    job.lock().unwrap().result = Some(Err(CANCELLED.into()));
+                    return;
+                };
                 let report = |sent, total| {
                     let mut job = job.lock().unwrap();
                     job.sent = sent;
@@ -116,7 +152,15 @@ impl CapcoveApp {
                     this.transfers.remove(&name);
                     match result {
                         Ok(()) => this._load = Self::load(cx),
+                        Err(err) if err == CANCELLED => {}
                         Err(err) => this.show_toast(err.clone(), cx),
+                    }
+                    if result.as_ref().err().is_none_or(|err| err != CANCELLED) {
+                        this.transfer_history.insert(
+                            0,
+                            Finished { name: name.clone(), direction, error: result.as_ref().err().cloned() },
+                        );
+                        this.transfer_history.truncate(HISTORY_LEN);
                     }
                 }
                 cx.notify();
@@ -126,6 +170,26 @@ impl CapcoveApp {
             }
         })
         .detach();
+        cx.notify();
+    }
+
+    pub(super) fn toggle_queue_pause(&mut self, cx: &mut Context<Self>) {
+        let (queue, changed) = &QUEUE;
+        let mut queue = queue.lock().unwrap();
+        queue.paused = !queue.paused;
+        changed.notify_all();
+        cx.notify();
+    }
+
+    /// Drops every transfer that has not started yet.
+    pub(super) fn clear_queue(&mut self, cx: &mut Context<Self>) {
+        for transfer in self.transfers.values() {
+            let mut job = transfer.job.lock().unwrap();
+            if !job.started {
+                job.cancelled = true;
+            }
+        }
+        QUEUE.1.notify_all();
         cx.notify();
     }
 
@@ -214,4 +278,194 @@ impl CapcoveApp {
                 .into_any_element(),
         )
     }
+
+    pub(super) fn transfer_panel_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.transfer_panel {
+            return None;
+        }
+        let mut active: Vec<(&String, &Transfer)> = self.transfers.iter().filter(|(_, t)| t.started()).collect();
+        let mut waiting: Vec<(&String, &Transfer)> = self.transfers.iter().filter(|(_, t)| !t.started()).collect();
+        active.sort_by(|a, b| a.0.cmp(b.0));
+        waiting.sort_by(|a, b| a.0.cmp(b.0));
+        let paused = queue_paused();
+        let done = self.transfer_history.iter().filter(|f| f.error.is_none()).count();
+        let failed = self.transfer_history.len() - done;
+        let empty = self.transfers.is_empty() && self.transfer_history.is_empty();
+
+        let header_button = |id: &'static str, name: &'static str, hover: u32| {
+            div()
+                .id(id)
+                .group(id)
+                .rounded(px(4.))
+                .p(px(4.))
+                .cursor_pointer()
+                .hover(|s| s.bg(c(STONE_800)))
+                .child(icon(name, 13., STONE_500).group_hover(id, move |s| s.text_color(c(hover))))
+        };
+        let header = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_between()
+            .border_b_1()
+            .border_color(a(STONE_800, 0.6))
+            .px(px(12.))
+            .py(px(10.))
+            .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(c(STONE_200)).child("Transfer Queue"))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .child(header_button("transfer-refresh", "refresh", STONE_200).on_click(cx.listener(|this, _, _, cx| {
+                        this._load = Self::load(cx);
+                        cx.notify();
+                    })))
+                    .when(paused || !self.transfers.is_empty(), |s| {
+                        s.child(
+                            header_button("transfer-pause", if paused { "play-arrow" } else { "pause" }, STONE_200)
+                                .on_click(cx.listener(|this, _, _, cx| this.toggle_queue_pause(cx))),
+                        )
+                    })
+                    .when(!waiting.is_empty(), |s| {
+                        s.child(
+                            header_button("transfer-clear", "hud-square", RED_400)
+                                .on_click(cx.listener(|this, _, _, cx| this.clear_queue(cx))),
+                        )
+                    })
+                    .child(header_button("transfer-close", "x", STONE_200).on_click(cx.listener(|this, _, _, cx| {
+                        this.transfer_panel = false;
+                        cx.notify();
+                    }))),
+            );
+
+        let summary = (!empty).then(|| {
+            let part = |text: String, color: u32| div().text_color(c(color)).child(text);
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .border_b_1()
+                .border_color(a(STONE_800, 0.4))
+                .px(px(12.))
+                .py(px(6.))
+                .text_size(px(10.))
+                .when(paused, |s| s.child(part("Paused".into(), ACCENT_400)))
+                .when(!waiting.is_empty(), |s| s.child(part(format!("{} waiting", waiting.len()), STONE_500)))
+                .when(done > 0, |s| s.child(part(format!("{done} done"), EMERALD_500)))
+                .when(failed > 0, |s| s.child(part(format!("{failed} failed"), RED_400)))
+        });
+
+        let mut rows: Vec<AnyElement> = Vec::new();
+        for (name, transfer) in active.iter().chain(waiting.iter()) {
+            let started = transfer.started();
+            rows.push(transfer_row(name, transfer.direction, started.then(|| transfer.fraction()), None, Some(started)));
+        }
+        for finished in &self.transfer_history {
+            rows.push(transfer_row(&finished.name, finished.direction, None, Some(finished.error.as_deref()), None));
+        }
+        let body = div()
+            .id("transfer-list")
+            .flex_1()
+            .min_h(px(0.))
+            .overflow_y_scroll()
+            .map(|s| {
+                if empty {
+                    s.child(
+                        div()
+                            .h(px(96.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(11.))
+                            .text_color(c(STONE_600))
+                            .child("Queue empty"),
+                    )
+                } else {
+                    s.children(rows)
+                }
+            });
+
+        Some(
+            div()
+                .id("transfer-panel")
+                .occlude()
+                .absolute()
+                .top(px(52.))
+                .right(px(150.))
+                .w(px(320.))
+                .max_h(px(420.))
+                .flex()
+                .flex_col()
+                .overflow_hidden()
+                .rounded(px(12.))
+                .border_1()
+                .border_color(c(STONE_800))
+                .bg(c(STONE_950))
+                .shadow_2xl()
+                .child(header)
+                .children(summary)
+                .child(body)
+                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                    this.transfer_panel = false;
+                    this.transfer_panel_closed = Some(Instant::now());
+                    cx.notify();
+                }))
+                .into_any_element(),
+        )
+    }
+}
+
+/// `progress` is set for running rows, `outcome` for finished ones.
+fn transfer_row(
+    name: &str,
+    direction: Direction,
+    progress: Option<Option<f32>>,
+    outcome: Option<Option<&str>>,
+    started: Option<bool>,
+) -> AnyElement {
+    let tint = if direction == Direction::Upload { ACCENT_400 } else { SKY_400 };
+    let dot = match (started, outcome) {
+        (Some(true), _) => tint,
+        (_, Some(None)) => EMERALD_400,
+        (_, Some(Some(_))) => RED_400,
+        _ => STONE_600,
+    };
+    let fraction = progress.flatten();
+    let file = name.rsplit('/').next().unwrap_or(name).to_owned();
+    div()
+        .border_b_1()
+        .border_color(a(STONE_800, 0.4))
+        .px(px(12.))
+        .py(px(8.))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(div().size(px(6.)).flex_none().rounded_full().bg(c(dot)))
+                .child(icon(if direction == Direction::Upload { "upload" } else { "download" }, 12., tint))
+                .child(div().flex_1().min_w(px(0.)).truncate().text_size(px(12.)).text_color(c(STONE_300)).child(file))
+                .when_some(fraction, |s, f| {
+                    s.child(div().flex_none().text_size(px(10.)).text_color(c(STONE_500)).child(format!("{}%", (f * 100.).round() as u32)))
+                })
+                .when(outcome == Some(None), |s| s.child(icon("check", 11., EMERALD_400)))
+                .when(matches!(outcome, Some(Some(_))), |s| s.child(icon("x", 11., RED_400))),
+        )
+        .when_some(fraction, |s, f| {
+            s.child(
+                div()
+                    .ml(px(14.))
+                    .mt(px(4.))
+                    .h(px(2.))
+                    .rounded_full()
+                    .bg(c(STONE_800))
+                    .child(div().h_full().rounded_full().bg(c(tint)).w(gpui::relative(f))),
+            )
+        })
+        .when_some(outcome.flatten(), |s, err| {
+            s.child(div().ml(px(14.)).mt(px(2.)).truncate().text_size(px(10.)).text_color(c(RED_400)).child(err.to_owned()))
+        })
+        .into_any_element()
 }
