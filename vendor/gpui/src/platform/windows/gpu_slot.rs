@@ -18,6 +18,28 @@ use crate::{DirectWriteTextSystem, DirectXDevices, SafeHwnd};
 const IDLE_RELEASE: Duration = Duration::from_secs(30);
 
 static SLOT: OnceLock<Arc<GpuSlot>> = OnceLock::new();
+static PREPARED: Mutex<Option<std::thread::JoinHandle<Result<DirectXDevices>>>> = Mutex::new(None);
+
+/// Starts making the GPU device before the platform needs it, so loading the
+/// driver overlaps with the app's own startup.
+pub fn prepare_gpu() {
+    let mut prepared = PREPARED.lock();
+    if prepared.is_none() && SLOT.get().is_none() {
+        *prepared = std::thread::Builder::new()
+            .name("GpuPrepare".to_owned())
+            .spawn(DirectXDevices::new)
+            .ok();
+    }
+}
+
+/// The device started by `prepare_gpu`, or a new one.
+pub(crate) fn prepared_devices() -> Result<DirectXDevices> {
+    let handle = PREPARED.lock().take();
+    match handle.map(|handle| handle.join()) {
+        Some(Ok(Ok(devices))) => Ok(devices),
+        _ => DirectXDevices::new(),
+    }
+}
 
 pub(crate) struct GpuSlot {
     devices: Mutex<Option<DirectXDevices>>,

@@ -8,17 +8,25 @@ use capcove_engine::AppHandle;
 
 static ENGINE: OnceLock<AppHandle> = OnceLock::new();
 
+/// When the process started, for startup timing.
+pub static LAUNCHED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
 /// Starts the engine unless another instance owns it. A release build hands
 /// over to that instance and returns false; a debug build runs the UI alone.
 pub fn start() -> bool {
+    LAUNCHED.get_or_init(std::time::Instant::now);
     let alone = capcove_engine::win_util::acquire_single_instance_with(!cfg!(debug_assertions));
     if !alone {
         return cfg!(debug_assertions);
     }
+    gpui::prepare_gpu();
     capcove_engine::logging::init();
     capcove_engine::win_util::set_app_user_model_id();
     let app = capcove_engine::start(capcove_engine::host::Paths::standard());
     let _ = ENGINE.set(app);
+    if let Some(launched) = LAUNCHED.get() {
+        log::info!("Engine started {:?} after launch", launched.elapsed());
+    }
     true
 }
 

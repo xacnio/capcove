@@ -22,6 +22,12 @@ pub struct Shell {
 
 impl Render for Shell {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            if let Some(launched) = crate::engine::LAUNCHED.get() {
+                log::info!("Window ready {:?} after launch", launched.elapsed());
+            }
+        }
         self.app.clone()
     }
 }
