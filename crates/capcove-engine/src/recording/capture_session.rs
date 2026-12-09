@@ -109,6 +109,8 @@ impl GraphicsCaptureApiHandler for FrameSource {
     type Error = BoxError;
 
     fn new(ctx: Context<Self::Flags>) -> Result<Self, Self::Error> {
+        // Runs on the capture thread, which also delivers every frame.
+        crate::win_util::raise_current_thread_priority();
         Ok(Self { mailbox: ctx.flags.mailbox, crop: ctx.flags.crop, gpu: None, gpu_failed: false })
     }
 

@@ -724,6 +724,7 @@ fn push_wallclock_audio_inputs(args: &mut Vec<String>, audio: &[AudioStreamSpec]
 fn spawn_ffmpeg(app: &AppHandle, args: Vec<String>) -> Result<(EncodeJob, crate::host::async_runtime::Receiver<CommandEvent>), String> {
     let cmd = crate::integrity::ffmpeg_sidecar(app).map_err(|e| e.to_string())?;
     let (rx, child) = cmd.args(args).spawn().map_err(|e| e.to_string())?;
+    crate::win_util::disable_power_throttling(Some(child.pid()));
     Ok((EncodeJob { child }, rx))
 }
 
@@ -925,9 +926,7 @@ pub fn spawn_fmp4_stream(
         "-f".into(), "mp4".into(), "pipe:1".into(),
     ]);
 
-    let cmd = crate::integrity::ffmpeg_sidecar(app).map_err(|e| e.to_string())?;
-    let (rx, child) = cmd.args(args).spawn().map_err(|e| e.to_string())?;
-    Ok((EncodeJob { child }, rx))
+    spawn_ffmpeg(app, args)
 }
 
 pub fn spawn_segmented(
@@ -1017,7 +1016,5 @@ pub fn spawn_segmented(
     args.push("1".into());
     args.push(pattern.to_string_lossy().into_owned());
 
-    let cmd = crate::integrity::ffmpeg_sidecar(app).map_err(|e| e.to_string())?;
-    let (rx, child) = cmd.args(args).spawn().map_err(|e| e.to_string())?;
-    Ok((EncodeJob { child }, rx))
+    spawn_ffmpeg(app, args)
 }

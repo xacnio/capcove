@@ -627,3 +627,53 @@ pub fn register_notification_aumid(icon_path: &std::path::Path) {
 
 #[cfg(not(windows))]
 pub fn register_notification_aumid(_icon_path: &std::path::Path) {}
+
+/// Opts a process out of EcoQoS so Windows keeps it on full-speed cores
+/// while a game has focus. `None` means the current process.
+#[cfg(windows)]
+pub fn disable_power_throttling(pid: Option<u32>) {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{
+        GetCurrentProcess, OpenProcess, ProcessPowerThrottling, SetProcessInformation, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_STATE, PROCESS_SET_INFORMATION,
+    };
+
+    let state = PROCESS_POWER_THROTTLING_STATE {
+        Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+        StateMask: 0,
+    };
+    unsafe {
+        let (handle, owned) = match pid {
+            Some(pid) => match OpenProcess(PROCESS_SET_INFORMATION, false, pid) {
+                Ok(h) => (h, true),
+                Err(_) => return,
+            },
+            None => (GetCurrentProcess(), false),
+        };
+        let _ = SetProcessInformation(
+            handle,
+            ProcessPowerThrottling,
+            &state as *const _ as *const core::ffi::c_void,
+            std::mem::size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32,
+        );
+        if owned {
+            let _ = CloseHandle(handle);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn disable_power_throttling(_pid: Option<u32>) {}
+
+/// Raises the calling thread one step above normal priority.
+#[cfg(windows)]
+pub fn raise_current_thread_priority() {
+    use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL};
+    unsafe {
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+    }
+}
+
+#[cfg(not(windows))]
+pub fn raise_current_thread_priority() {}

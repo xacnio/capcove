@@ -61,6 +61,7 @@ pub fn start(paths: host::Paths) -> AppHandle {
     use std::sync::Arc;
 
     let app = AppHandle::new(paths);
+    win_util::disable_power_throttling(None);
     let config_dir = app.path().app_config_dir().expect("config dir");
     let store = Arc::new(config::ConfigStore::load(config_dir.clone()));
     app.manage(store.clone());

@@ -43,20 +43,29 @@ pub fn from_bgra(bgra: &[u8], width: u32, height: u32) -> Vec<u8> {
     out
 }
 
-/// RGB from NV12, for thumbnails.
+/// Full-size RGB from NV12.
+#[cfg(test)]
 pub fn to_rgb(nv12: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
+    to_rgb_scaled(nv12, width, height, width, height)
+}
+
+/// RGB from NV12 at `out_w`x`out_h`, for thumbnails, reading only the nearest source pixels.
+pub fn to_rgb_scaled(nv12: &[u8], width: u32, height: u32, out_w: u32, out_h: u32) -> Option<Vec<u8>> {
     let (w, h) = (width as usize, height as usize);
-    if nv12.len() < w * h * 3 / 2 {
+    let (ow, oh) = (out_w as usize, out_h as usize);
+    if w == 0 || h == 0 || ow == 0 || oh == 0 || nv12.len() < w * h * 3 / 2 {
         return None;
     }
     let (luma, chroma) = nv12.split_at(w * h);
-    let mut rgb = vec![0u8; w * h * 3];
-    for y in 0..h {
-        for x in 0..w {
+    let mut rgb = vec![0u8; ow * oh * 3];
+    for oy in 0..oh {
+        let y = oy * h / oh;
+        for ox in 0..ow {
+            let x = ox * w / ow;
             let c = (y / 2) * w + (x / 2) * 2;
             let l = 298 * (luma[y * w + x] as i32 - 16);
             let (u, v) = (chroma[c] as i32 - 128, chroma[c + 1] as i32 - 128);
-            let o = (y * w + x) * 3;
+            let o = (oy * ow + ox) * 3;
             rgb[o] = ((l + 459 * v + 128) >> 8).clamp(0, 255) as u8;
             rgb[o + 1] = ((l - 55 * u - 136 * v + 128) >> 8).clamp(0, 255) as u8;
             rgb[o + 2] = ((l + 541 * u + 128) >> 8).clamp(0, 255) as u8;
@@ -223,6 +232,22 @@ impl GpuConverter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scaled_matches_full_conversion_at_sampled_pixels() {
+        let (w, h) = (8u32, 4u32);
+        let bgra: Vec<u8> = (0..w * h).flat_map(|i| [(i * 7) as u8, (i * 13) as u8, (i * 29) as u8, 255]).collect();
+        let nv12 = from_bgra(&bgra, w, h);
+        let full = to_rgb(&nv12, w, h).unwrap();
+        let half = to_rgb_scaled(&nv12, w, h, 4, 2).unwrap();
+        for oy in 0..2usize {
+            for ox in 0..4usize {
+                let f = ((oy * 2) * w as usize + ox * 2) * 3;
+                let o = (oy * 4 + ox) * 3;
+                assert_eq!(&half[o..o + 3], &full[f..f + 3]);
+            }
+        }
+    }
 
     #[test]
     fn converts_primary_colors_to_bt709_limited() {

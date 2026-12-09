@@ -859,9 +859,12 @@ fn nv12_to_jpeg(nv12: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
     if width == 0 || height == 0 {
         return None;
     }
-    let rgb = nv12::to_rgb(nv12, width, height)?;
-    let img = image::RgbImage::from_raw(width, height, rgb)?;
-    let target_w = width.min(320).max(1);
+    // Sample at twice the thumbnail size, then filter down.
+    let sample_w = width.clamp(1, 640);
+    let sample_h = (((height as u64) * (sample_w as u64)) / (width as u64)).max(1) as u32;
+    let rgb = nv12::to_rgb_scaled(nv12, width, height, sample_w, sample_h)?;
+    let img = image::RgbImage::from_raw(sample_w, sample_h, rgb)?;
+    let target_w = width.clamp(1, 320);
     let target_h = (((height as u64) * (target_w as u64)) / (width.max(1) as u64)).max(1) as u32;
     let scaled = image::imageops::resize(&img, target_w, target_h, image::imageops::FilterType::Triangle);
     let mut out = Vec::new();
