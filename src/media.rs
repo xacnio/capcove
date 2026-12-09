@@ -245,8 +245,13 @@ impl Drop for MediaRuntime {
 
 #[derive(Clone, Copy)]
 struct FrameLayout {
+    /// The visible area. Decoders can return padded frames, e.g. 1088 rows
+    /// for 1080p H.264.
     width: u32,
     height: u32,
+    left: u32,
+    top: u32,
+    coded_height: u32,
     stride: i32,
 }
 
@@ -260,14 +265,22 @@ impl FrameLayout {
                 "Expected RGB32 video output"
             );
             let size = format.GetUINT64(&MF_MT_FRAME_SIZE)?;
-            let (width, height) = ((size >> 32) as u32, size as u32);
+            let (coded_width, coded_height) = ((size >> 32) as u32, size as u32);
             let stride = match format.GetUINT32(&MF_MT_DEFAULT_STRIDE) {
                 Ok(stride) => stride as i32,
-                Err(_) => MFGetStrideForBitmapInfoHeader(MFVideoFormat_RGB32.data1, width)?,
+                Err(_) => MFGetStrideForBitmapInfoHeader(MFVideoFormat_RGB32.data1, coded_width)?,
             };
+            let (left, top, width, height) = visible_area(&format)
+                .filter(|&(left, top, width, height)| {
+                    width > 0 && height > 0 && left + width <= coded_width && top + height <= coded_height
+                })
+                .unwrap_or((0, 0, coded_width, coded_height));
             Ok(Self {
                 width,
                 height,
+                left,
+                top,
+                coded_height,
                 stride,
             })
         }
@@ -304,7 +317,7 @@ impl FrameLayout {
                 pixels
             } else {
                 let top = if self.stride < 0 {
-                    (self.height.saturating_sub(1) as usize)
+                    (self.coded_height.saturating_sub(1) as usize)
                         .saturating_mul(self.stride.unsigned_abs() as usize)
                 } else {
                     0
@@ -326,6 +339,11 @@ impl FrameLayout {
             .context("Invalid video width")?;
         let height = self.height as usize;
         let step = stride.unsigned_abs() as usize;
+        // Move to the first visible row and column.
+        let skip = (self.top as usize).checked_mul(step).context("Invalid video area")?;
+        let top = if stride < 0 { top.checked_sub(skip) } else { top.checked_add(skip) }
+            .and_then(|top| top.checked_add(self.left as usize * 4))
+            .context("Invalid video area")?;
         ensure!(
             row_size > 0 && height > 0 && step >= row_size,
             "Invalid video stride"
@@ -361,6 +379,24 @@ impl FrameLayout {
     }
 }
 
+/// The visible part of a frame as (left, top, width, height).
+unsafe fn visible_area(format: &IMFMediaType) -> Option<(u32, u32, u32, u32)> {
+    let mut area = MFVideoArea::default();
+    let size = std::mem::size_of::<MFVideoArea>() as u32;
+    for key in [&MF_MT_MINIMUM_DISPLAY_APERTURE, &MF_MT_GEOMETRIC_APERTURE] {
+        let bytes = unsafe { slice::from_raw_parts_mut(&mut area as *mut MFVideoArea as *mut u8, size as usize) };
+        if unsafe { format.GetBlob(key, bytes, None) }.is_ok() {
+            return Some((
+                area.OffsetX.value.max(0) as u32,
+                area.OffsetY.value.max(0) as u32,
+                area.Area.cx.max(0) as u32,
+                area.Area.cy.max(0) as u32,
+            ));
+        }
+    }
+    None
+}
+
 fn read_buffer<T>(buffer: &IMFMediaBuffer, read: impl FnOnce(&[u8]) -> Result<T>) -> Result<T> {
     // SAFETY: The slice stays within the lock and cannot escape the callback.
     unsafe {
@@ -391,6 +427,9 @@ mod tests {
         let layout = FrameLayout {
             width: 1,
             height: 2,
+            left: 0,
+            top: 0,
+            coded_height: 2,
             stride: -8,
         };
         let input = [1, 2, 3, 0, 0, 0, 0, 0, 4, 5, 6, 0];
@@ -401,12 +440,31 @@ mod tests {
     }
 
     #[test]
+    fn skips_padding_outside_the_visible_area() {
+        // 2x3 coded frame, the visible area is the middle row's right pixel.
+        let layout = FrameLayout {
+            width: 1,
+            height: 1,
+            left: 1,
+            top: 1,
+            coded_height: 3,
+            stride: 8,
+        };
+        let input = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7, 8, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        assert_eq!(layout.copy_rows(&input, 0, 8).unwrap(), [7, 8, 9, 255]);
+    }
+
+    #[test]
     fn rejects_a_truncated_frame() {
         let layout = FrameLayout {
             width: 1,
             height: 2,
+            left: 0,
+            top: 0,
+            coded_height: 2,
             stride: 8,
         };
         assert!(layout.copy_rows(&[0; 11], 0, 8).is_err());
     }
 }
+
