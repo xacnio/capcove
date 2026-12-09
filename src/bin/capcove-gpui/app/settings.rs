@@ -383,6 +383,7 @@ impl CapcoveApp {
             Page::Mode => self.mode_page(cx),
             Page::Storage => self.storage_page(cx),
             Page::Replay => self.replay_page(cx),
+            Page::Quality => self.quality_page(cx),
             _ => vec![card(
                 None,
                 vec![div()

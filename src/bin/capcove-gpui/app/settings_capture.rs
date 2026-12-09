@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use gpui::{
-    canvas, div, prelude::*, px, AnyElement, Bounds, Context, FontWeight, MouseButton, MouseDownEvent,
+    canvas, div, prelude::*, px, AnyElement, Bounds, Context, Entity, FontWeight, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, Pixels, SharedString,
 };
 use serde_json::Value;
@@ -123,17 +123,17 @@ const RB: &[&str] = &["video", "replay_buffer"];
 const OVERRIDE: &[&str] = &["video", "replay_buffer", "video_override"];
 
 impl CapcoveApp {
-    fn value_at(&self, base: &[&str], key: &str) -> Option<&Value> {
+    pub(super) fn value_at(&self, base: &[&str], key: &str) -> Option<&Value> {
         let mut path = base.to_vec();
         path.push(key);
         self.settings.get(&path).filter(|value| !value.is_null())
     }
 
-    fn str_at(&self, base: &[&str], key: &str) -> Option<String> {
+    pub(super) fn str_at(&self, base: &[&str], key: &str) -> Option<String> {
         self.value_at(base, key).and_then(Value::as_str).map(str::to_owned)
     }
 
-    fn num_at(&self, base: &[&str], key: &str) -> Option<f64> {
+    pub(super) fn num_at(&self, base: &[&str], key: &str) -> Option<f64> {
         self.value_at(base, key).and_then(Value::as_f64)
     }
 
@@ -411,35 +411,7 @@ impl CapcoveApp {
                             .child(display.unwrap_or_else(|| "Default".into())),
                     )
             },
-            move || {
-                div()
-                    .id("override-list")
-                    .min_w(px(180.))
-                    .max_h(px(320.))
-                    .overflow_y_scroll()
-                    .p(px(6.))
-                    .children(list.into_iter().enumerate().map(|(ix, (label, selected, pick))| {
-                        let entity = entity.clone();
-                        div()
-                            .id(ix)
-                            .rounded(px(6.))
-                            .px(px(8.))
-                            .py(px(6.))
-                            .text_size(px(13.))
-                            .cursor_pointer()
-                            .when(selected, |s| s.bg(a(ACCENT_500, 0.15)).text_color(c(ACCENT_300)))
-                            .when(!selected, |s| s.text_color(c(STONE_300)).hover(|s| s.bg(c(STONE_800))))
-                            .child(div().whitespace_nowrap().child(label))
-                            .on_click(move |_, _, cx| {
-                                entity.update(cx, |this, cx| {
-                                    pick(this);
-                                    this.settings_popover = None;
-                                    cx.notify();
-                                });
-                            })
-                    }))
-                    .into_any_element()
-            },
+            move || option_list(entity, list, 180.),
             cx,
         )
     }
@@ -573,4 +545,35 @@ impl CapcoveApp {
         }
         vec![card(Some("Replay Buffer"), rows).into_any_element()]
     }
+}
+
+/// Popover list of picks; the selected one is highlighted.
+pub(super) fn option_list(entity: Entity<CapcoveApp>, list: Vec<SelectOption>, min_width: f32) -> AnyElement {
+    div()
+        .id("option-list")
+        .min_w(px(min_width))
+        .max_h(px(320.))
+        .overflow_y_scroll()
+        .p(px(6.))
+        .children(list.into_iter().enumerate().map(|(ix, (label, selected, pick))| {
+            let entity = entity.clone();
+            div()
+                .id(ix)
+                .rounded(px(6.))
+                .px(px(8.))
+                .py(px(6.))
+                .text_size(px(13.))
+                .cursor_pointer()
+                .when(selected, |s| s.bg(a(ACCENT_500, 0.15)).text_color(c(ACCENT_300)))
+                .when(!selected, |s| s.text_color(c(STONE_300)).hover(|s| s.bg(c(STONE_800))))
+                .child(div().whitespace_nowrap().child(label))
+                .on_click(move |_, _, cx| {
+                    entity.update(cx, |this, cx| {
+                        pick(this);
+                        this.settings_popover = None;
+                        cx.notify();
+                    });
+                })
+        }))
+        .into_any_element()
 }
