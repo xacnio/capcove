@@ -436,6 +436,13 @@ impl WindowsWindow {
             disable_direct_composition,
             directx_devices,
         };
+        // A window the app already shows (a splash) becomes this window.
+        let adopted = (params.kind != WindowKind::PopUp)
+            .then(super::gpu_slot::take_adopted_window)
+            .flatten();
+        if let Some(hwnd) = adopted {
+            return Self::adopt(hwnd, context, dwstyle, dwexstyle, hinstance, appearance);
+        }
         let creation_result = unsafe {
             CreateWindowExW(
                 dwexstyle,
@@ -477,6 +484,69 @@ impl WindowsWindow {
             });
         }
 
+        Ok(Self(this))
+    }
+}
+
+impl WindowsWindow {
+    fn adopt(
+        hwnd: HWND,
+        mut context: WindowCreateContext,
+        dwstyle: WINDOW_STYLE,
+        dwexstyle: WINDOW_EX_STYLE,
+        hinstance: HMODULE,
+        appearance: WindowAppearance,
+    ) -> Result<Self> {
+        let mut rect = RECT::default();
+        unsafe { GetWindowRect(hwnd, &mut rect)? };
+        let cs = CREATESTRUCTW {
+            lpCreateParams: &mut context as *mut _ as *mut _,
+            hInstance: hinstance.into(),
+            cy: rect.bottom - rect.top,
+            cx: rect.right - rect.left,
+            y: rect.top,
+            x: rect.left,
+            style: dwstyle.0 as i32,
+            dwExStyle: dwexstyle & !WS_EX_NOREDIRECTIONBITMAP,
+            ..Default::default()
+        };
+        let this = WindowsWindowInner::new(&mut context, hwnd, &cs)?;
+        unsafe {
+            let weak = Box::new(Rc::downgrade(&this));
+            set_window_long(hwnd, GWLP_USERDATA, Box::into_raw(weak) as isize);
+            set_window_long(hwnd, GWLP_WNDPROC, window_procedure as *const () as isize);
+            SetWindowPos(
+                hwnd,
+                None,
+                0,
+                0,
+                0,
+                0,
+                SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER,
+            )?;
+        }
+        register_drag_drop(&this)?;
+        configure_dwm_dark_mode(hwnd, appearance);
+        this.state.borrow_mut().border_offset.update(hwnd)?;
+
+        // Report the current client size and position as if the window had just been shown.
+        let mut client = RECT::default();
+        let mut origin = POINT::default();
+        unsafe {
+            GetClientRect(hwnd, &mut client)?;
+            let _ = ClientToScreen(hwnd, &mut origin);
+            let kind = if IsIconic(hwnd).as_bool() {
+                SIZE_MINIMIZED
+            } else if IsZoomed(hwnd).as_bool() {
+                SIZE_MAXIMIZED
+            } else {
+                SIZE_RESTORED
+            };
+            let pack = |a: i32, b: i32| LPARAM(((a as u16 as u32) | ((b as u16 as u32) << 16)) as isize);
+            SendMessageW(hwnd, WM_MOVE, None, Some(pack(origin.x, origin.y)));
+            SendMessageW(hwnd, WM_SIZE, Some(WPARAM(kind as usize)), Some(pack(client.right, client.bottom)));
+            let _ = InvalidateRect(Some(hwnd), None, false);
+        }
         Ok(Self(this))
     }
 }

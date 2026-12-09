@@ -32,9 +32,40 @@ pub fn prepare_gpu() {
     }
 }
 
-/// The device started by `prepare_gpu`, or a new one.
+static ADOPTED: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+/// Makes the next normal window reuse `hwnd`, a window created on the main
+/// thread, instead of creating a new one.
+pub fn adopt_window(hwnd: isize) {
+    ADOPTED.store(hwnd, Ordering::Release);
+}
+
+pub(crate) fn take_adopted_window() -> Option<windows::Win32::Foundation::HWND> {
+    let hwnd = ADOPTED.swap(0, Ordering::AcqRel);
+    let hwnd = windows::Win32::Foundation::HWND(hwnd as *mut _);
+    (hwnd.0 as isize != 0 && unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(hwnd)) }.as_bool())
+        .then_some(hwnd)
+}
+
+/// The device started by `prepare_gpu`, or a new one. Windows already shown
+/// on this thread keep running while it waits.
 pub(crate) fn prepared_devices() -> Result<DirectXDevices> {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        DispatchMessageW, MSG, MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, QS_ALLINPUT, TranslateMessage,
+    };
     let handle = PREPARED.lock().take();
+    if let Some(handle) = &handle {
+        while !handle.is_finished() {
+            unsafe {
+                let mut msg = MSG::default();
+                while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                    let _ = TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+                MsgWaitForMultipleObjects(None, false, 10, QS_ALLINPUT);
+            }
+        }
+    }
     match handle.map(|handle| handle.join()) {
         Some(Ok(Ok(devices))) => Ok(devices),
         _ => DirectXDevices::new(),
