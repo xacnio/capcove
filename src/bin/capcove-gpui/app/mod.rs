@@ -11,6 +11,7 @@ mod settings;
 mod settings_alerts;
 mod settings_audio;
 mod settings_capture;
+mod settings_drive;
 mod settings_games;
 mod settings_quality;
 mod settings_shortcuts;
@@ -142,6 +143,7 @@ pub struct CapcoveApp {
     /// Icon (done, total) while a catalog sync runs.
     games_sync: Option<(usize, usize)>,
     games_sync_task: Task<()>,
+    drive: settings_drive::DriveState,
     game_detail: Option<String>,
     game_detail_focus: FocusHandle,
     new_game: Option<game_detail::NewGame>,
@@ -224,6 +226,7 @@ impl CapcoveApp {
             games_grid: false,
             games_sync: None,
             games_sync_task: Task::ready(()),
+            drive: settings_drive::DriveState::new(cx),
             game_detail: None,
             game_detail_focus: cx.focus_handle(),
             new_game: None,

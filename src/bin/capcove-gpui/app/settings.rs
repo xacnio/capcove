@@ -398,18 +398,7 @@ impl CapcoveApp {
             Page::Youtube => self.youtube_page(window, cx),
             Page::Audio => self.audio_page(window, cx),
             Page::Games => self.games_page(window, cx),
-            _ => vec![card(
-                None,
-                vec![div()
-                    .py(px(24.))
-                    .flex()
-                    .justify_center()
-                    .text_size(px(12.))
-                    .text_color(c(STONE_500))
-                    .child("This page isn't available in this build yet.")
-                    .into_any_element()],
-            )
-            .into_any_element()],
+            Page::Drive => self.drive_page(window, cx),
         });
         div()
             .flex_1()

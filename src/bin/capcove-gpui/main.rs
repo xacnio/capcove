@@ -7,6 +7,7 @@ mod assets;
 #[cfg(windows)]
 mod audio_devices;
 #[cfg(windows)]
+mod drive;
 mod encoders;
 #[cfg(windows)]
 mod format;
