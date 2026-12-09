@@ -7,6 +7,7 @@ mod options;
 mod player_view;
 mod settings;
 mod settings_alerts;
+mod settings_audio;
 mod settings_capture;
 mod settings_quality;
 mod settings_shortcuts;
@@ -125,6 +126,14 @@ pub struct CapcoveApp {
     shortcut_label_focus: FocusHandle,
     yt_title_focus: FocusHandle,
     yt_advanced_open: bool,
+    audio_outputs: Vec<crate::audio_devices::Device>,
+    audio_inputs: Vec<crate::audio_devices::Device>,
+    audio_loaded: bool,
+    audio_apps: Vec<String>,
+    audio_label_focus: FocusHandle,
+    audio_label_target: Option<usize>,
+    audio_adding: bool,
+    audio_poll: Task<()>,
     windows_sounds: Vec<(String, PathBuf)>,
     elevated: bool,
     flags: [Arc<Image>; 2],
@@ -179,6 +188,14 @@ impl CapcoveApp {
             shortcut_label_focus: cx.focus_handle(),
             yt_title_focus: cx.focus_handle(),
             yt_advanced_open: false,
+            audio_outputs: Vec::new(),
+            audio_inputs: Vec::new(),
+            audio_loaded: false,
+            audio_apps: Vec::new(),
+            audio_label_focus: cx.focus_handle(),
+            audio_label_target: None,
+            audio_adding: false,
+            audio_poll: Task::ready(()),
             windows_sounds: crate::sound::windows_sounds(),
             elevated: settings::is_elevated(),
             flags: [crate::assets::FLAG_GB, crate::assets::FLAG_TR]

@@ -396,6 +396,7 @@ impl CapcoveApp {
             Page::Quality => self.quality_page(cx),
             Page::Shortcuts => self.shortcuts_page(window, cx),
             Page::Youtube => self.youtube_page(window, cx),
+            Page::Audio => self.audio_page(window, cx),
             _ => vec![card(
                 None,
                 vec![div()
@@ -480,6 +481,9 @@ impl CapcoveApp {
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.settings_page = page;
                                 this.settings_scroll.set_offset(point(px(0.), px(0.)));
+                                if page == Page::Audio {
+                                    this.start_audio_poll(cx);
+                                }
                                 cx.notify();
                             }))
                     }))

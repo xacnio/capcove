@@ -5,6 +5,8 @@ mod app;
 #[cfg(windows)]
 mod assets;
 #[cfg(windows)]
+mod audio_devices;
+#[cfg(windows)]
 mod format;
 #[cfg(windows)]
 mod library;
