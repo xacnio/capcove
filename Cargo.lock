@@ -799,6 +799,7 @@ dependencies = [
  "base64 0.22.1",
  "capcove-engine",
  "chrono",
+ "embed-resource",
  "global-hotkey",
  "gpui",
  "image 0.25.10",

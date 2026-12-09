@@ -5,6 +5,8 @@ use std::env;
 use std::path::Path;
 
 fn main() {
+    #[cfg(windows)]
+    embed_icon();
     let env_file = Path::new(&env::var("CARGO_MANIFEST_DIR").unwrap_or_default()).join(".env");
     println!("cargo:rerun-if-changed={}", env_file.display());
     println!("cargo:rerun-if-env-changed=GOOGLE_CLIENT_ID");
@@ -38,4 +40,47 @@ fn main() {
         mask(lookup("GOOGLE_CLIENT_SECRET")),
     );
     std::fs::write(Path::new(&env::var("OUT_DIR").unwrap()).join("credentials.rs"), content).unwrap();
+}
+
+/// Gives the exe its icon (also used by the window) and version info.
+#[cfg(windows)]
+fn embed_icon() {
+    let root = Path::new(&env::var("CARGO_MANIFEST_DIR").unwrap()).to_path_buf();
+    let icon = root.join("assets").join("app").join("icon.ico");
+    println!("cargo:rerun-if-changed={}", icon.display());
+    let version = env::var("CARGO_PKG_VERSION").unwrap_or_default();
+    let numbers: Vec<u16> = version.split('.').map(|part| part.parse().unwrap_or(0)).chain([0; 4]).take(4).collect();
+    let [a, b, c, d] = [numbers[0], numbers[1], numbers[2], numbers[3]];
+    let rc = format!(
+        r#"1 ICON "{icon}"
+1 VERSIONINFO
+FILEVERSION {a},{b},{c},{d}
+PRODUCTVERSION {a},{b},{c},{d}
+FILEOS 0x40004
+FILETYPE 0x1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "xacnio"
+      VALUE "FileDescription", "Capcove"
+      VALUE "FileVersion", "{version}"
+      VALUE "InternalName", "capcove"
+      VALUE "OriginalFilename", "capcove.exe"
+      VALUE "ProductName", "Capcove"
+      VALUE "ProductVersion", "{version}"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END
+"#,
+        icon = icon.display().to_string().replace('\\', "/"),
+    );
+    let rc_path = Path::new(&env::var("OUT_DIR").unwrap()).join("capcove.rc");
+    std::fs::write(&rc_path, rc).unwrap();
+    embed_resource::compile(&rc_path, embed_resource::NONE).manifest_optional().unwrap();
 }
