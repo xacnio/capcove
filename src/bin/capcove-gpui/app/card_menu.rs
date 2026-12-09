@@ -28,6 +28,7 @@ enum Action {
     Delete,
     Tags,
     UploadYoutube,
+    RemoveFromList,
 }
 
 impl CapcoveApp {
@@ -50,6 +51,7 @@ impl CapcoveApp {
         let item = self.item(&menu.name)?;
 
         let mut entries: Vec<Option<(&'static str, &'static str, u32, Action)>> = Vec::new();
+        let hosted = item.hosted.is_some();
         if item.youtube_id.is_none() {
             entries.push(Some(("youtube", "Upload to YouTube", ACCENT_300, Action::UploadYoutube)));
             entries.push(None);
@@ -69,15 +71,21 @@ impl CapcoveApp {
             )));
             entries.push(None);
         }
+        if hosted {
+            entries.push(Some(("delete-outline", "Remove from list", RED_400, Action::RemoveFromList)));
+            entries.push(None);
+        }
         entries.push(Some(("tag", "Assign Tags", STONE_200, Action::Tags)));
         entries.push(Some(("info", "Details", STONE_200, Action::Details)));
-        entries.push(None);
-        entries.push(Some(("folder", "Show in Folder", STONE_200, Action::Reveal)));
-        if self.view == View::Gallery {
-            entries.push(Some(("folders", "Show in Folder View", STONE_200, Action::ShowInFolderView)));
+        if !hosted {
+            entries.push(None);
+            entries.push(Some(("folder", "Show in Folder", STONE_200, Action::Reveal)));
+            if self.view == View::Gallery {
+                entries.push(Some(("folders", "Show in Folder View", STONE_200, Action::ShowInFolderView)));
+            }
+            entries.push(None);
+            entries.push(Some(("delete-outline", "Delete local copy", RED_400, Action::Delete)));
         }
-        entries.push(None);
-        entries.push(Some(("delete-outline", "Delete local copy", RED_400, Action::Delete)));
 
         let tags_top = 6.
             + entries
@@ -175,6 +183,7 @@ impl CapcoveApp {
                 window.focus(&self.details_focus);
             }
             Action::Delete => self.confirm_delete(vec![name.to_owned()], cx),
+            Action::RemoveFromList => self.delete_now(vec![name.to_owned()], cx),
             Action::Tags => {}
             Action::UploadYoutube => self.open_youtube_upload(name, window, cx),
             Action::ShowInFolderView => {
@@ -385,7 +394,10 @@ impl CapcoveApp {
             div()
                 .text_size(px(11.))
                 .text_color(c(STONE_400))
-                .child(SharedString::from(item.path.display().to_string()))
+                .child(SharedString::from(match item.hosted {
+                    Some(_) => item.youtube_url().unwrap_or_default(),
+                    None => item.path.display().to_string(),
+                }))
                 .into_any_element(),
         ));
 

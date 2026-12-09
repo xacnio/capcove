@@ -69,7 +69,10 @@ fn delete_local(root: &Path, names: &[String], recycle_bin: bool) -> usize {
                 continue;
             }
             let Some(entry) = meta.get_mut(name) else { continue };
-            if entry.get("youtube_video_id").is_some_and(|id| !id.is_null()) {
+            let kind = entry.get("kind").and_then(Value::as_str);
+            if matches!(kind, Some("youtube_live" | "youtube_only")) {
+                meta.remove(name);
+            } else if entry.get("youtube_video_id").is_some_and(|id| !id.is_null()) {
                 if let Some(entry) = entry.as_object_mut() {
                     entry.insert("kind".into(), "youtube_only".into());
                 }
@@ -101,6 +104,12 @@ impl CapcoveApp {
     fn selected_names(&self) -> Vec<String> {
         let Some(library) = &self.library else { return Vec::new() };
         library.items.iter().filter(|item| self.selected.contains(&item.name)).map(|item| item.name.clone()).collect()
+    }
+
+    /// Deletes without asking; used where the item has no local file to lose.
+    pub(super) fn delete_now(&mut self, names: Vec<String>, cx: &mut Context<Self>) {
+        self.confirm_delete = Some(ConfirmDelete { names });
+        self.run_delete(cx);
     }
 
     fn run_delete(&mut self, cx: &mut Context<Self>) {

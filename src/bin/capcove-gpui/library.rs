@@ -10,6 +10,13 @@ pub enum Kind {
     Clip,
 }
 
+/// Entries that only exist on YouTube: a live session, or an upload whose local copy was deleted.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Hosted {
+    Live,
+    Uploaded,
+}
+
 #[derive(Clone)]
 pub struct VideoItem {
     /// Path relative to the recordings root, with `/` separators.
@@ -28,6 +35,8 @@ pub struct VideoItem {
     pub duration_secs: Option<f64>,
     pub resolution: Option<(u32, u32)>,
     pub tags: Vec<String>,
+    pub hosted: Option<Hosted>,
+    pub title: Option<String>,
 }
 
 pub struct RecordingFolder {
@@ -79,9 +88,37 @@ pub fn edit_metadata(change: impl FnOnce(&mut serde_json::Map<String, Value>)) -
 }
 
 impl VideoItem {
+    /// Live sessions have no real file name, so they show their title.
     pub fn file_name(&self) -> &str {
+        if self.hosted == Some(Hosted::Live) {
+            if let Some(title) = &self.title {
+                return title;
+            }
+        }
         self.name.rsplit('/').next().unwrap_or(&self.name)
     }
+
+    pub fn youtube_url(&self) -> Option<String> {
+        self.youtube_id.as_ref().map(|id| format!("https://youtube.com/watch?v={id}"))
+    }
+}
+
+fn youtube_thumb_path(id: &str) -> Option<PathBuf> {
+    Some(dirs()?.cache.join("yt_thumbs").join(format!("{id}.jpg")))
+}
+
+/// Downloads YouTube's own thumbnail into the cache.
+pub fn fetch_youtube_thumb(id: &str) -> Option<PathBuf> {
+    let path = youtube_thumb_path(id)?;
+    let resp = ureq::get(&format!("https://i.ytimg.com/vi/{id}/mqdefault.jpg"))
+        .timeout(std::time::Duration::from_secs(15))
+        .call()
+        .ok()?;
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(&mut resp.into_reader(), &mut bytes).ok()?;
+    std::fs::create_dir_all(path.parent()?).ok()?;
+    std::fs::write(&path, bytes).ok()?;
+    Some(path)
 }
 
 pub struct Library {
@@ -197,6 +234,11 @@ fn timestamp_from_name(name: &str) -> Option<i64> {
         .map(|time| time.timestamp_millis())
 }
 
+fn app_icon(dirs: Option<&Dirs>, app: Option<&str>) -> Option<PathBuf> {
+    let icon = dirs?.config.join("icon_cache").join(format!("{}.png", icon_key(app?)));
+    icon.is_file().then_some(icon)
+}
+
 fn icon_key(app: &str) -> String {
     app.chars()
         .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
@@ -253,7 +295,7 @@ pub fn load() -> Library {
     let mut files = Vec::new();
     collect(&root, "", 0, &mut files);
 
-    let items = files
+    let mut items: Vec<VideoItem> = files
         .into_iter()
         .map(|(name, path, fs_meta)| {
             let meta = metadata.get(&name);
@@ -269,10 +311,7 @@ pub fn load() -> Library {
             };
             let folder_id = folder.map(|f| f.id.clone());
             let folder = folder.map(|f| f.name.clone());
-            let app_icon = app.as_ref().zip(dirs.as_ref()).and_then(|(app, d)| {
-                let icon = d.config.join("icon_cache").join(format!("{}.png", icon_key(app)));
-                icon.is_file().then_some(icon)
-            });
+            let app_icon = app_icon(dirs.as_ref(), app.as_deref());
             let cache = dirs.as_ref().map(|d| d.cache.join("video_thumbs").join(&name));
             let thumb = cache
                 .as_ref()
@@ -314,10 +353,51 @@ pub fn load() -> Library {
                     .filter_map(Value::as_str)
                     .map(str::to_string)
                     .collect(),
+                hosted: None,
+                title: text("title").map(str::to_string),
                 name,
             }
         })
         .collect();
+    let local: std::collections::HashSet<String> = items.iter().map(|item| item.name.clone()).collect();
+    if let Some(map) = metadata.as_object() {
+        items.extend(map.iter().filter(|(name, _)| !local.contains(*name)).filter_map(|(name, meta)| {
+            let text = |key: &str| meta.get(key).and_then(Value::as_str);
+            let hosted = match text("kind")? {
+                "youtube_live" => Hosted::Live,
+                "youtube_only" => Hosted::Uploaded,
+                _ => return None,
+            };
+            let id = text("youtube_video_id").or_else(|| name.strip_prefix("yt_"))?.to_owned();
+            let app = text("app").map(str::to_string);
+            Some(VideoItem {
+                name: name.clone(),
+                path: PathBuf::new(),
+                modified_ms: meta.get("created").and_then(Value::as_i64).map(|secs| secs * 1000),
+                size: 0,
+                app_icon: app_icon(dirs.as_ref(), app.as_deref()),
+                app,
+                folder: None,
+                folder_id: None,
+                kind: Kind::Video,
+                favorite: meta.get("favorite").and_then(Value::as_bool).unwrap_or(false),
+                thumb: youtube_thumb_path(&id).filter(|p| p.is_file()),
+                youtube_id: Some(id),
+                duration_secs: meta.get("duration_secs").and_then(Value::as_f64),
+                resolution: None,
+                tags: meta
+                    .get("tags")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect(),
+                hosted: Some(hosted),
+                title: text("title").map(str::to_string),
+            })
+        }));
+    }
 
     let storage_limit_bytes = find_key(&settings, "storage_limit_mb")
         .and_then(Value::as_u64)

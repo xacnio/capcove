@@ -12,7 +12,7 @@ use super::menus::MenuItem;
 use super::options::{Group, Sort};
 use super::{icon, CapcoveApp, Menu, View, ViewMode};
 use crate::format;
-use crate::library::{Kind, VideoItem};
+use crate::library::{Hosted, Kind, VideoItem};
 use crate::theme::*;
 
 const GAP: f32 = 20.;
@@ -511,6 +511,26 @@ impl CapcoveApp {
                         .child("CLIP"),
                 )
             })
+            .when(item.hosted == Some(Hosted::Live), |s| {
+                s.child(
+                    div()
+                        .absolute()
+                        .left(px(8.))
+                        .top(px(8.))
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .rounded(px(4.))
+                        .bg(a(RED_600, 0.9))
+                        .px(px(6.))
+                        .py(px(2.))
+                        .text_size(px(9.))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(c(WHITE))
+                        .child(icon("youtube", 9., WHITE))
+                        .child("YOUTUBE LIVE"),
+                )
+            })
             .child({
                 let name = name.clone();
                 div()
@@ -555,7 +575,7 @@ impl CapcoveApp {
                             .rounded(px(4.))
                             .bg(a(BLACK, 0.6)),
                     )
-                    .when(item.youtube_id.is_some(), |s| {
+                    .when(item.youtube_id.is_some() && item.hosted != Some(Hosted::Live), |s| {
                         s.child(
                             div()
                                 .rounded(px(4.))
@@ -591,7 +611,20 @@ impl CapcoveApp {
                     &mut parts,
                 );
             }
-            push(div().child(format::bytes_card(item.size)).into_any_element(), &mut parts);
+            if item.hosted.is_some() {
+                push(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .child(icon("youtube", 11., RED_500))
+                        .child("YouTube")
+                        .into_any_element(),
+                    &mut parts,
+                );
+            } else {
+                push(div().child(format::bytes_card(item.size)).into_any_element(), &mut parts);
+            }
             if let Some((w, h)) = resolution {
                 push(div().child(format!("{w}×{h}")).into_any_element(), &mut parts);
             }
@@ -812,7 +845,7 @@ impl CapcoveApp {
                     .justify_end()
                     .text_size(px(12.))
                     .text_color(c(STONE_400))
-                    .child(format::bytes_card(item.size)),
+                    .when(item.hosted.is_none(), |s| s.child(format::bytes_card(item.size))),
             )
             .child(
                 div()
@@ -822,7 +855,7 @@ impl CapcoveApp {
                     .justify_center()
                     .gap(px(6.))
                     .child(favorite_button(item, cx).size(px(14.)))
-                    .child(icon("hard-drive", 13., STONE_500))
+                    .when(item.hosted.is_none(), |s| s.child(icon("hard-drive", 13., STONE_500)))
                     .when(item.youtube_id.is_some(), |s| s.child(icon("youtube", 13., RED_500))),
             )
             .child(
@@ -870,7 +903,11 @@ fn thumbnail(item: &VideoItem, probed: Option<Arc<RenderImage>>, corners: Corner
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(icon("monitor", 32., STONE_700))
+                .child(if item.hosted.is_some() {
+                    icon("youtube", 32., RED_500).opacity(0.7)
+                } else {
+                    icon("monitor", 32., STONE_700)
+                })
                 .into_any_element()
         }
     };

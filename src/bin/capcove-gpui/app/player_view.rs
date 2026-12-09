@@ -1210,7 +1210,19 @@ impl Render for PlayerView {
 
 impl CapcoveApp {
     pub(super) fn open_player(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let items: Vec<VideoItem> = self.visible().into_iter().cloned().collect();
+        let hosted_url = self
+            .library
+            .as_ref()
+            .and_then(|library| library.items.iter().find(|item| item.name == name))
+            .filter(|item| item.hosted.is_some())
+            .map(|item| item.youtube_url());
+        if let Some(url) = hosted_url {
+            if let Some(url) = url {
+                cx.open_url(&url);
+            }
+            return;
+        }
+        let items: Vec<VideoItem> = self.visible().into_iter().filter(|item| item.hosted.is_none()).cloned().collect();
         let Some(index) = items.iter().position(|item| item.name == name) else { return };
         let tags = items
             .iter()

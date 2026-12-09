@@ -312,9 +312,16 @@ impl CapcoveApp {
                 let pending: Vec<(String, PathBuf, bool)> = library
                     .items
                     .iter()
+                    .filter(|item| item.hosted.is_none())
                     .filter(|item| item.thumb.is_none() || item.duration_secs.is_none())
                     .filter(|item| !this.probed.contains_key(&item.name))
                     .map(|item| (item.name.clone(), item.path.clone(), item.thumb.is_none()))
+                    .collect();
+                let youtube_thumbs: Vec<String> = library
+                    .items
+                    .iter()
+                    .filter(|item| item.hosted.is_some() && item.thumb.is_none())
+                    .filter_map(|item| item.youtube_id.clone())
                     .collect();
                 this.avatar = library
                     .profile_photo
@@ -329,9 +336,29 @@ impl CapcoveApp {
                     }
                 }
                 cx.notify();
-                pending
+                (pending, youtube_thumbs)
             });
-            let Ok(pending) = pending else { return };
+            let Ok((pending, youtube_thumbs)) = pending else { return };
+            for id in youtube_thumbs {
+                let Some(path) = cx.background_spawn({
+                    let id = id.clone();
+                    async move { library::fetch_youtube_thumb(&id) }
+                })
+                .await
+                else {
+                    continue;
+                };
+                let updated = this.update(cx, |this, cx| {
+                    let items = this.library.iter_mut().flat_map(|library| library.items.iter_mut());
+                    for item in items.filter(|item| item.youtube_id.as_ref() == Some(&id) && item.hosted.is_some()) {
+                        item.thumb = Some(path.clone());
+                    }
+                    cx.notify();
+                });
+                if updated.is_err() {
+                    return;
+                }
+            }
             for (name, path, want_image) in pending {
                 let Ok(probe) = cx
                     .background_spawn(async move { thumbs::probe(&path, want_image) })
