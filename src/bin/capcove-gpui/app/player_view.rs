@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gpui::{
-    canvas, div, fill, img, linear_color_stop, linear_gradient, point, prelude::*, px, size, AnyElement,
-    Bounds, Context, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent,
+    anchored, canvas, deferred, div, fill, img, linear_color_stop, linear_gradient, point, prelude::*, px, size,
+    AnyElement, Bounds, Context, Corner, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent,
     MouseMoveEvent, ObjectFit, Pixels, RenderImage, SharedString, Task, WeakEntity, Window,
 };
 
@@ -59,6 +59,7 @@ pub struct PlayerView {
     play_selection: bool,
     saving: Option<Arc<Mutex<f32>>>,
     save_error: Option<SharedString>,
+    save_menu_open: bool,
     _open: Task<()>,
     _save: Task<()>,
     _ticker: Task<()>,
@@ -117,6 +118,7 @@ impl PlayerView {
             play_selection: false,
             saving: None,
             save_error: None,
+            save_menu_open: false,
             _open: Task::ready(()),
             _save: Task::ready(()),
             _ticker: ticker,
@@ -299,7 +301,7 @@ impl PlayerView {
         });
     }
 
-    fn clip_saved(&mut self, source: &VideoItem, path: std::path::PathBuf, duration: f64, cx: &mut Context<Self>) {
+    pub(super) fn clip_saved(&mut self, source: &VideoItem, path: std::path::PathBuf, duration: f64, cx: &mut Context<Self>) {
         let file_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let name = match source.name.rsplit_once('/') {
             Some((dir, _)) => format!("{dir}/{file_name}"),
@@ -339,12 +341,15 @@ impl PlayerView {
         self.tags.insert(at, Vec::new());
         self.index = at;
         self.open_current(cx);
-        self.app
-            .update(cx, |app, cx| {
+        // Deferred: this can run inside an update of the app itself.
+        let app = self.app.clone();
+        cx.defer(move |cx| {
+            app.update(cx, |app, cx| {
                 app._load = CapcoveApp::load(cx);
                 cx.notify();
             })
             .ok();
+        });
     }
 
     fn seek_by(&mut self, forward: bool, cx: &mut Context<Self>) {
@@ -967,7 +972,7 @@ impl PlayerView {
                                 },
                             ))),
                     )
-                    .when(trimmed, |s| s.child(self.save_button(cx)))
+                    .child(self.save_button(trimmed, cx))
                     .child(
                         Self::control_button(
                             "fullscreen",
@@ -980,44 +985,144 @@ impl PlayerView {
             .into_any_element()
     }
 
-    fn save_button(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn save_button(&self, trimmed: bool, cx: &mut Context<Self>) -> AnyElement {
         let progress = self.saving.as_ref().map(|p| *p.lock().unwrap());
-        div()
+        let idle = progress.is_none();
+        let label = match progress {
+            Some(p) => format!("Saving clip… {}%", (p * 100.).round() as u32),
+            None if trimmed => "Save Clip".to_owned(),
+            None => "Compress".to_owned(),
+        };
+        let main = div()
             .id("save-clip")
-            .relative()
-            .h(px(32.))
-            .flex_none()
+            .h_full()
             .flex()
             .items_center()
             .gap(px(6.))
-            .px(px(12.))
-            .overflow_hidden()
-            .rounded_full()
-            .bg(a(ACCENT_400, 0.9))
-            .text_size(px(12.))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(c(STONE_950))
-            .when(progress.is_none(), |s| s.cursor_pointer().hover(|s| s.bg(c(ACCENT_400))))
-            .when(progress.is_some(), |s| s.opacity(0.8))
+            .pl(px(12.))
+            .pr(px(if trimmed { 8. } else { 12. }))
+            .when(idle, |s| s.cursor_pointer())
             .child(icon("content-cut", 15., STONE_950))
-            .child(match progress {
-                Some(p) => format!("Saving clip… {}%", (p * 100.).round() as u32),
-                None => "Save Clip".to_owned(),
-            })
-            .when_some(progress, |s, p| {
-                s.child(
+            .child(label)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if trimmed {
+                    this.save_clip(cx);
+                } else {
+                    this.open_advanced_export(window, cx);
+                }
+            }));
+        let chevron = div()
+            .id("save-clip-menu")
+            .h_full()
+            .flex()
+            .items_center()
+            .px(px(6.))
+            .border_l_1()
+            .border_color(a(STONE_950, 0.2))
+            .when(idle, |s| s.cursor_pointer())
+            .child(icon("chevron-down", 14., STONE_950))
+            .on_click(cx.listener(|this, _, _, cx| {
+                if this.saving.is_none() {
+                    this.save_menu_open = !this.save_menu_open;
+                    cx.notify();
+                }
+            }));
+        let menu = (self.save_menu_open && trimmed && idle).then(|| {
+            deferred(
+                anchored().anchor(Corner::BottomRight).snap_to_window_with_margin(px(8.)).child(
                     div()
-                        .absolute()
-                        .left_0()
-                        .right_0()
-                        .bottom_0()
-                        .h(px(2.))
-                        .bg(a(STONE_950, 0.3))
-                        .child(div().h_full().w(gpui::relative(p)).bg(a(STONE_950, 0.7))),
-                )
-            })
-            .on_click(cx.listener(|this, _, _, cx| this.save_clip(cx)))
+                        .id("save-menu")
+                        .occlude()
+                        .mb(px(6.))
+                        .w(px(176.))
+                        .rounded(px(12.))
+                        .border_1()
+                        .border_color(a(WHITE, 0.1))
+                        .bg(c(STONE_900))
+                        .p(px(4.))
+                        .shadow_xl()
+                        .child(
+                            div()
+                                .id("advanced-export-item")
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .rounded(px(8.))
+                                .px(px(10.))
+                                .py(px(8.))
+                                .text_size(px(12.))
+                                .text_color(c(WHITE))
+                                .cursor_pointer()
+                                .hover(|s| s.bg(a(WHITE, 0.1)))
+                                .child(icon("tune", 15., STONE_400))
+                                .child("Advanced Export")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.save_menu_open = false;
+                                    this.open_advanced_export(window, cx);
+                                })),
+                        )
+                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                            this.save_menu_open = false;
+                            cx.notify();
+                        })),
+                ),
+            )
+            .with_priority(2)
+        });
+        div()
+            .relative()
+            .h(px(32.))
+            .flex_none()
+            .child(
+                div()
+                    .relative()
+                    .h_full()
+                    .flex()
+                    .overflow_hidden()
+                    .rounded_full()
+                    .bg(a(ACCENT_400, 0.9))
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(c(STONE_950))
+                    .when(idle, |s| s.hover(|s| s.bg(c(ACCENT_400))))
+                    .when(!idle, |s| s.opacity(0.8))
+                    .child(main)
+                    .when(trimmed, |s| s.child(chevron))
+                    .when_some(progress, |s, p| {
+                        s.child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .right_0()
+                                .bottom_0()
+                                .h(px(2.))
+                                .bg(a(STONE_950, 0.3))
+                                .child(div().h_full().w(gpui::relative(p)).bg(a(STONE_950, 0.7))),
+                        )
+                    }),
+            )
+            .children(menu.map(|menu| div().absolute().top_0().right_0().child(menu)))
             .into_any_element()
+    }
+
+    fn open_advanced_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let duration = self.duration();
+        if self.saving.is_some() || duration <= 0. {
+            return;
+        }
+        let (start, end) = if self.is_trimmed() { (self.trim_start, self.trim_end()) } else { (0., duration) };
+        let source = self.item().clone();
+        let size = self.player().map(|p| p.size);
+        if let Some(player) = self.player() {
+            player.pause();
+        }
+        let view = cx.entity().downgrade();
+        self.app
+            .update(cx, |app, cx| {
+                let (start_ms, end_ms) = ((start * 1000.).round() as u64, (end * 1000.).round() as u64);
+                app.open_advanced_export(view, source, start_ms, end_ms, size, window, cx);
+            })
+            .ok();
     }
 
     fn nav_button(&self, forward: bool, cx: &mut Context<Self>) -> Option<AnyElement> {

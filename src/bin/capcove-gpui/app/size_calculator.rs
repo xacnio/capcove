@@ -15,6 +15,8 @@ const DURATIONS: [u32; 7] = [1, 5, 15, 30, 60, 120, 240];
 const ROWS: [(&str, &str); 5] = [("p480", "480p"), ("p720", "720p"), ("p1080", "1080p"), ("p1440", "1440p"), ("p2160", "4K (2160p)")];
 /// (label, bitrate multiplier, CRF/QP for quality-driven modes)
 const TIERS: [(&str, f64, f64); 4] = [("Low", 0.5, 32.), ("Recommended", 1., 26.), ("High", 1.5, 20.), ("Ultra", 2., 15.)];
+pub(super) type SetEncoder = Rc<dyn Fn(&mut CapcoveApp, &'static str)>;
+
 const ENCODER_GROUPS: [(&str, &[&str]); 5] = [
     ("Auto", &["auto"]),
     ("NVIDIA NVENC", &["nvenc_h264", "nvenc_hevc", "nvenc_av1"]),
@@ -53,11 +55,11 @@ fn fmt_duration(minutes: u32) -> String {
     }
 }
 
-fn label_of(table: &[(&str, &str)], value: &str) -> String {
+pub(super) fn label_of(table: &[(&str, &str)], value: &str) -> String {
     table.iter().find(|(v, _)| *v == value).map_or(value, |(_, l)| l).to_owned()
 }
 
-fn field(label: &'static str, control: impl IntoElement) -> Div {
+pub(super) fn field(label: &'static str, control: impl IntoElement) -> Div {
     div()
         .flex()
         .flex_col()
@@ -146,15 +148,21 @@ impl CapcoveApp {
         )
     }
 
-    fn encoder_dropdown(&self, current: &str, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn encoder_dropdown(
+        &self,
+        id: &'static str,
+        current: &str,
+        set: SetEncoder,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let label = label_of(&ENCODERS, current);
         let current = current.to_owned();
         let entity = cx.entity();
         self.popover(
-            "calc-encoder".into(),
+            id.into(),
             move |_| {
                 div()
-                    .id("calc-encoder")
+                    .id(id)
                     .w(px(160.))
                     .flex()
                     .items_center()
@@ -174,7 +182,7 @@ impl CapcoveApp {
             },
             move || {
                 div()
-                    .id("calc-encoder-list")
+                    .id("encoder-list")
                     .w(px(208.))
                     .max_h(px(256.))
                     .overflow_y_scroll()
@@ -194,6 +202,7 @@ impl CapcoveApp {
                             .children(options.iter().map(|&value| {
                                 let active = value == current;
                                 let entity = entity.clone();
+                                let set = set.clone();
                                 div()
                                     .id(value)
                                     .truncate()
@@ -207,7 +216,7 @@ impl CapcoveApp {
                                     .child(label_of(&ENCODERS, value))
                                     .on_click(move |_, _, cx| {
                                         entity.update(cx, |this, cx| {
-                                            this.calc_update(|calc| calc.encoder = value.to_owned());
+                                            set(this, value);
                                             this.settings_popover = None;
                                             cx.notify();
                                         });
@@ -280,7 +289,15 @@ impl CapcoveApp {
                     cx,
                 ),
             ))
-            .child(field("Encoder", self.encoder_dropdown(&calc.encoder, cx)))
+            .child(field(
+                "Encoder",
+                self.encoder_dropdown(
+                    "calc-encoder",
+                    &calc.encoder,
+                    Rc::new(|this, value| this.calc_update(|calc| calc.encoder = value.to_owned())),
+                    cx,
+                ),
+            ))
             .child(field(
                 "Audio",
                 self.pills(

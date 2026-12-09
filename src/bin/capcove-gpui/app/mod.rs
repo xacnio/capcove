@@ -1,3 +1,4 @@
+mod advanced_export;
 mod bulk;
 mod card_menu;
 mod chrome;
@@ -157,6 +158,9 @@ pub struct CapcoveApp {
     bulk_menu: Option<bulk::BulkMenu>,
     whats_new: Option<whats_new::WhatsNew>,
     youtube_upload: Option<youtube_upload::YoutubeUpload>,
+    advanced_export: Option<advanced_export::AdvancedExport>,
+    advanced_export_focus: FocusHandle,
+    _advanced_export: Task<()>,
     whats_new_task: Task<()>,
     release_history_loading: bool,
     confirm_delete: Option<bulk::ConfirmDelete>,
@@ -253,6 +257,9 @@ impl CapcoveApp {
             bulk_menu: None,
             whats_new: None,
             youtube_upload: None,
+            advanced_export: None,
+            advanced_export_focus: cx.focus_handle(),
+            _advanced_export: Task::ready(()),
             whats_new_task: Task::ready(()),
             release_history_loading: false,
             confirm_delete: None,
@@ -347,7 +354,7 @@ pub(crate) fn icon(name: &str, size: f32, color: u32) -> Svg {
 impl Render for CapcoveApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some(player) = self.player.clone().filter(|p| p.read(cx).fullscreen) {
-            return div().relative().size_full().bg(c(BLACK)).child(player);
+            return div().relative().size_full().bg(c(BLACK)).child(player).children(self.advanced_export_overlay(cx));
         }
         let content = match self.view {
             View::Settings => self.settings_view(window, cx),
@@ -399,6 +406,7 @@ impl Render for CapcoveApp {
             .children(self.tile_menu_overlay(cx))
             .children(self.confirm_delete_overlay(cx))
             .children(self.youtube_upload_overlay(window, cx))
+            .children(self.advanced_export_overlay(cx))
             .children(self.whats_new_overlay(cx))
             .children(self.storage_summary_overlay(cx))
     }
