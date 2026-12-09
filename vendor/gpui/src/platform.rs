@@ -1778,10 +1778,15 @@ impl Image {
             ImageFormat::Tiff => frames_for_image(&self.bytes, image::ImageFormat::Tiff)?,
             ImageFormat::Svg => {
                 let pixmap = svg_renderer.render_pixmap(&self.bytes, SvgSize::ScaleFactor(1.0))?;
+                let (width, height) = (pixmap.width(), pixmap.height());
+                let mut data = pixmap.take();
 
-                let buffer =
-                    image::ImageBuffer::from_raw(pixmap.width(), pixmap.height(), pixmap.take())
-                        .unwrap();
+                // Convert from RGBA to BGRA.
+                for pixel in data.chunks_exact_mut(4) {
+                    pixel.swap(0, 2);
+                }
+
+                let buffer = image::ImageBuffer::from_raw(width, height, data).unwrap();
 
                 SmallVec::from_elem(Frame::new(buffer), 1)
             }

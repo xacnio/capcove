@@ -9,6 +9,8 @@ mod format;
 #[cfg(windows)]
 mod library;
 #[cfg(windows)]
+mod settings;
+#[cfg(windows)]
 mod theme;
 #[cfg(windows)]
 mod thumbs;

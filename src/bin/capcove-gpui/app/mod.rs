@@ -4,6 +4,7 @@ mod folders;
 mod gallery;
 mod menus;
 mod options;
+mod settings;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -100,6 +101,14 @@ pub struct CapcoveApp {
     logo: Arc<Image>,
     avatar: Option<Arc<Image>>,
     scroll: ScrollHandle,
+    settings: crate::settings::Settings,
+    settings_page: settings::Page,
+    settings_search: String,
+    settings_search_focus: FocusHandle,
+    settings_scroll: ScrollHandle,
+    settings_error: Option<SharedString>,
+    elevated: bool,
+    flags: [Arc<Image>; 2],
     _load: Task<()>,
 }
 
@@ -131,6 +140,15 @@ impl CapcoveApp {
             )),
             avatar: None,
             scroll: ScrollHandle::new(),
+            settings: crate::settings::Settings::load(),
+            settings_page: settings::Page::General,
+            settings_search: String::new(),
+            settings_search_focus: cx.focus_handle(),
+            settings_scroll: ScrollHandle::new(),
+            settings_error: None,
+            elevated: settings::is_elevated(),
+            flags: [crate::assets::FLAG_GB, crate::assets::FLAG_TR]
+                .map(|bytes| Arc::new(Image::from_bytes(ImageFormat::Svg, bytes.to_vec()))),
             _load: Self::load(cx),
         }
     }
@@ -192,15 +210,7 @@ pub(crate) fn icon(name: &str, size: f32, color: u32) -> Svg {
 impl Render for CapcoveApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = match self.view {
-            View::Settings => div()
-                .flex_1()
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_size(px(13.))
-                .text_color(c(STONE_500))
-                .child("Settings are not ported yet.")
-                .into_any_element(),
+            View::Settings => self.settings_view(window, cx),
             View::Folders | View::Gallery => div()
                 .flex_1()
                 .min_h(px(0.))

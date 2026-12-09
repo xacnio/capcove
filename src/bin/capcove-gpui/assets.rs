@@ -16,10 +16,14 @@ icons!(
     "gear", "grid-large", "grid-small", "grid-xl", "grid-xxl", "hard-drive", "layout-grid",
     "monitor", "more-vertical", "pencil", "play", "refresh", "rows", "search", "star",
     "star-fill", "tag", "win-close", "win-max", "win-min", "win-restore", "window", "youtube",
-    "zap", "info", "x",
+    "zap", "info", "x", "tune", "keyboard", "info-fill", "videocam", "high-quality", "replay",
+    "live-tv", "volume-up", "sports-esports", "record-dot", "bell", "music-note", "storage",
+    "shield", "google-drive", "github", "repo", "issue",
 );
 
 pub const LOGO: &[u8] = include_bytes!("../../assets/logo.png");
+pub const FLAG_GB: &[u8] = include_bytes!("flags/gb.svg");
+pub const FLAG_TR: &[u8] = include_bytes!("flags/tr.svg");
 
 pub struct Assets;
 

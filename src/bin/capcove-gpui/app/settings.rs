@@ -1,0 +1,839 @@
+//! Settings screen: sidebar navigation plus the General and About pages.
+
+use std::sync::Arc;
+
+use gpui::{
+    div, img, point, prelude::*, px, AnyElement, Context, Div, FontWeight, Image, KeyDownEvent,
+    SharedString, Stateful, Window,
+};
+use serde_json::Value;
+
+use super::{icon, menus::edit_text, CapcoveApp};
+use crate::theme::*;
+
+const REPO: &str = "https://github.com/xacnio/capcove";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Page {
+    General,
+    Shortcuts,
+    About,
+    Mode,
+    Quality,
+    Replay,
+    Youtube,
+    Audio,
+    Games,
+    Indicator,
+    Notifications,
+    Sounds,
+    Drive,
+    Storage,
+}
+
+const GROUPS: [(&str, &[Page]); 4] = [
+    ("App Settings", &[Page::General, Page::Shortcuts, Page::About]),
+    (
+        "Recording",
+        &[Page::Mode, Page::Quality, Page::Replay, Page::Youtube, Page::Audio, Page::Games],
+    ),
+    ("Alerts", &[Page::Indicator, Page::Notifications, Page::Sounds]),
+    ("Cloud & Storage", &[Page::Drive, Page::Storage]),
+];
+
+const LANGUAGES: [(&str, &str); 2] = [("en", "English"), ("tr", "Türkçe")];
+
+const CREDITS: &[(&str, &str, &str)] = &[
+    ("GPUI", "Apache-2.0", "https://www.gpui.rs"),
+    ("windows-rs", "MIT / Apache-2.0", "https://github.com/microsoft/windows-rs"),
+    ("image-rs", "MIT / Apache-2.0", "https://github.com/image-rs/image"),
+    ("serde / serde_json", "MIT / Apache-2.0", "https://serde.rs"),
+    ("chrono", "MIT / Apache-2.0", "https://github.com/chronotope/chrono"),
+    ("Lucide", "ISC", "https://lucide.dev"),
+    ("Material Icons", "Apache-2.0", "https://fonts.google.com/icons"),
+    ("Simple Icons", "CC0-1.0", "https://simpleicons.org"),
+];
+
+impl Page {
+    fn label(self) -> &'static str {
+        match self {
+            Page::General => "General",
+            Page::Shortcuts => "Shortcuts",
+            Page::About => "About",
+            Page::Mode => "Recording Mode",
+            Page::Quality => "Recording Quality",
+            Page::Replay => "Replay Buffer",
+            Page::Youtube => "YouTube Streaming",
+            Page::Audio => "Recording Audio",
+            Page::Games => "Games",
+            Page::Indicator => "Recording Indicator",
+            Page::Notifications => "Notifications",
+            Page::Sounds => "Sound Effects",
+            Page::Drive => "Google Drive",
+            Page::Storage => "Storage",
+        }
+    }
+
+    fn icon(self) -> &'static str {
+        match self {
+            Page::General => "tune",
+            Page::Shortcuts => "keyboard",
+            Page::About => "info-fill",
+            Page::Mode => "videocam",
+            Page::Quality => "high-quality",
+            Page::Replay => "replay",
+            Page::Youtube => "live-tv",
+            Page::Audio => "volume-up",
+            Page::Games => "sports-esports",
+            Page::Indicator => "record-dot",
+            Page::Notifications => "bell",
+            Page::Sounds => "music-note",
+            Page::Drive => "google-drive",
+            Page::Storage => "storage",
+        }
+    }
+
+    fn desc(self) -> &'static str {
+        match self {
+            Page::General => "Language, startup behavior and admin mode.",
+            Page::Shortcuts => "Customize hotkeys for recording windows, areas, full screen and replay saves.",
+            Page::About => "Version, updates and licenses.",
+            Page::Mode => "What Capcove does automatically when it detects a fullscreen game.",
+            Page::Quality => "Resolution, encoder, bitrate and output format for your recordings.",
+            Page::Replay => "Keep the last few minutes buffered so you can save them after the fact.",
+            Page::Youtube => "Settings for streaming your gameplay live to YouTube.",
+            Page::Audio => "Pick which system outputs and microphones get recorded.",
+            Page::Games => "Which games auto-detection reacts to — toggle games on or off, sync the catalog, add your own.",
+            Page::Indicator => "Corner for the on-screen recording/replay/mic badges.",
+            Page::Notifications => "Corner and which on-screen alerts Capcove shows you.",
+            Page::Sounds => "Sound effects for recording and replay-buffer start/stop/save, each on its own switch.",
+            Page::Drive => "Back your recordings and screenshots up to Google Drive.",
+            Page::Storage => "Choose where Capcove stores the gameplay it captures and how Capcove should use space on your PC.",
+        }
+    }
+
+    /// Extra words the sidebar search matches for pages with real content.
+    fn keywords(self) -> &'static str {
+        match self {
+            Page::General => "language english türkçe startup system administrator logs",
+            Page::About => "version updates license developer terms privacy github credits",
+            _ => "",
+        }
+    }
+
+    fn matches(self, needle: &str) -> bool {
+        [self.label(), self.desc(), self.keywords()]
+            .iter()
+            .any(|text| text.to_lowercase().contains(needle))
+    }
+}
+
+pub(super) fn is_elevated() -> bool {
+    unsafe { windows::Win32::UI::Shell::IsUserAnAdmin().as_bool() }
+}
+
+fn log_file() -> Option<std::path::PathBuf> {
+    std::env::var_os("LOCALAPPDATA")
+        .map(|dir| std::path::PathBuf::from(dir).join("Capcove").join("capcove.log"))
+}
+
+fn card(title: Option<&'static str>, rows: Vec<AnyElement>) -> Div {
+    div()
+        .rounded(px(12.))
+        .border_1()
+        .border_color(c(STONE_800))
+        .bg(c(STONE_900))
+        .when_some(title, |s, title| {
+            s.child(
+                div()
+                    .border_b_1()
+                    .border_color(c(STONE_800))
+                    .px(px(16.))
+                    .py(px(12.))
+                    .text_size(px(14.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(c(STONE_100))
+                    .child(title),
+            )
+        })
+        .child(div().px(px(16.)).children(rows.into_iter().enumerate().map(|(ix, row)| {
+            div()
+                .when(ix > 0, |s| s.border_t_1().border_color(a(STONE_800, 0.7)))
+                .child(row)
+        })))
+}
+
+fn row(label: &'static str, hint: Option<&'static str>, controls: Vec<AnyElement>) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(16.))
+        .py(px(12.))
+        .child(
+            div()
+                .min_w(px(0.))
+                .child(div().text_size(px(14.)).text_color(c(STONE_200)).child(label))
+                .when_some(hint, |s, hint| {
+                    s.child(div().mt(px(2.)).text_size(px(12.)).text_color(c(STONE_500)).child(hint))
+                }),
+        )
+        .child(div().flex_none().flex().items_center().gap(px(8.)).children(controls))
+        .into_any_element()
+}
+
+fn button(id: &'static str, label: &'static str, primary: bool) -> Stateful<Div> {
+    div()
+        .id(id)
+        .rounded(px(8.))
+        .px(px(14.))
+        .py(px(8.))
+        .text_size(px(14.))
+        .font_weight(FontWeight::MEDIUM)
+        .cursor_pointer()
+        .when(primary, |s| s.bg(c(ACCENT_400)).text_color(c(STONE_950)).hover(|s| s.bg(c(ACCENT_300))))
+        .when(!primary, |s| s.bg(c(STONE_800)).text_color(c(STONE_200)).hover(|s| s.bg(c(STONE_700))))
+        .child(label)
+}
+
+fn outline_button(id: &'static str, icon_name: Option<&'static str>, label: &'static str) -> Stateful<Div> {
+    div()
+        .id(id)
+        .group(id)
+        .flex_1()
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(8.))
+        .rounded(px(8.))
+        .border_1()
+        .border_color(c(STONE_700))
+        .bg(a(STONE_800, 0.6))
+        .px(px(12.))
+        .py(px(8.))
+        .text_size(px(12.))
+        .text_color(c(STONE_300))
+        .cursor_pointer()
+        .hover(|s| s.bg(a(STONE_700, 0.6)).text_color(c(STONE_100)))
+        .when_some(icon_name, |s, name| {
+            s.child(icon(name, 13., STONE_300).group_hover(id, |s| s.text_color(c(STONE_100))))
+        })
+        .child(label)
+}
+
+impl CapcoveApp {
+    fn set_setting(&mut self, key: &str, value: Value) {
+        self.settings_error = self
+            .settings
+            .set(key, value)
+            .err()
+            .map(|err| SharedString::from(format!("Settings could not be saved: {err}")));
+    }
+
+    fn toggle(&self, key: &'static str, default: bool, cx: &mut Context<Self>) -> AnyElement {
+        let checked = self.settings.bool(key, default);
+        div()
+            .id(SharedString::from(format!("toggle-{key}")))
+            .relative()
+            .w(px(44.))
+            .h(px(24.))
+            .flex_none()
+            .rounded_full()
+            .cursor_pointer()
+            .bg(c(if checked { ACCENT_500 } else { STONE_700 }))
+            .child(
+                div()
+                    .absolute()
+                    .top(px(2.))
+                    .left(px(if checked { 22. } else { 2. }))
+                    .size(px(20.))
+                    .rounded_full()
+                    .bg(c(WHITE))
+                    .shadow_sm(),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.set_setting(key, Value::Bool(!checked));
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
+    pub(super) fn settings_view(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .flex_1()
+            .min_h(px(0.))
+            .flex()
+            .child(self.settings_sidebar(window, cx))
+            .child(
+                div()
+                    .id("settings-content")
+                    .flex_1()
+                    .min_w(px(0.))
+                    .overflow_y_scroll()
+                    .track_scroll(&self.settings_scroll)
+                    .bg(c(STONE_950))
+                    .child(
+                        div()
+                            .mx_auto()
+                            .w_full()
+                            .max_w(px(672.))
+                            .flex()
+                            .flex_col()
+                            .gap(px(16.))
+                            .px(px(24.))
+                            .py(px(32.))
+                            .when(self.settings_page != Page::About, |s| s.child(self.page_header()))
+                            .when_some(self.settings_error.clone(), |s, error| {
+                                s.child(
+                                    div()
+                                        .rounded(px(8.))
+                                        .bg(a(RED_500, 0.12))
+                                        .px(px(12.))
+                                        .py(px(8.))
+                                        .text_size(px(12.))
+                                        .text_color(c(RED_500))
+                                        .child(error),
+                                )
+                            })
+                            .children(match self.settings_page {
+                                Page::General => self.general_page(cx),
+                                Page::About => self.about_page(cx),
+                                _ => vec![card(
+                                    None,
+                                    vec![div()
+                                        .py(px(24.))
+                                        .flex()
+                                        .justify_center()
+                                        .text_size(px(12.))
+                                        .text_color(c(STONE_500))
+                                        .child("This page isn't available in this build yet.")
+                                        .into_any_element()],
+                                )
+                                .into_any_element()],
+                            }),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn settings_sidebar(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let search = self.settings_search_box(window, cx);
+        let needle = self.settings_search.trim().to_lowercase();
+        let groups = GROUPS.iter().filter_map(|(label, pages)| {
+            let pages: Vec<Page> = pages
+                .iter()
+                .copied()
+                .filter(|page| needle.is_empty() || page.matches(&needle))
+                .collect();
+            (!pages.is_empty()).then(|| {
+                div()
+                    .mb(px(16.))
+                    .child(
+                        div()
+                            .mb(px(6.))
+                            .px(px(12.))
+                            .text_size(px(10.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(c(STONE_600))
+                            .child(label.to_uppercase()),
+                    )
+                    .children(pages.into_iter().map(|page| {
+                        let active = page == self.settings_page;
+                        div()
+                            .id(SharedString::from(format!("settings-nav-{}", page as u8)))
+                            .w_full()
+                            .rounded(px(8.))
+                            .px(px(12.))
+                            .py(px(8.))
+                            .text_size(px(13.))
+                            .cursor_pointer()
+                            .when(active, |s| {
+                                s.bg(c(STONE_800)).font_weight(FontWeight::MEDIUM).text_color(c(STONE_100))
+                            })
+                            .when(!active, |s| {
+                                s.text_color(c(STONE_400))
+                                    .hover(|s| s.bg(a(STONE_800, 0.5)).text_color(c(STONE_200)))
+                            })
+                            .child(div().truncate().child(page.label()))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.settings_page = page;
+                                this.settings_scroll.set_offset(point(px(0.), px(0.)));
+                                cx.notify();
+                            }))
+                    }))
+            })
+        });
+
+        div()
+            .w(px(240.))
+            .flex_none()
+            .flex()
+            .flex_col()
+            .border_r_1()
+            .border_color(c(STONE_800))
+            .child(div().p(px(12.)).child(search))
+            .child(
+                div()
+                    .id("settings-nav")
+                    .flex_1()
+                    .min_h(px(0.))
+                    .overflow_y_scroll()
+                    .px(px(8.))
+                    .pb(px(8.))
+                    .children(groups),
+            )
+            .child(
+                div()
+                    .border_t_1()
+                    .border_color(c(STONE_800))
+                    .px(px(20.))
+                    .py(px(10.))
+                    .text_size(px(10.))
+                    .text_color(c(STONE_600))
+                    .child(concat!("Capcove v", env!("CARGO_PKG_VERSION"))),
+            )
+            .into_any_element()
+    }
+
+    fn settings_search_box(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let focused = self.settings_search_focus.is_focused(window);
+        let text = if self.settings_search.is_empty() && !focused {
+            div().text_color(c(STONE_600)).child("Search settings")
+        } else {
+            div()
+                .flex()
+                .items_center()
+                .min_w(px(0.))
+                .overflow_hidden()
+                .text_color(c(STONE_200))
+                .child(div().whitespace_nowrap().child(self.settings_search.clone()))
+                .when(focused, |s| s.child(div().w(px(1.)).h(px(13.)).flex_none().bg(c(STONE_300))))
+        };
+        div()
+            .id("settings-search")
+            .track_focus(&self.settings_search_focus)
+            .relative()
+            .w_full()
+            .h(px(30.))
+            .flex()
+            .items_center()
+            .rounded(px(8.))
+            .border_1()
+            .border_color(c(if focused { ACCENT_500 } else { STONE_800 }))
+            .bg(c(STONE_900))
+            .pl(px(32.))
+            .pr(px(10.))
+            .text_size(px(12.))
+            .cursor_text()
+            .child(
+                div()
+                    .absolute()
+                    .left(px(10.))
+                    .top_0()
+                    .bottom_0()
+                    .flex()
+                    .items_center()
+                    .child(icon("search", 14., STONE_600)),
+            )
+            .child(text)
+            .on_click(cx.listener(|this, _, window, cx| {
+                window.focus(&this.settings_search_focus);
+                cx.notify();
+            }))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if edit_text(&mut this.settings_search, event, window, cx) {
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
+            .into_any_element()
+    }
+
+    fn page_header(&self) -> AnyElement {
+        let page = self.settings_page;
+        div()
+            .mb(px(8.))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(8.))
+            .child(icon(page.icon(), 40., STONE_300))
+            .child(
+                div()
+                    .text_size(px(20.))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(c(STONE_100))
+                    .child(page.label()),
+            )
+            .child(
+                div()
+                    .max_w(px(448.))
+                    .text_center()
+                    .text_size(px(12.))
+                    .line_height(px(19.))
+                    .text_color(c(STONE_500))
+                    .child(page.desc()),
+            )
+            .into_any_element()
+    }
+
+    fn general_page(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let language = self.settings.str("language").unwrap_or("en").to_owned();
+        let languages = div()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .py(px(12.))
+            .children(LANGUAGES.iter().zip(self.flags.iter()).map(|(&(code, label), flag)| {
+                let selected = language == code;
+                div()
+                    .id(SharedString::from(format!("lang-{code}")))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .rounded(px(8.))
+                    .px(px(12.))
+                    .py(px(6.))
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .cursor_pointer()
+                    .when(selected, |s| s.bg(c(STONE_800)).text_color(c(STONE_100)))
+                    .when(!selected, |s| s.text_color(c(STONE_500)).hover(|s| s.bg(a(STONE_800, 0.6))))
+                    .child(flag_image(flag))
+                    .child(label)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.set_setting("language", Value::String(code.to_owned()));
+                        cx.notify();
+                    }))
+            }))
+            .into_any_element();
+
+        let run_as_admin = self.settings.bool("run_as_admin", false);
+        let autostart = self.settings.bool("autostart", false);
+        let badge = div()
+            .rounded_full()
+            .px(px(8.))
+            .py(px(2.))
+            .text_size(px(12.))
+            .font_weight(FontWeight::MEDIUM)
+            .when(self.elevated, |s| s.bg(a(EMERALD_500, 0.2)).text_color(c(EMERALD_500)))
+            .when(!self.elevated, |s| s.bg(c(STONE_800)).text_color(c(STONE_500)))
+            .child(if self.elevated { "Administrator" } else { "Standard user" })
+            .into_any_element();
+
+        let mut startup = vec![
+            row("Start on system startup", None, vec![self.toggle("autostart", false, cx)]),
+            row("Open gallery on start", None, vec![self.toggle("start_with_gallery", false, cx)]),
+            row(
+                "Run as administrator",
+                Some("Required for shortcuts to work with programs that run elevated"),
+                vec![badge, self.toggle("run_as_admin", false, cx)],
+            ),
+        ];
+        if run_as_admin && !self.elevated {
+            startup.push(row(
+                "Restart required to activate administrator mode",
+                None,
+                vec![button("restart-admin", "Restart as Administrator", true)
+                    .on_click(cx.listener(|_, _, _, cx| restart_elevated(cx)))
+                    .into_any_element()],
+            ));
+        }
+        if run_as_admin && autostart && self.elevated {
+            startup.push(
+                div()
+                    .py(px(12.))
+                    .text_size(px(12.))
+                    .text_color(a(ACCENT_400, 0.8))
+                    .child("Windows startup will use Task Scheduler (elevated) instead of the registry")
+                    .into_any_element(),
+            );
+        }
+
+        vec![
+            card(Some("Language"), vec![languages]).into_any_element(),
+            card(Some("Startup"), startup).into_any_element(),
+            card(
+                Some("Logs"),
+                vec![row(
+                    "Open the app log file to diagnose recording issues.",
+                    None,
+                    vec![button("open-logs", "Open Logs", false)
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            if let Some(path) = log_file().filter(|path| path.exists()) {
+                                cx.open_with_system(&path);
+                            }
+                        }))
+                        .into_any_element()],
+                )],
+            )
+            .into_any_element(),
+        ]
+    }
+
+    fn about_page(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let link = |id: &'static str, icon_name: Option<&'static str>, label: &'static str, url: &'static str| {
+            outline_button(id, icon_name, label).on_click(move |_, _, cx| cx.open_url(url))
+        };
+        let info_row = |label: &'static str, value: AnyElement, last: bool| {
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .px(px(16.))
+                .py(px(10.))
+                .when(!last, |s| s.border_b_1().border_color(c(STONE_800)))
+                .child(div().text_size(px(12.)).text_color(c(STONE_500)).child(label))
+                .child(value)
+        };
+        let value = |text: &'static str| {
+            div().text_size(px(12.)).text_color(c(STONE_300)).child(text).into_any_element()
+        };
+        let panel = || {
+            div()
+                .w_full()
+                .rounded(px(12.))
+                .border_1()
+                .border_color(c(STONE_800))
+                .bg(c(STONE_900))
+                .overflow_hidden()
+        };
+
+        let updates = panel()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .px(px(16.))
+                    .py(px(10.))
+                    .border_b_1()
+                    .border_color(c(STONE_800))
+                    .child(
+                        div()
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(c(STONE_300))
+                                    .child("Check for updates automatically"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(c(STONE_600))
+                                    .child("Looks for a new version on startup"),
+                            ),
+                    )
+                    .child(self.toggle("auto_update", true, cx)),
+            )
+            .child(
+                div()
+                    .id("release-history")
+                    .px(px(16.))
+                    .py(px(10.))
+                    .flex()
+                    .justify_center()
+                    .text_size(px(12.))
+                    .text_color(c(STONE_400))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(a(STONE_800, 0.5)).text_color(c(STONE_200)))
+                    .child("Release history")
+                    .on_click(cx.listener(|_, _, _, cx| cx.open_url(&format!("{REPO}/releases")))),
+            );
+
+        let license = div()
+            .id("license")
+            .text_size(px(12.))
+            .text_color(c(STONE_300))
+            .underline()
+            .cursor_pointer()
+            .hover(|s| s.text_color(c(STONE_100)))
+            .child("MIT")
+            .on_click(cx.listener(|_, _, _, cx| cx.open_url(&format!("{REPO}/blob/master/LICENSE"))))
+            .into_any_element();
+        let facts = panel()
+            .child(info_row("Developer", value("Alperen Çetin (xacnio)"), false))
+            .child(info_row("Platform", value("Windows (GPUI)"), false))
+            .child(info_row("License", license, true));
+
+        let credits = div()
+            .w_full()
+            .child(
+                div()
+                    .mb(px(8.))
+                    .px(px(2.))
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(c(STONE_400))
+                    .child("OPEN SOURCE CREDITS"),
+            )
+            .child(
+                div()
+                    .mb(px(12.))
+                    .text_size(px(12.))
+                    .text_color(c(STONE_600))
+                    .child("Capcove is built on top of these open source projects."),
+            )
+            .child(panel().children(CREDITS.iter().enumerate().map(|(ix, &(name, license, url))| {
+                let id = SharedString::from(format!("credit-{ix}"));
+                div()
+                    .id(id.clone())
+                    .group(id.clone())
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .px(px(16.))
+                    .py(px(8.))
+                    .cursor_pointer()
+                    .when(ix > 0, |s| s.border_t_1().border_color(a(STONE_800, 0.7)))
+                    .hover(|s| s.bg(a(STONE_800, 0.5)))
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(c(STONE_300))
+                            .group_hover(id.clone(), |s| s.text_color(c(STONE_100)))
+                            .child(name),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(10.))
+                            .font_family("Consolas")
+                            .text_color(c(STONE_600))
+                            .group_hover(id, |s| s.text_color(c(STONE_500)))
+                            .child(license),
+                    )
+                    .on_click(cx.listener(move |_, _, _, cx| cx.open_url(url)))
+            })));
+
+        vec![div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(20.))
+            .pt(px(8.))
+            .pb(px(24.))
+            .child(img(self.logo.clone()).size(px(80.)))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(4.))
+                    .child(
+                        div()
+                            .text_size(px(20.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(c(STONE_100))
+                            .child("Capcove"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(14.))
+                            .text_color(c(STONE_500))
+                            .child(concat!("Version ", env!("CARGO_PKG_VERSION"))),
+                    ),
+            )
+            .child(
+                div()
+                    .max_w(px(320.))
+                    .text_center()
+                    .text_size(px(14.))
+                    .line_height(px(22.))
+                    .text_color(c(STONE_400))
+                    .child("Screenshot capture, editing and cloud backup tool."),
+            )
+            .child(updates)
+            .child(facts)
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .gap(px(8.))
+                    .child(link("terms", None, "Terms of Service", "https://xacnio.github.io/capcove/terms"))
+                    .child(link("privacy", None, "Privacy Policy", "https://xacnio.github.io/capcove/privacy")),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(8.))
+                            .child(link("github", Some("github"), "GitHub", "https://github.com/xacnio"))
+                            .child(
+                                div()
+                                    .id("support")
+                                    .flex_1()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .gap(px(8.))
+                                    .rounded(px(8.))
+                                    .border_1()
+                                    .border_color(a(AMBER_500, 0.4))
+                                    .bg(a(AMBER_500, 0.1))
+                                    .px(px(12.))
+                                    .py(px(8.))
+                                    .text_size(px(12.))
+                                    .text_color(c(AMBER_400))
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(a(AMBER_500, 0.18)))
+                                    .child("☕")
+                                    .child("Support the developer")
+                                    .on_click(cx.listener(|_, _, _, cx| {
+                                        cx.open_url("https://buymeacoffee.com/xacnio")
+                                    })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(8.))
+                            .child(link("repo", Some("repo"), "Repository", REPO))
+                            .child(link("issues", Some("issue"), "Issues", "https://github.com/xacnio/capcove/issues")),
+                    ),
+            )
+            .child(credits)
+            .into_any_element()]
+    }
+}
+
+fn flag_image(flag: &Arc<Image>) -> AnyElement {
+    div()
+        .w(px(20.))
+        .h(px(14.))
+        .flex_none()
+        .rounded(px(2.))
+        .overflow_hidden()
+        .child(img(flag.clone()).size_full().rounded(px(2.)))
+        .into_any_element()
+}
+
+fn restart_elevated(cx: &mut Context<CapcoveApp>) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let Ok(exe) = std::env::current_exe() else { return };
+    let script = format!(
+        "Start-Process -FilePath '{}' -Verb RunAs",
+        exe.display().to_string().replace('\'', "''")
+    );
+    cx.spawn(async move |_, cx| {
+        let started = cx
+            .background_spawn(async move {
+                std::process::Command::new("powershell")
+                    .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .status()
+                    .is_ok_and(|status| status.success())
+            })
+            .await;
+        if started {
+            cx.update(|cx| cx.quit()).ok();
+        }
+    })
+    .detach();
+}

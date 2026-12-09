@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    deferred, div, prelude::*, px, AnyElement, Context, ElementId, KeyDownEvent, SharedString,
+    deferred, div, prelude::*, px, AnyElement, App, Context, ElementId, KeyDownEvent, SharedString,
     Window,
 };
 
@@ -174,30 +174,37 @@ impl CapcoveApp {
                 cx.notify();
             }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                let keystroke = &event.keystroke;
-                let ctrl = keystroke.modifiers.control;
-                match keystroke.key.as_str() {
-                    "backspace" if ctrl => this.search.clear(),
-                    "backspace" => {
-                        this.search.pop();
-                    }
-                    "escape" => {
-                        this.search.clear();
-                        window.blur();
-                    }
-                    "v" if ctrl => {
-                        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                            this.search.push_str(text.lines().next().unwrap_or_default());
-                        }
-                    }
-                    _ => match &keystroke.key_char {
-                        Some(ch) if !ctrl && !keystroke.modifiers.alt => this.search.push_str(ch),
-                        _ => return,
-                    },
+                if edit_text(&mut this.search, event, window, cx) {
+                    cx.stop_propagation();
+                    cx.notify();
                 }
-                cx.stop_propagation();
-                cx.notify();
             }))
             .into_any_element()
     }
+}
+
+/// Applies a key press to a single-line text field. Returns false when the key was not used.
+pub(super) fn edit_text(text: &mut String, event: &KeyDownEvent, window: &mut Window, cx: &mut App) -> bool {
+    let keystroke = &event.keystroke;
+    let ctrl = keystroke.modifiers.control;
+    match keystroke.key.as_str() {
+        "backspace" if ctrl => text.clear(),
+        "backspace" => {
+            text.pop();
+        }
+        "escape" => {
+            text.clear();
+            window.blur();
+        }
+        "v" if ctrl => {
+            if let Some(pasted) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                text.push_str(pasted.lines().next().unwrap_or_default());
+            }
+        }
+        _ => match &keystroke.key_char {
+            Some(ch) if !ctrl && !keystroke.modifiers.alt => text.push_str(ch),
+            _ => return false,
+        },
+    }
+    true
 }
