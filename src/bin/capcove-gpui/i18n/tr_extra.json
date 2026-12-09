@@ -46,5 +46,6 @@
  "{} items will be deleted from {}. Are you sure?": "{} öge {} silinecek. Emin misiniz?",
  "{} selected": "{} öğe seçildi",
  "{} video": "{} video",
- "{} videos": "{} video"
+ "{} videos": "{} video",
+  "Not available yet": "Henüz kullanılamıyor"
 }

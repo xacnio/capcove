@@ -111,7 +111,7 @@ impl CapcoveApp {
         self.toast_with(text.into(), false, cx);
     }
 
-    fn toast_with(&mut self, text: SharedString, error: bool, cx: &mut Context<Self>) {
+    pub(super) fn toast_with(&mut self, text: SharedString, error: bool, cx: &mut Context<Self>) {
         let shown = Instant::now();
         self.toast = Some((t_owned(&text).into(), shown, error));
         cx.spawn(async move |this, cx| {

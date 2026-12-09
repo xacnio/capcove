@@ -2,6 +2,7 @@ mod advanced_export;
 mod bulk;
 mod card_menu;
 mod chrome;
+mod desktop;
 mod drive_sync;
 mod folder_edit;
 mod folders;
@@ -214,10 +215,11 @@ pub struct CapcoveApp {
     player_muted: bool,
     _load: Task<()>,
     _engine_events: Option<Task<()>>,
+    desktop: Option<desktop::Desktop>,
 }
 
 impl CapcoveApp {
-    pub fn new(_window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self {
             view: View::Gallery,
             library: None,
@@ -329,6 +331,7 @@ impl CapcoveApp {
             player_muted: false,
             _load: Self::load(cx),
             _engine_events: Self::listen_engine(cx),
+            desktop: desktop::init(window, cx),
         }
     }
 
@@ -336,22 +339,34 @@ impl CapcoveApp {
     /// brings the window up when another launch asks for it.
     fn listen_engine(cx: &mut Context<Self>) -> Option<Task<()>> {
         let events = crate::engine::events()?;
+        let mut generation = crate::settings::GENERATION.load(std::sync::atomic::Ordering::Relaxed);
         Some(cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(std::time::Duration::from_millis(200)).await;
             let (mut reload, mut show) = (false, false);
+            let mut desktop_events = Vec::new();
             while let Ok(event) = events.try_recv() {
                 match event.name.as_str() {
                     "video-saved" | "library-changed" => reload = true,
                     "show-main" => show = true,
+                    "tray-refresh" | "tray-recording" | "tray-buffering" | "settings-changed" => desktop_events.push(event),
                     _ => {}
                 }
             }
-            if !reload && !show {
+            let current = crate::settings::GENERATION.load(std::sync::atomic::Ordering::Relaxed);
+            let settings_saved = current != generation;
+            generation = current;
+            if !reload && !show && desktop_events.is_empty() && !settings_saved {
                 continue;
             }
             let alive = this.update(cx, |this, cx| {
                 if reload {
                     this._load = Self::load(cx);
+                }
+                for event in &desktop_events {
+                    this.desktop_event(event);
+                }
+                if settings_saved {
+                    this.settings_saved();
                 }
                 cx.notify();
             });

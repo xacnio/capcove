@@ -4,6 +4,9 @@ use std::path::PathBuf;
 
 use serde_json::{Map, Value};
 
+/// Bumped on every save so long-lived parts (tray, shortcuts) can refresh.
+pub static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 pub struct Settings {
     path: Option<PathBuf>,
     values: Map<String, Value>,
@@ -73,6 +76,7 @@ impl Settings {
         insert(&mut fresh, path, value);
         crate::jsonfile::write(file, &Value::Object(fresh.clone()))?;
         self.values = fresh;
+        GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Ok(())
     }
 }
