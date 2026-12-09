@@ -1,5 +1,6 @@
 //! Manage Tags modal: create, rename, recolor and delete tags.
 
+use crate::i18n::t;
 use gpui::{div, prelude::*, px, AnyElement, Context, Div, FocusHandle, FontWeight, KeyDownEvent, SharedString, Window};
 
 use super::menus::edit_text;
@@ -217,7 +218,7 @@ impl CapcoveApp {
             .px(px(10.))
             .text_size(px(13.))
             .cursor_text()
-            .when(draft.is_empty() && !focused, |s| s.child(div().text_color(c(STONE_500)).child("Tag name")))
+            .when(draft.is_empty() && !focused, |s| s.child(div().text_color(c(STONE_500)).child(t("Tag name"))))
             .when(!draft.is_empty() || focused, |s| s.child(div().whitespace_nowrap().text_color(c(STONE_100)).child(draft)))
             .when(focused, |s| s.child(div().w(px(1.)).h(px(15.)).flex_none().bg(c(STONE_100))))
             .on_click(cx.listener(|this, _, window, cx| {
@@ -285,7 +286,7 @@ impl CapcoveApp {
         };
         let (close_button, close_backdrop) = (close(), close());
         let list = if tags.is_empty() {
-            div().rounded(px(8.)).px(px(8.)).py(px(12.)).text_center().text_size(px(12.)).text_color(c(STONE_600)).child("No tags yet").into_any_element()
+            div().rounded(px(8.)).px(px(8.)).py(px(12.)).text_center().text_size(px(12.)).text_color(c(STONE_600)).child(t("No tags yet")).into_any_element()
         } else {
             div()
                 .id("tag-list")
@@ -314,7 +315,7 @@ impl CapcoveApp {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(c(STONE_100)).child("Manage Tags"))
+                    .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(c(STONE_100)).child(t("Manage Tags")))
                     .child(
                         div()
                             .id("tag-manage-close")

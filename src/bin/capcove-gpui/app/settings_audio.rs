@@ -1,5 +1,6 @@
 //! Settings → Recording Audio page.
 
+use crate::i18n::t;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -465,7 +466,7 @@ impl CapcoveApp {
             .border_color(c(STONE_700))
             .bg(c(STONE_800))
             .p(px(4.))
-            .child(div().px(px(8.)).py(px(4.)).text_size(px(12.)).text_color(c(STONE_500)).child("Pick a device…"))
+            .child(div().px(px(8.)).py(px(4.)).text_size(px(12.)).text_color(c(STONE_500)).child(t("Pick a device…")))
             .children(devices.enumerate().map(|(n, (kind, device))| {
                 let (id, label) = (device.id.clone(), device.label.clone());
                 div()
@@ -574,7 +575,7 @@ impl CapcoveApp {
                                 .py(px(2.))
                                 .text_size(px(10.))
                                 .text_color(c(STONE_500))
-                                .child("not running"),
+                                .child(t("not running")),
                         )
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -622,7 +623,7 @@ impl CapcoveApp {
                             .text_size(px(14.))
                             .text_color(c(STONE_200))
                             .child(icon("sports-esports", 15., STONE_400))
-                            .child("Separate audio tracks"),
+                            .child(t("Separate audio tracks")),
                     )
                     .child(div().mt(px(2.)).text_size(px(12.)).text_color(c(STONE_500)).child(if separate {
                         "Each source gets its own track and the first track is your Mix. Game sessions also get a dedicated Game track, removed from System Audio so nothing doubles (default output device only)."
@@ -649,7 +650,7 @@ impl CapcoveApp {
             .child(
                 div()
                     .min_w(px(0.))
-                    .child(div().text_size(px(14.)).text_color(c(STONE_200)).child("Game audio only (in game sessions)"))
+                    .child(div().text_size(px(14.)).text_color(c(STONE_200)).child(t("Game audio only (in game sessions)")))
                     .child(div().mt(px(2.)).text_size(px(12.)).text_color(c(STONE_500)).child(
                         "While recording a game, the game's sound is captured straight from its process and takes System Audio's spot in the Mix track — prevents doubled game audio on virtual-device setups (Voicemeeter, Sonar, ...). With separate tracks on, System Audio still gets its own track, just left out of the Mix; with separate tracks off it's skipped entirely. Desktop recordings are unaffected.",
                     )),
@@ -690,7 +691,7 @@ impl CapcoveApp {
             .py(px(12.))
             .child(div().mb(px(6.)).text_size(px(12.)).text_color(c(STONE_500)).child("APPLICATION AUDIO"))
             .child(div().flex().flex_col().gap(px(6.)).children(app_rows.is_empty().then(|| {
-                div().text_size(px(12.)).text_color(c(STONE_600)).child("No apps are playing audio right now").into_any_element()
+                div().text_size(px(12.)).text_color(c(STONE_600)).child(t("No apps are playing audio right now")).into_any_element()
             })).children(app_rows))
             .child(div().mt(px(8.)).text_size(px(11.)).text_color(c(STONE_600)).child(
                 "Apps appear here when they start playing audio while Capcove is running — each checked app is recorded to its own separate track",
@@ -705,7 +706,7 @@ impl CapcoveApp {
                     .py(px(8.))
                     .text_size(px(12.))
                     .text_color(c(0xfacc15))
-                    .child("Multiple audio tracks work more reliably in MKV than MP4 — consider switching the container above")
+                    .child(t("Multiple audio tracks work more reliably in MKV than MP4 — consider switching the container above"))
                     .into_any_element(),
             );
         }
@@ -715,7 +716,7 @@ impl CapcoveApp {
                     .py(px(8.))
                     .text_size(px(12.))
                     .text_color(c(STONE_500))
-                    .child("No audio sources selected — recordings will be silent")
+                    .child(t("No audio sources selected — recordings will be silent"))
                     .into_any_element(),
             );
         }

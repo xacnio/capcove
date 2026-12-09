@@ -1,5 +1,6 @@
 //! Upload to YouTube modal.
 
+use crate::i18n::t;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -380,7 +381,7 @@ impl CapcoveApp {
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(c(STONE_200))
                             .child(icon("youtube", 16., RED_500))
-                            .child("Upload to YouTube"),
+                            .child(t("Upload to YouTube")),
                     )
                     .when(!busy, |s| {
                         s.child(

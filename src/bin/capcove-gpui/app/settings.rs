@@ -1,5 +1,6 @@
 //! Settings screen: sidebar navigation plus the General and About pages.
 
+use crate::i18n::{t, t_owned, upper};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -128,7 +129,7 @@ impl Page {
     }
 
     fn matches(self, needle: &str) -> bool {
-        [self.label(), self.desc(), self.keywords()]
+        [self.label(), self.desc(), self.keywords(), t(self.label()), t(self.desc())]
             .iter()
             .any(|text| text.to_lowercase().contains(needle))
     }
@@ -168,7 +169,7 @@ pub(super) fn card_with(title: Option<&'static str>, right: Option<AnyElement>, 
                     .items_center()
                     .justify_between()
                     .gap(px(12.))
-                    .child(title)
+                    .child(t(title))
                     .children(right),
             )
         })
@@ -190,9 +191,9 @@ pub(super) fn row(label: &'static str, hint: Option<&'static str>, controls: Vec
             div()
                 .flex_1()
                 .min_w(px(0.))
-                .child(div().text_size(px(14.)).text_color(c(STONE_200)).child(label))
+                .child(div().text_size(px(14.)).text_color(c(STONE_200)).child(t(label)))
                 .when_some(hint, |s, hint| {
-                    s.child(div().mt(px(2.)).text_size(px(12.)).text_color(c(STONE_500)).child(hint))
+                    s.child(div().mt(px(2.)).text_size(px(12.)).text_color(c(STONE_500)).child(t(hint)))
                 }),
         )
         .child(div().flex_none().flex().items_center().gap(px(8.)).children(controls))
@@ -210,7 +211,7 @@ pub(super) fn button(id: &'static str, label: &'static str, primary: bool) -> St
         .cursor_pointer()
         .when(primary, |s| s.bg(c(ACCENT_400)).text_color(c(STONE_950)).hover(|s| s.bg(c(ACCENT_300))))
         .when(!primary, |s| s.bg(c(STONE_800)).text_color(c(STONE_200)).hover(|s| s.bg(c(STONE_700))))
-        .child(label)
+        .child(t(label))
 }
 
 fn outline_button(id: &'static str, icon_name: Option<&'static str>, label: &'static str) -> Stateful<Div> {
@@ -235,7 +236,7 @@ fn outline_button(id: &'static str, icon_name: Option<&'static str>, label: &'st
         .when_some(icon_name, |s, name| {
             s.child(icon(name, 13., STONE_300).group_hover(id, |s| s.text_color(c(STONE_100))))
         })
-        .child(label)
+        .child(t(label))
 }
 
 impl CapcoveApp {
@@ -331,7 +332,7 @@ impl CapcoveApp {
                     .text_size(px(14.))
                     .text_color(c(STONE_100))
                     .cursor_pointer()
-                    .child(div().min_w(px(0.)).truncate().child(current))
+                    .child(div().min_w(px(0.)).truncate().child(t_owned(&current)))
                     .child(icon(if open { "chevron-up" } else { "chevron-down" }, 12., STONE_400))
             },
             move || {
@@ -352,7 +353,7 @@ impl CapcoveApp {
                             .cursor_pointer()
                             .when(selected, |s| s.bg(a(ACCENT_500, 0.15)).text_color(c(ACCENT_300)))
                             .when(!selected, |s| s.text_color(c(STONE_300)).hover(|s| s.bg(c(STONE_800))))
-                            .child(div().whitespace_nowrap().child(label))
+                            .child(div().whitespace_nowrap().child(t_owned(&label)))
                             .on_click(move |_, _, cx| {
                                 entity.update(cx, |this, cx| {
                                     pick(this);
@@ -449,7 +450,7 @@ impl CapcoveApp {
                             .text_size(px(10.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(c(STONE_600))
-                            .child(label.to_uppercase()),
+                            .child(upper(t(label))),
                     )
                     .children(pages.into_iter().map(|page| {
                         let active = page == self.settings_page;
@@ -468,7 +469,7 @@ impl CapcoveApp {
                                 s.text_color(c(STONE_400))
                                     .hover(|s| s.bg(a(STONE_800, 0.5)).text_color(c(STONE_200)))
                             })
-                            .child(div().truncate().child(page.label()))
+                            .child(div().truncate().child(t(page.label())))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.settings_page = page;
                                 this.settings_scroll.set_offset(point(px(0.), px(0.)));
@@ -515,7 +516,7 @@ impl CapcoveApp {
     fn settings_search_box(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let focused = self.settings_search_focus.is_focused(window);
         let text = if self.settings_search.is_empty() && !focused {
-            div().text_color(c(STONE_600)).child("Search settings")
+            div().text_color(c(STONE_600)).child(t("Search settings"))
         } else {
             div()
                 .flex()
@@ -580,7 +581,7 @@ impl CapcoveApp {
                     .text_size(px(20.))
                     .font_weight(FontWeight::BOLD)
                     .text_color(c(STONE_100))
-                    .child(page.label()),
+                    .child(t(page.label())),
             )
             .child(
                 div()
@@ -589,7 +590,7 @@ impl CapcoveApp {
                     .text_size(px(12.))
                     .line_height(px(19.))
                     .text_color(c(STONE_500))
-                    .child(page.desc()),
+                    .child(t(page.desc())),
             )
             .into_any_element()
     }
@@ -665,7 +666,7 @@ impl CapcoveApp {
                     .py(px(12.))
                     .text_size(px(12.))
                     .text_color(a(ACCENT_400, 0.8))
-                    .child("Windows startup will use Task Scheduler (elevated) instead of the registry")
+                    .child(t("Windows startup will use Task Scheduler (elevated) instead of the registry"))
                     .into_any_element(),
             );
         }
@@ -735,13 +736,13 @@ impl CapcoveApp {
                                 div()
                                     .text_size(px(12.))
                                     .text_color(c(STONE_300))
-                                    .child("Check for updates automatically"),
+                                    .child(t("Check for updates automatically")),
                             )
                             .child(
                                 div()
                                     .text_size(px(11.))
                                     .text_color(c(STONE_600))
-                                    .child("Looks for a new version on startup"),
+                                    .child(t("Looks for a new version on startup")),
                             ),
                     )
                     .child(self.toggle(&["auto_update"], true, cx)),
@@ -793,7 +794,7 @@ impl CapcoveApp {
                     .mb(px(12.))
                     .text_size(px(12.))
                     .text_color(c(STONE_600))
-                    .child("Capcove is built on top of these open source projects."),
+                    .child(t("Capcove is built on top of these open source projects.")),
             )
             .child(panel().children(CREDITS.iter().enumerate().map(|(ix, &(name, license, url))| {
                 let id = SharedString::from(format!("credit-{ix}"));
@@ -861,7 +862,7 @@ impl CapcoveApp {
                     .text_size(px(14.))
                     .line_height(px(22.))
                     .text_color(c(STONE_400))
-                    .child("Screenshot capture, editing and cloud backup tool."),
+                    .child(t("Screenshot capture, editing and cloud backup tool.")),
             )
             .child(updates)
             .child(facts)
@@ -907,7 +908,7 @@ impl CapcoveApp {
                                     .cursor_pointer()
                                     .hover(|s| s.bg(a(AMBER_500, 0.18)))
                                     .child("☕")
-                                    .child("Support the developer")
+                                    .child(t("Support the developer"))
                                     .on_click(cx.listener(|_, _, _, cx| {
                                         cx.open_url("https://buymeacoffee.com/xacnio")
                                     })),

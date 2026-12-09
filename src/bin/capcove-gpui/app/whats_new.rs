@@ -1,5 +1,6 @@
 //! What's New modal: release notes since the last seen version, or the full history.
 
+use crate::i18n::t;
 use gpui::{
     div, prelude::*, px, relative, AnyElement, Context, ElementId, FontWeight, HighlightStyle, InteractiveText,
     SharedString, StyledText,
@@ -186,7 +187,7 @@ impl CapcoveApp {
                     .py(px(16.))
                     .border_b_1()
                     .border_color(c(STONE_800))
-                    .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).text_color(c(STONE_100)).child("What's New"))
+                    .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).text_color(c(STONE_100)).child(t("What's New")))
                     .child(
                         div()
                             .id("whats-new-x")

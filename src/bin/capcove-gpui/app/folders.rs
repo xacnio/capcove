@@ -1,5 +1,6 @@
 //! Folder explorer: game and folder tiles, navigation history and breadcrumb.
 
+use crate::i18n::t;
 use std::path::PathBuf;
 
 use gpui::{
@@ -482,7 +483,7 @@ impl CapcoveApp {
                     .cursor_pointer()
                     .hover(|s| s.bg(c(STONE_800)).text_color(c(STONE_200)))
                     .child(icon("add", 14., STONE_500))
-                    .child("New folder")
+                    .child(t("New folder"))
                     .on_click(cx.listener(|this, _, window, cx| this.open_folder_create(window, cx))),
             );
         }

@@ -1,5 +1,6 @@
 //! Settings → Games page.
 
+use crate::i18n::t;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -267,7 +268,7 @@ impl CapcoveApp {
                                         .text_size(px(10.))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(c(ACCENT_300))
-                                        .child("custom"),
+                                        .child(t("custom")),
                                 )
                             }),
                     )
@@ -324,7 +325,7 @@ impl CapcoveApp {
                                 .text_size(px(9.))
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(c(STONE_950))
-                                .child("custom"),
+                                .child(t("custom")),
                         )
                     }),
             )
@@ -352,7 +353,7 @@ impl CapcoveApp {
     fn games_search_box(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let focused = self.games_search_focus.is_focused(window);
         let text = if self.games_search.is_empty() && !focused {
-            div().text_color(c(STONE_600)).child("Search games…")
+            div().text_color(c(STONE_600)).child(t("Search games…"))
         } else {
             div()
                 .flex()

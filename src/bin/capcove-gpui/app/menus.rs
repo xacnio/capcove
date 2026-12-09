@@ -1,5 +1,6 @@
 //! Toolbar dropdowns and the search field.
 
+use crate::i18n::t;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -133,7 +134,7 @@ impl CapcoveApp {
     pub(super) fn search_box(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let focused = self.search_focus.is_focused(window);
         let text = if self.search.is_empty() && !focused {
-            div().text_color(c(STONE_600)).child("Search…")
+            div().text_color(c(STONE_600)).child(t("Search…"))
         } else {
             div()
                 .flex()

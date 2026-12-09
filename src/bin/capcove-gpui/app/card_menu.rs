@@ -1,5 +1,6 @@
 //! Per-video context menu and the details dialog.
 
+use crate::i18n::t;
 use gpui::{
     anchored, deferred, div, img, prelude::*, px, AnyElement, ClipboardItem, Context, ElementId, FontWeight,
     KeyDownEvent, ObjectFit, Pixels, Point, SharedString, Window,
@@ -268,7 +269,7 @@ impl CapcoveApp {
                     }))
             }))
             .when(empty, |s| {
-                s.child(div().px(px(14.)).py(px(8.)).text_size(px(12.)).text_color(c(STONE_500)).child("No tags yet"))
+                s.child(div().px(px(14.)).py(px(8.)).text_size(px(12.)).text_color(c(STONE_500)).child(t("No tags yet")))
             })
             .child(div().my(px(4.)).h(px(1.)).bg(c(STONE_800)))
             .child(

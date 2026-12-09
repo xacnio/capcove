@@ -1,5 +1,6 @@
 //! Settings → Recording Mode and Storage pages.
 
+use crate::i18n::t;
 use std::path::Path;
 use std::rc::Rc;
 
@@ -194,14 +195,14 @@ impl CapcoveApp {
                                 .text_size(px(14.))
                                 .text_color(c(STONE_200))
                                 .child(icon("youtube", 14., RED_500))
-                                .child("Also stream the session to YouTube"),
+                                .child(t("Also stream the session to YouTube")),
                         )
                         .child(
                             div()
                                 .mt(px(2.))
                                 .text_size(px(12.))
                                 .text_color(c(STONE_500))
-                                .child("Sends the session to your channel as a live broadcast over RTMP (visibility set below) and ends it when the game closes. Needs a connected Google account — any encoder works, including HEVC/AV1."),
+                                .child(t("Sends the session to your channel as a live broadcast over RTMP (visibility set below) and ends it when the game closes. Needs a connected Google account — any encoder works, including HEVC/AV1.")),
                         ),
                 )
                 .child(self.toggle(&["video", "replay_buffer", "full_session_youtube_live"], false, cx))
@@ -226,7 +227,7 @@ impl CapcoveApp {
         let root = self.library.as_ref().map(|library| library.root.clone());
         let folder = div()
             .py(px(12.))
-            .child(div().mb(px(4.)).text_size(px(14.)).text_color(c(STONE_200)).child("Recordings folder"))
+            .child(div().mb(px(4.)).text_size(px(14.)).text_color(c(STONE_200)).child(t("Recordings folder")))
             .child(
                 div()
                     .flex()
@@ -341,7 +342,7 @@ impl CapcoveApp {
                     .items_center()
                     .justify_between()
                     .gap(px(12.))
-                    .child(div().text_size(px(14.)).text_color(c(STONE_200)).child("Usage"))
+                    .child(div().text_size(px(14.)).text_color(c(STONE_200)).child(t("Usage")))
                     .child(limit_select),
             )
             .when_some(drive_letter, |s, letter| {
@@ -443,7 +444,7 @@ impl CapcoveApp {
                 .py(px(16.))
                 .text_size(px(12.))
                 .text_color(c(STONE_600))
-                .child("Nothing auto-deleted yet.")
+                .child(t("Nothing auto-deleted yet."))
                 .into_any_element()
         } else {
             div()

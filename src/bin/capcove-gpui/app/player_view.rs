@@ -1,5 +1,6 @@
 //! Full-size video player shown over the gallery.
 
+use crate::i18n::t;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -946,7 +947,7 @@ impl PlayerView {
                                         .when(!self.play_selection, |s| {
                                             s.text_color(a(WHITE, 0.6)).hover(|s| s.text_color(a(WHITE, 0.9)))
                                         })
-                                        .child("Selection")
+                                        .child(t("Selection"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.play_selection = true;
                                             cx.notify();
@@ -1057,7 +1058,7 @@ impl PlayerView {
                                 .cursor_pointer()
                                 .hover(|s| s.bg(a(WHITE, 0.1)))
                                 .child(icon("tune", 15., STONE_400))
-                                .child("Advanced Export")
+                                .child(t("Advanced Export"))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.save_menu_open = false;
                                     this.open_advanced_export(window, cx);

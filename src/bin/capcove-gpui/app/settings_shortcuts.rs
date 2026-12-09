@@ -1,5 +1,6 @@
 //! Settings → Shortcuts page.
 
+use crate::i18n::t;
 use gpui::{div, prelude::*, px, AnyElement, Context, FontWeight, KeyDownEvent, SharedString, Window};
 use serde_json::{Map, Value};
 
@@ -304,7 +305,7 @@ impl CapcoveApp {
 
         let mut rows = vec![div()
             .py(px(10.))
-            .child(div().mb(px(6.)).text_size(px(14.)).text_color(c(STONE_200)).child("Icon"))
+            .child(div().mb(px(6.)).text_size(px(14.)).text_color(c(STONE_200)).child(t("Icon")))
             .child(div().flex().flex_wrap().gap(px(4.)).children(icons))
             .into_any_element()];
         if kind == "record_window" {
@@ -373,7 +374,7 @@ impl CapcoveApp {
                     .cursor_pointer()
                     .hover(|s| s.bg(a(RED_400, 0.1)).text_color(c(RED_400)))
                     .child(icon("delete-outline", 14., RED_400))
-                    .child("Remove")
+                    .child(t("Remove"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.remove_shortcut(&remove_id);
                         this.settings_popover = None;
@@ -483,7 +484,7 @@ impl CapcoveApp {
                 .text_center()
                 .text_size(px(12.))
                 .text_color(c(STONE_600))
-                .child("No shortcuts defined. Click Add Shortcut to create one.")
+                .child(t("No shortcuts defined. Click Add Shortcut to create one."))
                 .into_any_element()
         } else {
             div()

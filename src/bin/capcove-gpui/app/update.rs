@@ -1,5 +1,6 @@
 //! Update check: status in Settings → About and the "update available" modal.
 
+use crate::i18n::t;
 use gpui::{div, prelude::*, px, relative, AnyElement, Context, FontWeight, SharedString};
 
 use super::whats_new::notes;
@@ -33,7 +34,7 @@ fn check_button(cx: &mut Context<CapcoveApp>) -> AnyElement {
         .text_color(c(STONE_300))
         .cursor_pointer()
         .hover(|s| s.bg(a(STONE_700, 0.6)).text_color(c(STONE_100)))
-        .child("Check for updates")
+        .child(t("Check for updates"))
         .on_click(cx.listener(|this, _, _, cx| this.check_for_update(false, cx)))
         .into_any_element()
 }
@@ -153,7 +154,7 @@ impl CapcoveApp {
                     .px(px(24.))
                     .pt(px(24.))
                     .pb(px(12.))
-                    .child(div().text_size(px(18.)).font_weight(FontWeight::SEMIBOLD).text_color(c(STONE_100)).child("Update available"))
+                    .child(div().text_size(px(18.)).font_weight(FontWeight::SEMIBOLD).text_color(c(STONE_100)).child(t("Update available")))
                     .child(
                         div()
                             .mt(px(4.))
@@ -197,7 +198,7 @@ impl CapcoveApp {
                             .text_color(c(STONE_300))
                             .cursor_pointer()
                             .hover(|s| s.bg(a(STONE_700, 0.6)).text_color(c(STONE_100)))
-                            .child("Later")
+                            .child(t("Later"))
                             .on_click(close),
                     )
                     .child(

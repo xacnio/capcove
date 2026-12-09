@@ -1,5 +1,6 @@
 //! Settings → YouTube Streaming page.
 
+use crate::i18n::t;
 use std::rc::Rc;
 
 use gpui::{div, prelude::*, px, AnyElement, Context, FontWeight, KeyDownEvent, SharedString, Window};
@@ -75,7 +76,7 @@ impl CapcoveApp {
         let focused = self.yt_title_focus.is_focused(window);
         div()
             .py(px(12.))
-            .child(div().mb(px(4.)).text_size(px(14.)).text_color(c(STONE_200)).child("Broadcast title"))
+            .child(div().mb(px(4.)).text_size(px(14.)).text_color(c(STONE_200)).child(t("Broadcast title")))
             .child(
                 div()
                     .id("yt-title")
@@ -251,7 +252,7 @@ impl CapcoveApp {
                 .cursor_pointer()
                 .text_size(px(14.))
                 .text_color(c(STONE_200))
-                .child(div().flex().items_center().gap(px(6.)).child(icon("tune", 14., STONE_500)).child("Advanced"))
+                .child(div().flex().items_center().gap(px(6.)).child(icon("tune", 14., STONE_500)).child(t("Advanced")))
                 .child(icon(if open { "chevron-up" } else { "chevron-down" }, 16., STONE_500))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.yt_advanced_open = !this.yt_advanced_open;
@@ -320,7 +321,7 @@ impl CapcoveApp {
                             .mt(px(6.))
                             .text_size(px(11.))
                             .text_color(c(STONE_600))
-                            .child("This app always encodes the live feed as CBR (constant bitrate), matching YouTube's own recommendation, regardless of what your local recording uses."),
+                            .child(t("This app always encodes the live feed as CBR (constant bitrate), matching YouTube's own recommendation, regardless of what your local recording uses.")),
                     )
                     .into_any_element(),
             ];

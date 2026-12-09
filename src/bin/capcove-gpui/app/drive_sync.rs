@@ -1,5 +1,6 @@
 //! Manual Drive transfers from the gallery: upload, download and delete.
 
+use crate::i18n::t;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -403,7 +404,7 @@ impl CapcoveApp {
             .border_color(a(STONE_800, 0.6))
             .px(px(12.))
             .py(px(10.))
-            .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(c(STONE_200)).child("Transfer Queue"))
+            .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(c(STONE_200)).child(t("Transfer Queue")))
             .child(
                 div()
                     .flex()
@@ -472,7 +473,7 @@ impl CapcoveApp {
                             .justify_center()
                             .text_size(px(11.))
                             .text_color(c(STONE_600))
-                            .child("Queue empty"),
+                            .child(t("Queue empty")),
                     )
                 } else {
                     s.children(rows)

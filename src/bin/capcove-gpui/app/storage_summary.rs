@@ -1,5 +1,6 @@
 //! Startup storage summary: recordings auto-deleted since the last ack, and an over-limit warning.
 
+use crate::i18n::t;
 use std::path::Path;
 
 use gpui::{div, prelude::*, px, AnyElement, Context, FontWeight};
@@ -152,7 +153,7 @@ impl CapcoveApp {
                             .text_color(c(STONE_300))
                             .cursor_pointer()
                             .hover(|s| s.bg(c(STONE_800)))
-                            .child("Open Recycle Bin")
+                            .child(t("Open Recycle Bin"))
                             .on_click(cx.listener(|_, _, _, _| {
                                 let _ = std::process::Command::new("explorer.exe").arg("shell:RecycleBinFolder").spawn();
                             })),
@@ -194,7 +195,7 @@ impl CapcoveApp {
                         .text_color(c(STONE_300))
                         .cursor_pointer()
                         .hover(|s| s.bg(c(STONE_800)))
-                        .child("Storage settings")
+                        .child(t("Storage settings"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.storage_summary = None;
                             this.view = View::Settings;

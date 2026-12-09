@@ -1,5 +1,6 @@
 //! Multi-selection: floating action bar, right-click bulk menu and the delete confirmation.
 
+use crate::i18n::t;
 use std::path::{Path, PathBuf};
 
 use gpui::{anchored, deferred, div, prelude::*, px, AnyElement, Context, FontWeight, Pixels, Point};
@@ -434,7 +435,7 @@ impl CapcoveApp {
                     .text_size(px(14.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(c(STONE_100))
-                    .child("Confirm Delete"),
+                    .child(t("Confirm Delete")),
             )
             .child(div().mb(px(16.)).text_size(px(13.)).text_color(c(STONE_400)).child(message))
             .child(
@@ -453,7 +454,7 @@ impl CapcoveApp {
                             .text_color(c(STONE_300))
                             .cursor_pointer()
                             .hover(|s| s.bg(c(STONE_800)))
-                            .child("Cancel")
+                            .child(t("Cancel"))
                             .on_click(close_cancel),
                     )
                     .child(
@@ -468,7 +469,7 @@ impl CapcoveApp {
                             .text_color(c(WHITE))
                             .cursor_pointer()
                             .hover(|s| s.bg(c(RED_400)))
-                            .child("Delete")
+                            .child(t("Delete"))
                             .on_click(cx.listener(|this, _, _, cx| this.run_delete(cx))),
                     ),
             );

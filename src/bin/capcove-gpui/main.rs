@@ -16,6 +16,8 @@ mod format;
 #[cfg(windows)]
 mod games;
 #[cfg(windows)]
+mod i18n;
+#[cfg(windows)]
 mod library;
 #[cfg(windows)]
 mod player;

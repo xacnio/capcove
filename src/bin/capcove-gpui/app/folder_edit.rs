@@ -1,5 +1,6 @@
 //! Folder create/edit modal and the right-click menu of folder and game tiles.
 
+use crate::i18n::t;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -416,7 +417,7 @@ impl CapcoveApp {
         let ready = !state.name.trim().is_empty();
         let scope = match &state.game {
             Some(game) => div().flex().items_center().gap(px(6.)).child(icon("monitor", 12., STONE_500)).child(format!("Only for {game}")),
-            None => div().flex().items_center().gap(px(6.)).child(icon("folder", 12., STONE_500)).child("Available for any game"),
+            None => div().flex().items_center().gap(px(6.)).child(icon("folder", 12., STONE_500)).child(t("Available for any game")),
         };
         let name_input = div()
             .id("folder-name")
@@ -434,7 +435,7 @@ impl CapcoveApp {
             .px(px(12.))
             .text_size(px(14.))
             .cursor_text()
-            .when(state.name.is_empty() && !focused, |s| s.child(div().text_color(c(STONE_500)).child("Folder name (e.g. Highlights)")))
+            .when(state.name.is_empty() && !focused, |s| s.child(div().text_color(c(STONE_500)).child(t("Folder name (e.g. Highlights)"))))
             .when(!state.name.is_empty() || focused, |s| s.child(div().whitespace_nowrap().text_color(c(STONE_100)).child(state.name.clone())))
             .when(focused, |s| s.child(div().w(px(1.)).h(px(16.)).flex_none().bg(c(STONE_100))))
             .on_click(cx.listener(|this, _, window, cx| {
@@ -488,7 +489,7 @@ impl CapcoveApp {
                     .text_color(c(STONE_500))
                     .cursor_pointer()
                     .hover(|s| s.text_color(c(RED_400)))
-                    .child("Delete")
+                    .child(t("Delete"))
                     .on_click(cx.listener(|this, _, _, cx| this.delete_folder_edit(cx)))
                     .into_any_element()
             })
@@ -507,7 +508,7 @@ impl CapcoveApp {
                             .text_color(c(STONE_300))
                             .cursor_pointer()
                             .hover(|s| s.bg(c(STONE_800)))
-                            .child("Cancel")
+                            .child(t("Cancel"))
                             .on_click(close_cancel),
                     )
                     .child(

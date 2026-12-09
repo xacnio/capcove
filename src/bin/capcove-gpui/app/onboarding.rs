@@ -1,5 +1,6 @@
 //! First-run setup wizard.
 
+use crate::i18n::t;
 use std::rc::Rc;
 
 use gpui::{div, img, prelude::*, px, relative, AnyElement, Context, ElementId, FontWeight, SharedString, Window};
@@ -195,7 +196,7 @@ impl CapcoveApp {
                             .gap(px(4.))
                             .text_size(px(12.))
                             .text_color(c(STONE_500))
-                            .child("By continuing, you agree to the")
+                            .child(t("By continuing, you agree to the"))
                             .child(link("onboarding-terms", "Terms of Service", LegalDoc::Terms))
                             .child("&")
                             .child(link("onboarding-privacy", "Privacy Policy", LegalDoc::Privacy)),
@@ -259,7 +260,7 @@ impl CapcoveApp {
                             .text_color(c(STONE_500))
                             .cursor_pointer()
                             .hover(|s| s.text_color(c(STONE_300)))
-                            .child("Skip for now")
+                            .child(t("Skip for now"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 let next = this.onboarding.unwrap_or(0) + 1;
                                 this.go_to_step(next, cx);
@@ -317,7 +318,7 @@ impl CapcoveApp {
                     .text_color(c(STONE_600))
                     .cursor_pointer()
                     .hover(|s| s.bg(c(STONE_800)).text_color(c(STONE_400)))
-                    .child("Skip")
+                    .child(t("Skip"))
                     .on_click(cx.listener(|this, _, _, cx| this.finish_onboarding(cx))),
             );
 

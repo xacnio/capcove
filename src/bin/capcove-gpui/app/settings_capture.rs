@@ -1,5 +1,6 @@
 //! Settings → Replay Buffer page and the shared video option tables.
 
+use crate::i18n::{t, t_owned, upper};
 use std::rc::Rc;
 
 use gpui::{
@@ -338,7 +339,7 @@ impl CapcoveApp {
                     .cursor_pointer()
                     .when(active, |s| s.bg(c(STONE_700)).text_color(c(STONE_100)))
                     .when(!active, |s| s.text_color(c(STONE_500)).hover(|s| s.text_color(c(STONE_300))))
-                    .child(*label)
+                    .child(t(label))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.set_setting(path, Value::from(*value));
                         cx.notify();
@@ -416,7 +417,7 @@ impl CapcoveApp {
                             .text_size(px(9.))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(c(STONE_600))
-                            .child(label.to_uppercase()),
+                            .child(upper(t(label))),
                     )
                     .child(
                         div()
@@ -496,13 +497,13 @@ impl CapcoveApp {
                 div()
                     .flex_1()
                     .min_w(px(0.))
-                    .child(div().text_size(px(14.)).text_color(c(STONE_200)).child("Buffer length"))
+                    .child(div().text_size(px(14.)).text_color(c(STONE_200)).child(t("Buffer length")))
                     .child(
                         div()
                             .mt(px(2.))
                             .text_size(px(12.))
                             .text_color(c(STONE_500))
-                            .child(div().child("How much footage to keep available to save at any time"))
+                            .child(div().child(t("How much footage to keep available to save at any time")))
                             .child(div().child(self.buffer_estimate()))
                             .child(div().child(
                                 "Only bitrate, rate control, and audio drive this — fps/resolution/encoder change quality per frame, not the total data rate",
@@ -582,7 +583,7 @@ pub(super) fn option_list(entity: Entity<CapcoveApp>, list: Vec<SelectOption>, m
                 .cursor_pointer()
                 .when(selected, |s| s.bg(a(ACCENT_500, 0.15)).text_color(c(ACCENT_300)))
                 .when(!selected, |s| s.text_color(c(STONE_300)).hover(|s| s.bg(c(STONE_800))))
-                .child(div().whitespace_nowrap().child(label))
+                .child(div().whitespace_nowrap().child(t_owned(&label)))
                 .on_click(move |_, _, cx| {
                     entity.update(cx, |this, cx| {
                         pick(this);

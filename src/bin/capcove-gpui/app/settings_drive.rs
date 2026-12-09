@@ -1,5 +1,6 @@
 //! Settings → Google Drive page.
 
+use crate::i18n::t;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -346,7 +347,7 @@ impl CapcoveApp {
                     .text_color(c(STONE_500))
                     .cursor_pointer()
                     .hover(|s| s.text_color(c(RED_400)))
-                    .child("Disconnect")
+                    .child(t("Disconnect"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         drive::disconnect_youtube();
                         this.refresh_drive();
@@ -445,10 +446,10 @@ impl CapcoveApp {
                     .text_size(px(10.))
                     .text_color(c(ACCENT_400))
                     .when(post_connect, |s| s.rounded(px(4.)).bg(a(ACCENT_400, 0.1)).px(px(6.)).py(px(2.)))
-                    .child("Capcove backup"),
+                    .child(t("Capcove backup")),
             )
         } else {
-            folder.empty.then(|| div().text_size(px(10.)).text_color(c(STONE_500)).child("Empty"))
+            folder.empty.then(|| div().text_size(px(10.)).text_color(c(STONE_500)).child(t("Empty")))
         }
     }
 
@@ -483,7 +484,7 @@ impl CapcoveApp {
             .when(!post_connect, |s| s.bg(c(STONE_700)).text_color(c(STONE_300)))
             .when(!ready, |s| s.opacity(0.4))
             .when(ready, |s| s.cursor_pointer())
-            .child("Use")
+            .child(t("Use"))
             .on_click(cx.listener(|this, _, _, cx| {
                 let name = this.drive.manual.clone();
                 this.pick_drive_folder(&name);
@@ -500,7 +501,7 @@ impl CapcoveApp {
                 .py(px(8.))
                 .text_size(px(12.))
                 .text_color(c(STONE_500))
-                .child("No eligible folders found (no empty or Capcove backup folders)")
+                .child(t("No eligible folders found (no empty or Capcove backup folders)"))
                 .into_any_element(),
             Some(list) => div()
                 .id("drive-folder-list")
@@ -543,7 +544,7 @@ impl CapcoveApp {
                     .border_color(c(STONE_700))
                     .px(px(10.))
                     .py(px(6.))
-                    .child(div().text_size(px(12.)).text_color(c(STONE_400)).child("Select Drive folder"))
+                    .child(div().text_size(px(12.)).text_color(c(STONE_400)).child(t("Select Drive folder")))
                     .child(
                         div().id("drive-browse-close").cursor_pointer().child(icon("x", 12., STONE_500)).on_click(cx.listener(|this, _, _, cx| {
                             this.drive.folders = None;
@@ -573,7 +574,7 @@ impl CapcoveApp {
                 .hover(|s| s.bg(a(ACCENT_500, 0.1)))
                 .child(label)
                 .child(div().flex().flex_none().items_center().gap(px(8.)).children(badge).child(
-                    div().text_size(px(12.)).text_color(c(ACCENT_400)).invisible().group_hover("pick", |s| s.visible()).child("Use this folder"),
+                    div().text_size(px(12.)).text_color(c(ACCENT_400)).invisible().group_hover("pick", |s| s.visible()).child(t("Use this folder")),
                 ))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.pick_drive_folder(&name);
@@ -586,7 +587,7 @@ impl CapcoveApp {
                 .py(px(16.))
                 .text_size(px(12.))
                 .text_color(c(STONE_400))
-                .child("Loading your Drive folders…")
+                .child(t("Loading your Drive folders…"))
                 .into_any_element(),
             Some(list) => {
                 let default_label = if list.is_empty() { "New folder · Capcove" } else { "Use default (Capcove)" };
@@ -635,8 +636,8 @@ impl CapcoveApp {
                     .py(px(12.))
                     .child(
                         div()
-                            .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(c(ACCENT_300)).child("Select Drive Folder"))
-                            .child(div().mt(px(2.)).text_size(px(12.)).text_color(c(STONE_400)).child("Choose an existing folder or type a name.")),
+                            .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(c(ACCENT_300)).child(t("Select Drive Folder")))
+                            .child(div().mt(px(2.)).text_size(px(12.)).text_color(c(STONE_400)).child(t("Choose an existing folder or type a name."))),
                     )
                     .child(div().id("pc-close").cursor_pointer().child(icon("x", 14., STONE_500)).on_click(close_x)),
             )
@@ -650,7 +651,7 @@ impl CapcoveApp {
                     .border_color(a(ACCENT_500, 0.15))
                     .px(px(16.))
                     .py(px(12.))
-                    .child(div().text_size(px(11.)).text_color(c(STONE_500)).child("Or type a folder name:"))
+                    .child(div().text_size(px(11.)).text_color(c(STONE_500)).child(t("Or type a folder name:")))
                     .child(manual),
             )
             .child(
@@ -661,7 +662,7 @@ impl CapcoveApp {
                         .text_color(c(STONE_500))
                         .cursor_pointer()
                         .hover(|s| s.text_color(c(STONE_300)))
-                        .child("Skip")
+                        .child(t("Skip"))
                         .on_click(close_skip),
                 ),
             )
@@ -764,7 +765,7 @@ impl CapcoveApp {
                     .text_size(px(12.))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(c(STONE_400))
-                    .child("Transfer History")
+                    .child(t("Transfer History"))
                     .when(has_history, |s| {
                         s.child(
                             div()
@@ -773,7 +774,7 @@ impl CapcoveApp {
                                 .font_weight(FontWeight::NORMAL)
                                 .text_color(c(STONE_600))
                                 .hover(|s| s.text_color(c(STONE_400)))
-                                .child("Clear")
+                                .child(t("Clear"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.transfer_history.clear();
                                     cx.notify();
@@ -787,7 +788,7 @@ impl CapcoveApp {
                     .py(px(12.))
                     .text_size(px(12.))
                     .text_color(c(STONE_600))
-                    .child("No transfers yet. Transfers will appear here when sync starts.")
+                    .child(t("No transfers yet. Transfers will appear here when sync starts."))
                     .into_any_element()
             } else {
                 div().id("drive-history").max_h(px(192.)).overflow_y_scroll().children(rows).into_any_element()
@@ -897,9 +898,9 @@ impl CapcoveApp {
                 .items_center()
                 .text_size(px(12.))
                 .text_color(c(STONE_500))
-                .child("The app only accesses the Drive folder it created (")
+                .child(t("The app only accesses the Drive folder it created ("))
                 .child(div().rounded(px(4.)).bg(c(STONE_800)).px(px(4.)).text_color(c(STONE_300)).child("drive.file"))
-                .child(" permission); it cannot access your other files.")
+                .child(t(" permission); it cannot access your other files."))
                 .into_any_element(),
         );
         rows.push(div().children(extra).into_any_element());

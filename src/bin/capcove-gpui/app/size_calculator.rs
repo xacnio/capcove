@@ -1,5 +1,6 @@
 //! "What-if" file size calculator opened from the Recording Quality page.
 
+use crate::i18n::t;
 use std::rc::Rc;
 
 use gpui::{div, prelude::*, px, AnyElement, Context, Div, FontWeight, KeyDownEvent, SharedString};
@@ -532,7 +533,7 @@ impl CapcoveApp {
                                     .text_size(px(16.))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(c(0xfafaf9))
-                                    .child("Size Calculator"),
+                                    .child(t("Size Calculator")),
                             )
                             .child(div().mt(px(2.)).text_size(px(12.)).line_height(px(17.)).text_color(c(STONE_500)).child(
                                 "A what-if tool — try any encoder/rate-control/duration combination and compare every resolution and quality tier at once, independent of your actual recording settings.",

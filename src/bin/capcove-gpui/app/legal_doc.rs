@@ -1,5 +1,6 @@
 //! Terms, privacy policy and license shown in-app from the repo's own files.
 
+use crate::i18n::t;
 use gpui::{div, prelude::*, px, relative, AnyElement, Context, ElementId, FontWeight, KeyDownEvent, SharedString};
 
 use super::whats_new::rich;
@@ -156,7 +157,7 @@ impl CapcoveApp {
                             .text_size(px(18.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(c(STONE_100))
-                            .child("Terms & Privacy Policy updated"),
+                            .child(t("Terms & Privacy Policy updated")),
                     )
                     .child(div().mt(px(4.)).text_size(px(14.)).text_color(c(STONE_400)).child(
                         "Capcove's Terms of Service and/or Privacy Policy have changed since you last accepted them. Please review and accept to continue.",
@@ -200,7 +201,7 @@ impl CapcoveApp {
                         .text_color(c(STONE_950))
                         .cursor_pointer()
                         .hover(|s| s.bg(c(ACCENT_300)))
-                        .child("I Agree, Continue")
+                        .child(t("I Agree, Continue"))
                         .on_click(cx.listener(|this, _, _, cx| this.accept_legal_update(cx))),
                 ),
             );

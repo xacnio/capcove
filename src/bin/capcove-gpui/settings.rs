@@ -44,6 +44,7 @@ impl Settings {
         let path = std::env::var_os("APPDATA")
             .map(|dir| PathBuf::from(dir).join("dev.xacnio.capcove").join("settings.json"));
         let values = path.as_ref().map(read).unwrap_or_default();
+        crate::i18n::set_language(values.get("language").and_then(Value::as_str).unwrap_or("en"));
         Self { path, values }
     }
 
@@ -63,6 +64,9 @@ impl Settings {
     /// Patches one value on top of the file's current contents so keys
     /// written meanwhile by the desktop app are kept.
     pub fn set(&mut self, path: &[&str], value: Value) -> std::io::Result<()> {
+        if path == ["language"] {
+            crate::i18n::set_language(value.as_str().unwrap_or("en"));
+        }
         insert(&mut self.values, path, value.clone());
         let Some(file) = &self.path else { return Ok(()) };
         let mut fresh = read(file);

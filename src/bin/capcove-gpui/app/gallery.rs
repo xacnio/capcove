@@ -1,5 +1,6 @@
 //! Gallery toolbar, breadcrumb and the card grid.
 
+use crate::i18n::t;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -296,7 +297,7 @@ impl CapcoveApp {
             .p(px(GAP));
         if self.library.is_none() {
             return scroll
-                .child(div().text_size(px(12.)).text_color(c(STONE_500)).child("Loading…"))
+                .child(div().text_size(px(12.)).text_color(c(STONE_500)).child(t("Loading…")))
                 .into_any_element();
         }
         let items = self.visible();
@@ -681,7 +682,7 @@ impl CapcoveApp {
                             .items_center()
                             .gap(px(4.))
                             .child(icon("cloud", 11., EMERALD_400))
-                            .child("Synced")
+                            .child(t("Synced"))
                             .into_any_element(),
                         &mut parts,
                     );

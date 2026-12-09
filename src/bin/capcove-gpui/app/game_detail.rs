@@ -1,5 +1,6 @@
 //! Game detail modal and the "add game" form of the Games page.
 
+use crate::i18n::t;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -251,7 +252,7 @@ impl CapcoveApp {
                                         .text_color(c(STONE_500))
                                         .cursor_pointer()
                                         .hover(|s| s.text_color(c(RED_400)))
-                                        .child("Reset")
+                                        .child(t("Reset"))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.update_games(|prefs| prefs.reset_overrides(&reset_name));
                                             cx.notify();
@@ -431,7 +432,7 @@ impl CapcoveApp {
                                         .text_size(px(10.))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(c(ACCENT_300))
-                                        .child("custom"),
+                                        .child(t("custom")),
                                 )
                             }),
                     )

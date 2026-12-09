@@ -1,5 +1,6 @@
 //! Guided alternative to the raw encoder, bitrate and CRF controls.
 
+use crate::i18n::t;
 use gpui::{div, prelude::*, px, AnyElement, Context, Div, FontWeight, KeyDownEvent, Window};
 use serde_json::Value;
 
@@ -474,7 +475,7 @@ impl CapcoveApp {
                             .text_color(c(STONE_500))
                             .cursor_pointer()
                             .hover(|s| s.text_color(c(STONE_300)))
-                            .child("Cancel")
+                            .child(t("Cancel"))
                             .on_click(cx.listener(|this, _, _, cx| this.close_wizard(cx))),
                     )
                     .child(
@@ -494,7 +495,7 @@ impl CapcoveApp {
                             .cursor_pointer()
                             .hover(|s| s.bg(c(ACCENT_400)))
                             .child(icon("md-check", 18., STONE_950))
-                            .child("Apply these settings")
+                            .child(t("Apply these settings"))
                             .on_click(cx.listener(|this, _, _, cx| this.wizard_apply(cx))),
                     ),
             )
@@ -541,7 +542,7 @@ impl CapcoveApp {
                         .cursor_pointer()
                         .hover(|s| s.border_color(a(ACCENT_500, 0.4)).text_color(c(ACCENT_300)))
                         .child(icon("workspace-premium", 14., STONE_400))
-                        .child("Already know what you want? Jump to ready-made presets")
+                        .child(t("Already know what you want? Jump to ready-made presets"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             if let Some(wizard) = &mut this.wizard {
                                 wizard.from_presets = true;

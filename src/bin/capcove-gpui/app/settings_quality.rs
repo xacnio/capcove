@@ -1,5 +1,6 @@
 //! Settings → Recording Quality page.
 
+use crate::i18n::{t, t_owned, upper};
 use std::rc::Rc;
 
 use gpui::{div, prelude::*, px, AnyElement, Context, FontWeight, SharedString};
@@ -107,7 +108,7 @@ fn section_label(text: &'static str) -> AnyElement {
                 .text_size(px(10.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(c(STONE_500))
-                .child(text.to_uppercase()),
+                .child(upper(t(text))),
         )
         .child(div().flex_1().h(px(1.)).bg(c(STONE_800)))
         .into_any_element()
@@ -154,7 +155,7 @@ fn disclosure(id: &'static str, icon_name: &'static str, label: &'static str, op
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(c(STONE_300))
                 .child(icon(icon_name, 15., ACCENT_400))
-                .child(label),
+                .child(t(label)),
         )
         .child(icon(if open { "chevron-up" } else { "chevron-down" }, 14., STONE_500))
 }
@@ -216,7 +217,7 @@ impl CapcoveApp {
                             .text_size(px(10.))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(c(STONE_500))
-                            .child(label.to_uppercase()),
+                            .child(upper(t(label))),
                     )
                     .child(
                         div()
@@ -227,7 +228,7 @@ impl CapcoveApp {
                             .text_color(c(STONE_100))
                             .text_size(px(if big { 18. } else { 14. }))
                             .line_height(px(if big { 28. } else { 24. }))
-                            .child(div().truncate().child(display))
+                            .child(div().truncate().child(t_owned(&display)))
                             .when_some(unit, |s, unit| {
                                 s.child(
                                     div()
@@ -303,7 +304,7 @@ impl CapcoveApp {
                             .when(custom, |s| s.bg(a(ACCENT_500, 0.2)).text_color(c(ACCENT_300)))
                             .when(!custom, |s| s.text_color(c(STONE_600)))
                             .child(icon("tune", 13., if custom { ACCENT_300 } else { STONE_600 }))
-                            .child("Custom"),
+                            .child(t("Custom")),
                     ),
             )
             .child(
@@ -534,7 +535,7 @@ impl CapcoveApp {
                             .text_size(px(12.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(c(STONE_300))
-                            .child("Which should I pick?"),
+                            .child(t("Which should I pick?")),
                     )
                     .child(div().flex().items_center().rounded(px(8.)).bg(c(STONE_900)).p(px(2.)).children(
                         tabs.into_iter().map(|(id, label)| {
@@ -740,7 +741,7 @@ impl CapcoveApp {
                     .cursor_pointer()
                     .hover(|s| s.bg(a(ACCENT_500, 0.25)))
                     .child(icon("auto-awesome", 14., ACCENT_400))
-                    .child("Quality Wizard")
+                    .child(t("Quality Wizard"))
                     .on_click(cx.listener(|this, _, window, cx| this.open_quality_wizard(window, cx))),
             )
             .child(
@@ -759,7 +760,7 @@ impl CapcoveApp {
                     .cursor_pointer()
                     .hover(|s| s.bg(c(STONE_800)).text_color(c(STONE_200)))
                     .child(icon("calculate", 14., STONE_400))
-                    .child("Size Calculator")
+                    .child(t("Size Calculator"))
                     .on_click(cx.listener(|this, _, window, cx| this.open_size_calculator(window, cx))),
             )
             .into_any_element();

@@ -1,5 +1,6 @@
 //! Advanced export for the player's trim range: resolution, encoder, format and rate control for one clip.
 
+use crate::i18n::t;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -403,7 +404,7 @@ impl CapcoveApp {
                 div()
                     .flex_1()
                     .min_w(px(0.))
-                    .child(div().text_size(px(16.)).font_weight(FontWeight::BOLD).text_color(c(0xfafaf9)).child("Advanced Export"))
+                    .child(div().text_size(px(16.)).font_weight(FontWeight::BOLD).text_color(c(0xfafaf9)).child(t("Advanced Export")))
                     .child(
                         div()
                             .truncate()
@@ -444,7 +445,7 @@ impl CapcoveApp {
                     .text_color(c(STONE_400))
                     .when(busy, |s| s.opacity(0.4))
                     .when(!busy, |s| s.cursor_pointer().hover(|s| s.text_color(c(STONE_200))))
-                    .child("Cancel")
+                    .child(t("Cancel"))
                     .on_click(cx.listener(|this, _, _, cx| this.close_advanced_export(cx))),
             )
             .child(
