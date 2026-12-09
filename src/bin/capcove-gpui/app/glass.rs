@@ -106,3 +106,8 @@ pub(super) fn card_hover() -> Background {
         gradient(c(0x26262b), c(0x1c1c20))
     }
 }
+
+/// Popups and menus, nearly opaque so text over them stays sharp.
+pub(super) fn sheet() -> Background {
+    gradient(a(0x2a2a32, 0.97), a(0x1c1c22, 0.98))
+}

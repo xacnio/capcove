@@ -118,7 +118,7 @@ impl CapcoveApp {
             .flex()
             .gap(px(4.))
             .rounded(px(12.))
-            .bg(c(STONE_950))
+            .bg(a(BLACK, 0.28))
             .p(px(4.))
             .children(MODES.iter().map(|&(id, icon_name, label, _)| {
                 let selected = mode == id;
@@ -134,8 +134,8 @@ impl CapcoveApp {
                     .px(px(8.))
                     .py(px(12.))
                     .cursor_pointer()
-                    .when(selected, |s| s.bg(c(STONE_800)).border_color(c(STONE_700)))
-                    .when(!selected, |s| s.border_color(gpui::transparent_black()).hover(|s| s.bg(c(STONE_900))))
+                    .when(selected, |s| s.bg(a(WHITE, 0.08)).border_color(a(WHITE, 0.12)))
+                    .when(!selected, |s| s.border_color(gpui::transparent_black()).hover(|s| s.bg(a(WHITE, 0.06))))
                     .child(icon(icon_name, 18., if selected { ACCENT_400 } else { STONE_600 }))
                     .child(
                         div()
@@ -156,7 +156,7 @@ impl CapcoveApp {
             .items_start()
             .gap(px(8.))
             .rounded(px(8.))
-            .bg(a(STONE_900, 0.6))
+            .bg(a(WHITE, 0.04))
             .px(px(12.))
             .py(px(10.))
             .child(div().mt(px(2.)).child(icon("info-outline", 14., STONE_600)))
@@ -179,8 +179,8 @@ impl CapcoveApp {
                 .gap(px(16.))
                 .rounded(px(8.))
                 .border_1()
-                .border_color(c(STONE_800))
-                .bg(a(STONE_950, 0.6))
+                .border_color(a(WHITE, 0.07))
+                .bg(a(BLACK, 0.2))
                 .px(px(12.))
                 .py(px(10.))
                 .child(
@@ -239,8 +239,8 @@ impl CapcoveApp {
                             .min_w(px(0.))
                             .rounded(px(8.))
                             .border_1()
-                            .border_color(c(STONE_700))
-                            .bg(c(STONE_800))
+                            .border_color(a(WHITE, 0.12))
+                            .bg(a(WHITE, 0.08))
                             .px(px(12.))
                             .py(px(6.))
                             .text_size(px(14.))
@@ -355,7 +355,7 @@ impl CapcoveApp {
                     .flex()
                     .overflow_hidden()
                     .rounded_full()
-                    .bg(c(STONE_800))
+                    .bg(a(WHITE, 0.08))
                     .children(segments.into_iter().filter(|(bytes, _)| *bytes > 0).map(|(bytes, color)| {
                         div().h_full().flex_none().w(gpui::relative(bytes as f32 / bar_total as f32)).bg(c(color))
                     })),
@@ -467,7 +467,7 @@ impl CapcoveApp {
                         .justify_between()
                         .gap(px(12.))
                         .py(px(8.))
-                        .when(ix > 0, |s| s.border_t_1().border_color(a(STONE_800, 0.7)))
+                        .when(ix > 0, |s| s.border_t_1().border_color(a(WHITE, 0.07)))
                         .child(
                             div()
                                 .flex_1()

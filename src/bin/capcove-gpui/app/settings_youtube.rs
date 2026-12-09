@@ -85,8 +85,8 @@ impl CapcoveApp {
                     .items_center()
                     .rounded(px(8.))
                     .border_1()
-                    .border_color(c(if focused { ACCENT_500 } else { STONE_700 }))
-                    .bg(c(STONE_800))
+                    .border_color(if focused { c(ACCENT_500) } else { a(WHITE, 0.12) })
+                    .bg(a(WHITE, 0.08))
                     .px(px(12.))
                     .py(px(6.))
                     .text_size(px(14.))
@@ -132,8 +132,8 @@ impl CapcoveApp {
         let header = div()
             .flex()
             .border_b_1()
-            .border_color(c(STONE_800))
-            .bg(a(STONE_950, 0.6))
+            .border_color(a(WHITE, 0.07))
+            .bg(a(BLACK, 0.2))
             .text_color(c(STONE_500))
             .font_weight(FontWeight::MEDIUM)
             .child(cell(t("Resolution / Frame Rate").into(), true))
@@ -143,7 +143,7 @@ impl CapcoveApp {
         let rows = BITRATE_TABLE.iter().enumerate().map(|(ix, &(res, min, max, h264))| {
             div()
                 .flex()
-                .when(ix + 1 < BITRATE_TABLE.len(), |s| s.border_b_1().border_color(a(STONE_800, 0.6)))
+                .when(ix + 1 < BITRATE_TABLE.len(), |s| s.border_b_1().border_color(a(WHITE, 0.07)))
                 .child(div().flex_1().min_w(px(0.)).px(px(10.)).py(px(6.)).text_color(c(STONE_300)).child(res))
                 .children([min, max, h264].map(|mbps| {
                     div()
@@ -160,7 +160,7 @@ impl CapcoveApp {
             .overflow_hidden()
             .rounded(px(8.))
             .border_1()
-            .border_color(c(STONE_800))
+            .border_color(a(WHITE, 0.07))
             .text_size(px(11.))
             .whitespace_nowrap()
             .child(header)
@@ -326,7 +326,7 @@ impl CapcoveApp {
                     .into_any_element(),
             ];
             advanced = advanced.child(div().mt(px(8.)).children(inner.into_iter().enumerate().map(|(ix, row)| {
-                div().when(ix > 0, |s| s.border_t_1().border_color(a(STONE_800, 0.7))).child(row)
+                div().when(ix > 0, |s| s.border_t_1().border_color(a(WHITE, 0.07))).child(row)
             })));
         }
         rows.push(advanced.into_any_element());

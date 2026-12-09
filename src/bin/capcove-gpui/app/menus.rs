@@ -115,7 +115,7 @@ impl CapcoveApp {
                     .rounded(px(12.))
                     .border_1()
                     .border_color(a(WHITE, 0.14))
-                    .bg(super::glass::gradient(a(0x2a2a32, 0.97), a(0x1c1c22, 0.98)))
+                    .bg(super::glass::sheet())
                     .shadow_xl()
                     .p(px(6.))
                     .children(rows)

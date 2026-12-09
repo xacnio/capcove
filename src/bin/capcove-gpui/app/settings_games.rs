@@ -45,7 +45,7 @@ fn placeholder(size: f32, glyph: f32) -> Div {
         .items_center()
         .justify_center()
         .rounded(px(8.))
-        .bg(c(STONE_800))
+        .bg(a(WHITE, 0.08))
         .child(icon("sports-esports", glyph, STONE_600))
 }
 
@@ -156,13 +156,13 @@ impl CapcoveApp {
                     .items_center()
                     .gap(px(6.))
                     .rounded(px(4.))
-                    .bg(c(STONE_800))
+                    .bg(a(WHITE, 0.08))
                     .px(px(8.))
                     .py(px(4.))
                     .text_size(px(12.))
                     .text_color(c(STONE_300))
                     .when(busy, |s| s.opacity(0.6))
-                    .when(!busy, |s| s.cursor_pointer().hover(|s| s.bg(c(STONE_700))))
+                    .when(!busy, |s| s.cursor_pointer().hover(|s| s.bg(a(WHITE, 0.14))))
                     .child(icon("sync", 13., STONE_300))
                     .child(label)
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -248,10 +248,10 @@ impl CapcoveApp {
             .items_center()
             .gap(px(12.))
             .border_b_1()
-            .border_color(a(STONE_800, 0.5))
+            .border_color(a(WHITE, 0.07))
             .px(px(12.))
             .cursor_pointer()
-            .hover(|s| s.bg(a(STONE_900, 0.6)))
+            .hover(|s| s.bg(a(WHITE, 0.06)))
             .on_click(self.open_game_listener(&game.name, cx))
             .child(art)
             .child(
@@ -325,8 +325,8 @@ impl CapcoveApp {
                     .w_full()
                     .rounded(px(8.))
                     .border_1()
-                    .border_color(c(STONE_800))
-                    .bg(c(STONE_900))
+                    .border_color(super::glass::edge())
+                    .bg(super::glass::card())
                     .overflow_hidden()
                     .when(!game.enabled, |s| s.opacity(0.5))
                     .child(div().absolute().inset_0().child(poster))
@@ -406,8 +406,8 @@ impl CapcoveApp {
             .items_center()
             .rounded(px(8.))
             .border_1()
-            .border_color(c(if focused { ACCENT_500 } else { STONE_800 }))
-            .bg(c(STONE_950))
+            .border_color(if focused { c(ACCENT_500) } else { a(WHITE, 0.1) })
+            .bg(a(BLACK, 0.28))
             .pl(px(32.))
             .pr(px(10.))
             .text_size(px(12.))
@@ -428,7 +428,7 @@ impl CapcoveApp {
     }
 
     fn view_toggle(&self, cx: &mut Context<Self>) -> Div {
-        div().flex().flex_none().items_center().rounded(px(8.)).bg(c(STONE_950)).p(px(2.)).children(
+        div().flex().flex_none().items_center().rounded(px(8.)).bg(a(BLACK, 0.28)).p(px(2.)).children(
             [(false, "rows"), (true, "layout-grid")].map(|(grid, icon_name)| {
                 let active = self.games_grid == grid;
                 div()
@@ -436,7 +436,7 @@ impl CapcoveApp {
                     .rounded(px(6.))
                     .p(px(6.))
                     .cursor_pointer()
-                    .when(active, |s| s.bg(c(STONE_700)))
+                    .when(active, |s| s.bg(a(WHITE, 0.14)))
                     .child(icon(icon_name, 14., if active { STONE_100 } else { STONE_600 }))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.games_grid = grid;
@@ -447,7 +447,7 @@ impl CapcoveApp {
     }
 
     fn all_games_list(&self, rows: Rc<Vec<Game>>, matching: Rc<Vec<usize>>, cx: &mut Context<Self>) -> AnyElement {
-        let frame = || div().h(px(420.)).overflow_hidden().rounded(px(8.)).border_1().border_color(c(STONE_800)).bg(a(STONE_950, 0.5));
+        let frame = || div().h(px(420.)).overflow_hidden().rounded(px(8.)).border_1().border_color(a(WHITE, 0.07)).bg(a(BLACK, 0.2));
         if self.games_grid {
             let count = matching.len().div_ceil(GRID_COLUMNS);
             let list = uniform_list(
@@ -489,7 +489,7 @@ impl CapcoveApp {
             div()
                 .mt(px(16.))
                 .border_t_1()
-                .border_color(a(STONE_800, 0.6))
+                .border_color(a(WHITE, 0.07))
                 .pt(px(12.))
                 .child(
                     div()
@@ -568,7 +568,7 @@ impl CapcoveApp {
         let my_games = (!my_rows.is_empty()).then(|| {
             div()
                 .border_b_1()
-                .border_color(a(STONE_800, 0.5))
+                .border_color(a(WHITE, 0.07))
                 .pt(px(4.))
                 .pb(px(12.))
                 .child(section_label(t("My Games")))
@@ -579,8 +579,8 @@ impl CapcoveApp {
                         .overflow_y_scroll()
                         .rounded(px(8.))
                         .border_1()
-                        .border_color(c(STONE_800))
-                        .bg(a(STONE_950, 0.5))
+                        .border_color(a(WHITE, 0.07))
+                        .bg(a(BLACK, 0.2))
                         .children(my_rows),
                 )
                 .into_any_element()

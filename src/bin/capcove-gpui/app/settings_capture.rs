@@ -258,7 +258,7 @@ impl CapcoveApp {
                     .w_full()
                     .h(px(6.))
                     .rounded_full()
-                    .bg(c(STONE_700))
+                    .bg(a(WHITE, 0.14))
                     .child(div().h_full().w(gpui::relative(ratio)).rounded_full().bg(c(ACCENT_500))),
             )
             .child(
@@ -325,7 +325,7 @@ impl CapcoveApp {
             .flex()
             .items_center()
             .rounded(px(8.))
-            .bg(c(STONE_950))
+            .bg(a(BLACK, 0.28))
             .p(px(2.))
             .children(options.iter().map(|(value, label)| {
                 let active = *value == current;
@@ -337,7 +337,7 @@ impl CapcoveApp {
                     .text_size(px(12.))
                     .font_weight(FontWeight::MEDIUM)
                     .cursor_pointer()
-                    .when(active, |s| s.bg(c(STONE_700)).text_color(c(STONE_100)))
+                    .when(active, |s| s.bg(a(WHITE, 0.14)).text_color(c(STONE_100)))
                     .when(!active, |s| s.text_color(c(STONE_500)).hover(|s| s.text_color(c(STONE_300))))
                     .child(t(label))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -409,7 +409,7 @@ impl CapcoveApp {
                     .cursor_pointer()
                     .when(overridden, |s| s.border_color(a(ACCENT_500, 0.4)).bg(a(ACCENT_500, 0.05)))
                     .when(!overridden, |s| {
-                        s.border_color(c(STONE_800)).bg(c(STONE_950)).hover(|s| s.border_color(c(STONE_600)))
+                        s.border_color(a(WHITE, 0.07)).bg(a(BLACK, 0.28)).hover(|s| s.border_color(c(STONE_600)))
                     })
                     .child(
                         div()
@@ -582,7 +582,7 @@ pub(super) fn option_list(entity: Entity<CapcoveApp>, list: Vec<SelectOption>, m
                 .text_size(px(13.))
                 .cursor_pointer()
                 .when(selected, |s| s.bg(a(ACCENT_500, 0.15)).text_color(c(ACCENT_300)))
-                .when(!selected, |s| s.text_color(c(STONE_300)).hover(|s| s.bg(c(STONE_800))))
+                .when(!selected, |s| s.text_color(c(STONE_300)).hover(|s| s.bg(a(WHITE, 0.07))))
                 .child(div().whitespace_nowrap().child(t_owned(&label)))
                 .on_click(move |_, _, cx| {
                     entity.update(cx, |this, cx| {

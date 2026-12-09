@@ -110,7 +110,7 @@ fn section_label(text: &'static str) -> AnyElement {
                 .text_color(c(STONE_500))
                 .child(upper(t(text))),
         )
-        .child(div().flex_1().h(px(1.)).bg(c(STONE_800)))
+        .child(div().flex_1().h(px(1.)).bg(a(WHITE, 0.08)))
         .into_any_element()
 }
 
@@ -140,8 +140,8 @@ fn disclosure(id: &'static str, icon_name: &'static str, label: &'static str, op
         .justify_between()
         .rounded(px(12.))
         .border_1()
-        .border_color(c(STONE_800))
-        .bg(a(STONE_950, 0.6))
+        .border_color(a(WHITE, 0.07))
+        .bg(a(BLACK, 0.2))
         .px(px(12.))
         .py(px(10.))
         .cursor_pointer()
@@ -206,8 +206,8 @@ impl CapcoveApp {
                     .gap(px(2.))
                     .rounded(px(12.))
                     .border_1()
-                    .border_color(c(STONE_800))
-                    .bg(c(STONE_950))
+                    .border_color(a(WHITE, 0.07))
+                    .bg(a(BLACK, 0.28))
                     .px(px(12.))
                     .py(px(10.))
                     .cursor_pointer()
@@ -266,7 +266,7 @@ impl CapcoveApp {
                 .text_size(px(12.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .cursor_pointer()
-                .when(on, |s| s.bg(c(STONE_700)).text_color(c(STONE_100)))
+                .when(on, |s| s.bg(a(WHITE, 0.14)).text_color(c(STONE_100)))
                 .when(!on, |s| s.text_color(c(STONE_500)).hover(|s| s.text_color(c(STONE_300))))
                 .child(t(label))
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -288,7 +288,7 @@ impl CapcoveApp {
                     .flex()
                     .items_center()
                     .rounded(px(8.))
-                    .bg(c(STONE_950))
+                    .bg(a(BLACK, 0.28))
                     .p(px(2.))
                     .children(pills)
                     .child(
@@ -517,8 +517,8 @@ impl CapcoveApp {
             .overflow_hidden()
             .rounded(px(12.))
             .border_1()
-            .border_color(c(STONE_800))
-            .bg(a(STONE_950, 0.6))
+            .border_color(a(WHITE, 0.07))
+            .bg(a(BLACK, 0.2))
             .child(
                 div()
                     .flex()
@@ -527,7 +527,7 @@ impl CapcoveApp {
                     .justify_between()
                     .gap(px(8.))
                     .border_b_1()
-                    .border_color(a(STONE_800, 0.6))
+                    .border_color(a(WHITE, 0.07))
                     .px(px(12.))
                     .py(px(8.))
                     .child(
@@ -537,7 +537,7 @@ impl CapcoveApp {
                             .text_color(c(STONE_300))
                             .child(t("Which should I pick?")),
                     )
-                    .child(div().flex().items_center().rounded(px(8.)).bg(c(STONE_900)).p(px(2.)).children(
+                    .child(div().flex().items_center().rounded(px(8.)).bg(a(WHITE, 0.05)).p(px(2.)).children(
                         tabs.into_iter().map(|(id, label)| {
                             let on = id == tab;
                             div()
@@ -548,7 +548,7 @@ impl CapcoveApp {
                                 .text_size(px(11.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .cursor_pointer()
-                                .when(on, |s| s.bg(c(STONE_700)).text_color(c(STONE_100)))
+                                .when(on, |s| s.bg(a(WHITE, 0.14)).text_color(c(STONE_100)))
                                 .when(!on, |s| s.text_color(c(STONE_500)).hover(|s| s.text_color(c(STONE_300))))
                                 .child(t(label))
                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -572,7 +572,7 @@ impl CapcoveApp {
                         .py(px(6.))
                         .cursor_pointer()
                         .when(selected, |s| s.bg(a(ACCENT_500, 0.1)).border_1().border_color(a(ACCENT_500, 0.4)))
-                        .when(!selected, |s| s.hover(|s| s.bg(c(STONE_900))))
+                        .when(!selected, |s| s.hover(|s| s.bg(a(WHITE, 0.06))))
                         .child(name_col(
                             div()
                                 .flex()
@@ -629,7 +629,7 @@ impl CapcoveApp {
                                 .rounded_r(px(6.))
                                 .border_l_2()
                                 .border_color(a(ACCENT_500, 0.6))
-                                .bg(a(STONE_900, 0.6))
+                                .bg(a(WHITE, 0.04))
                                 .px(px(10.))
                                 .py(px(6.))
                                 .text_size(px(11.))
@@ -685,7 +685,7 @@ impl CapcoveApp {
         div()
             .mt(px(4.))
             .children(rows.into_iter().enumerate().map(|(ix, row)| {
-                div().when(ix > 0, |s| s.border_t_1().border_color(a(STONE_800, 0.7))).child(row)
+                div().when(ix > 0, |s| s.border_t_1().border_color(a(WHITE, 0.07))).child(row)
             }))
             .into_any_element()
     }
@@ -751,14 +751,14 @@ impl CapcoveApp {
                     .items_center()
                     .gap(px(6.))
                     .rounded(px(8.))
-                    .bg(c(STONE_900))
+                    .bg(a(WHITE, 0.05))
                     .px(px(12.))
                     .py(px(6.))
                     .text_size(px(12.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(c(STONE_400))
                     .cursor_pointer()
-                    .hover(|s| s.bg(c(STONE_800)).text_color(c(STONE_200)))
+                    .hover(|s| s.bg(a(WHITE, 0.07)).text_color(c(STONE_200)))
                     .child(icon("calculate", 14., STONE_400))
                     .child(t("Size Calculator"))
                     .on_click(cx.listener(|this, _, window, cx| this.open_size_calculator(window, cx))),

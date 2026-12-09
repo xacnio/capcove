@@ -46,7 +46,7 @@ fn checkbox(checked: bool) -> Div {
         .rounded(px(4.))
         .border_1()
         .when(checked, |s| s.bg(c(ACCENT_500)).border_color(c(ACCENT_500)).child(icon("check", 12., WHITE)))
-        .when(!checked, |s| s.border_color(c(STONE_600)).bg(c(STONE_900)))
+        .when(!checked, |s| s.border_color(c(STONE_600)).bg(a(WHITE, 0.05)))
 }
 
 fn mix_chip(id: SharedString, on: bool) -> Stateful<Div> {
@@ -62,7 +62,7 @@ fn mix_chip(id: SharedString, on: bool) -> Stateful<Div> {
         .cursor_pointer()
         .when(on, |s| s.border_color(a(ACCENT_500, 0.5)).bg(a(ACCENT_500, 0.15)).text_color(c(ACCENT_300)))
         .when(!on, |s| {
-            s.border_color(c(STONE_700)).bg(c(STONE_900)).text_color(c(STONE_600)).hover(|s| s.border_color(c(STONE_600)))
+            s.border_color(a(WHITE, 0.12)).bg(a(WHITE, 0.05)).text_color(c(STONE_600)).hover(|s| s.border_color(c(STONE_600)))
         })
         .child(t("Mix"))
 }
@@ -75,8 +75,8 @@ fn info_box() -> Div {
         .gap(px(16.))
         .rounded(px(8.))
         .border_1()
-        .border_color(c(STONE_800))
-        .bg(a(STONE_950, 0.6))
+        .border_color(a(WHITE, 0.07))
+        .bg(a(BLACK, 0.2))
         .px(px(12.))
         .py(px(10.))
 }
@@ -259,8 +259,8 @@ impl CapcoveApp {
                 .gap(px(6.))
                 .rounded(px(8.))
                 .border_1()
-                .border_color(c(if open { ACCENT_500 } else { STONE_700 }))
-                .bg(c(STONE_800))
+                .border_color(if open { c(ACCENT_500) } else { a(WHITE, 0.12) })
+                .bg(a(WHITE, 0.08))
                 .px(px(12.))
                 .py(px(4.))
                 .text_size(px(12.))
@@ -309,7 +309,7 @@ impl CapcoveApp {
             .rounded(px(8.))
             .px(px(12.))
             .py(px(10.))
-            .bg(if on { c(STONE_950) } else { a(STONE_950, 0.5) })
+            .bg(if on { a(BLACK, 0.3) } else { a(BLACK, 0.16) })
             .child(
                 div()
                     .id(SharedString::from(format!("device-check-{icon_name}-{}", ix.map_or(-1, |ix| ix as i64))))
@@ -433,7 +433,7 @@ impl CapcoveApp {
                         .rounded(px(4.))
                         .p(px(4.))
                         .cursor_pointer()
-                        .hover(|s| s.bg(c(STONE_800)))
+                        .hover(|s| s.bg(a(WHITE, 0.07)))
                         .child(icon("close", 14., STONE_600))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             let mut sources = this.audio_sources();
@@ -463,8 +463,8 @@ impl CapcoveApp {
         div()
             .rounded(px(8.))
             .border_1()
-            .border_color(c(STONE_700))
-            .bg(c(STONE_800))
+            .border_color(a(WHITE, 0.12))
+            .bg(a(WHITE, 0.08))
             .p(px(4.))
             .child(div().px(px(8.)).py(px(4.)).text_size(px(12.)).text_color(c(STONE_500)).child(t("Pick a device…")))
             .children(devices.enumerate().map(|(n, (kind, device))| {
@@ -480,7 +480,7 @@ impl CapcoveApp {
                     .text_size(px(13.))
                     .text_color(c(STONE_200))
                     .cursor_pointer()
-                    .hover(|s| s.bg(c(STONE_700)))
+                    .hover(|s| s.bg(a(WHITE, 0.14)))
                     .child(icon(if kind == "microphone" { "mic" } else { "volume-up" }, 14., STONE_400))
                     .child(div().truncate().child(device.label.clone()))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -542,8 +542,8 @@ impl CapcoveApp {
                     .px(px(12.))
                     .py(px(10.))
                     .cursor_pointer()
-                    .bg(if checked { c(STONE_950) } else { a(STONE_950, 0.5) })
-                    .when(!checked, |s| s.hover(|s| s.bg(c(STONE_950))))
+                    .bg(if checked { a(BLACK, 0.3) } else { a(BLACK, 0.16) })
+                    .when(!checked, |s| s.hover(|s| s.bg(a(WHITE, 0.06))))
                     .when(!running, |s| s.opacity(0.6))
                     .child(checkbox(checked))
                     .child(div().mt(px(2.)).child(icon("apps", 17., if checked { STONE_300 } else { STONE_600 })))
@@ -570,7 +570,7 @@ impl CapcoveApp {
                             div()
                                 .flex_none()
                                 .rounded(px(4.))
-                                .bg(c(STONE_800))
+                                .bg(a(WHITE, 0.08))
                                 .px(px(6.))
                                 .py(px(2.))
                                 .text_size(px(10.))
@@ -595,14 +595,14 @@ impl CapcoveApp {
         let refresh = div()
             .id("audio-refresh")
             .rounded(px(4.))
-            .bg(c(STONE_800))
+            .bg(a(WHITE, 0.08))
             .px(px(8.))
             .py(px(4.))
             .text_size(px(12.))
             .font_weight(FontWeight::NORMAL)
             .text_color(c(STONE_300))
             .cursor_pointer()
-            .hover(|s| s.bg(c(STONE_700)))
+            .hover(|s| s.bg(a(WHITE, 0.14)))
             .child(if self.audio_loaded { t("Refresh") } else { "…" })
             .on_click(cx.listener(|this, _, _, cx| {
                 this.audio_loaded = false;

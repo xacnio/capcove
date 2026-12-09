@@ -441,6 +441,19 @@ impl CapcoveApp {
                 Row::TileItem(ix) => self.tile_row(ix, &tiles[ix], cx),
             });
         }
+        if mode == ViewMode::List {
+            return scroll
+                .child(
+                    div()
+                        .rounded(px(16.))
+                        .bg(glass::pane())
+                        .border_1()
+                        .border_color(glass::edge())
+                        .p(px(6.))
+                        .children(children),
+                )
+                .into_any_element();
+        }
         scroll.children(children).into_any_element()
     }
 

@@ -197,8 +197,8 @@ impl CapcoveApp {
             .flex_none()
             .rounded(px(8.))
             .border_1()
-            .border_color(c(if editing { ACCENT_500 } else { STONE_700 }))
-            .bg(c(if editing { STONE_700 } else { STONE_800 }))
+            .border_color(if editing { c(ACCENT_500) } else { a(WHITE, 0.12) })
+            .bg(a(WHITE, if editing { 0.14 } else { 0.08 }))
             .px(px(12.))
             .py(px(6.))
             .text_size(px(14.))
@@ -267,7 +267,7 @@ impl CapcoveApp {
                 .gap(px(16.))
                 .py(px(10.))
                 .border_t_1()
-                .border_color(a(STONE_800, 0.7))
+                .border_color(a(WHITE, 0.07))
                 .child(div().text_size(px(14.)).text_color(c(STONE_200)).child(name))
                 .child(switch(SharedString::from(format!("{key}-{id}")), checked).on_click(cx.listener(
                     move |this, _, _, cx| {
@@ -293,7 +293,7 @@ impl CapcoveApp {
                 .border_1()
                 .cursor_pointer()
                 .when(active, |s| s.border_color(a(ACCENT_500, 0.6)).bg(a(ACCENT_500, 0.2)))
-                .when(!active, |s| s.border_color(c(STONE_700)).bg(c(STONE_800)).hover(|s| s.border_color(c(STONE_500))))
+                .when(!active, |s| s.border_color(a(WHITE, 0.12)).bg(a(WHITE, 0.08)).hover(|s| s.border_color(c(STONE_500))))
                 .child(icon(asset, 14., if active { ACCENT_400 } else { STONE_400 }))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.update_shortcut(&slot_id, |slot| {
@@ -323,8 +323,8 @@ impl CapcoveApp {
                             .track_focus(&self.shortcut_label_focus)
                             .rounded(px(8.))
                             .border_1()
-                            .border_color(c(if label_focused { ACCENT_500 } else { STONE_700 }))
-                            .bg(c(STONE_800))
+                            .border_color(if label_focused { c(ACCENT_500) } else { a(WHITE, 0.12) })
+                            .bg(a(WHITE, 0.08))
                             .px(px(12.))
                             .py(px(6.))
                             .text_size(px(14.))
@@ -401,7 +401,7 @@ impl CapcoveApp {
                 .rounded(px(6.))
                 .cursor_pointer()
                 .when(active, |s| s.bg(c(ACCENT_500)))
-                .when(!active, |s| s.hover(|s| s.bg(c(STONE_800))))
+                .when(!active, |s| s.hover(|s| s.bg(a(WHITE, 0.07))))
                 .child(icon(asset, 15., if active { STONE_950 } else { STONE_500 }))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.update_shortcut(&slot_id, |slot| set_kind(slot, value));
@@ -424,8 +424,8 @@ impl CapcoveApp {
                     .rounded(px(8.))
                     .border_1()
                     .cursor_pointer()
-                    .when(open, |s| s.border_color(c(STONE_500)).bg(c(STONE_800)))
-                    .when(!open, |s| s.border_color(c(STONE_700)).bg(c(STONE_800)).hover(|s| s.border_color(c(STONE_500))))
+                    .when(open, |s| s.border_color(c(STONE_500)).bg(a(WHITE, 0.08)))
+                    .when(!open, |s| s.border_color(a(WHITE, 0.12)).bg(a(WHITE, 0.08)).hover(|s| s.border_color(c(STONE_500))))
                     .child(icon("tune", 15., if open { STONE_200 } else { STONE_400 }))
             },
             move || menu.unwrap_or_else(|| div().into_any_element()),
@@ -438,10 +438,10 @@ impl CapcoveApp {
             .gap(px(8.))
             .rounded(px(12.))
             .border_1()
-            .border_color(c(STONE_700))
-            .bg(a(STONE_900, 0.6))
+            .border_color(a(WHITE, 0.12))
+            .bg(a(WHITE, 0.04))
             .p(px(10.))
-            .child(div().flex_none().flex().gap(px(2.)).rounded(px(8.)).bg(a(STONE_950, 0.6)).p(px(2.)).children(kinds))
+            .child(div().flex_none().flex().gap(px(2.)).rounded(px(8.)).bg(a(BLACK, 0.2)).p(px(2.)).children(kinds))
             .child(self.hotkey_field(&id, combo, window, cx))
             .child(
                 div()

@@ -153,13 +153,13 @@ pub(super) fn card_with(title: Option<&'static str>, right: Option<AnyElement>, 
     div()
         .rounded(px(12.))
         .border_1()
-        .border_color(c(STONE_800))
-        .bg(c(STONE_900))
+        .border_color(super::glass::edge())
+        .bg(super::glass::card())
         .when_some(title, |s, title| {
             s.child(
                 div()
                     .border_b_1()
-                    .border_color(c(STONE_800))
+                    .border_color(a(WHITE, 0.07))
                     .px(px(16.))
                     .py(px(12.))
                     .text_size(px(14.))
@@ -175,7 +175,7 @@ pub(super) fn card_with(title: Option<&'static str>, right: Option<AnyElement>, 
         })
         .child(div().px(px(16.)).children(rows.into_iter().enumerate().map(|(ix, row)| {
             div()
-                .when(ix > 0, |s| s.border_t_1().border_color(a(STONE_800, 0.7)))
+                .when(ix > 0, |s| s.border_t_1().border_color(a(WHITE, 0.07)))
                 .child(row)
         })))
 }
@@ -210,7 +210,7 @@ pub(super) fn button(id: &'static str, label: &'static str, primary: bool) -> St
         .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
         .when(primary, |s| s.bg(c(ACCENT_400)).text_color(c(STONE_950)).hover(|s| s.bg(c(ACCENT_300))))
-        .when(!primary, |s| s.bg(c(STONE_800)).text_color(c(STONE_200)).hover(|s| s.bg(c(STONE_700))))
+        .when(!primary, |s| s.bg(a(WHITE, 0.08)).text_color(c(STONE_200)).hover(|s| s.bg(a(WHITE, 0.14))))
         .child(t(label))
 }
 
@@ -225,14 +225,14 @@ fn outline_button(id: &'static str, icon_name: Option<&'static str>, label: &'st
         .gap(px(8.))
         .rounded(px(8.))
         .border_1()
-        .border_color(c(STONE_700))
-        .bg(a(STONE_800, 0.6))
+        .border_color(a(WHITE, 0.12))
+        .bg(a(WHITE, 0.06))
         .px(px(12.))
         .py(px(8.))
         .text_size(px(12.))
         .text_color(c(STONE_300))
         .cursor_pointer()
-        .hover(|s| s.bg(a(STONE_700, 0.6)).text_color(c(STONE_100)))
+        .hover(|s| s.bg(a(WHITE, 0.12)).text_color(c(STONE_100)))
         .when_some(icon_name, |s, name| {
             s.child(icon(name, 13., STONE_300).group_hover(id, |s| s.text_color(c(STONE_100))))
         })
@@ -285,9 +285,9 @@ impl CapcoveApp {
                         .mt(px(6.))
                         .rounded(px(10.))
                         .border_1()
-                        .border_color(c(STONE_700))
-                        .bg(c(STONE_900))
-                        .shadow_lg()
+                        .border_color(a(WHITE, 0.14))
+                        .bg(super::glass::sheet())
+                        .shadow_xl()
                         .occlude()
                         .child(popup())
                         .on_mouse_down_out(cx.listener(|this, _, _, cx| {
@@ -325,8 +325,8 @@ impl CapcoveApp {
                     .gap(px(6.))
                     .rounded(px(8.))
                     .border_1()
-                    .border_color(c(if open { ACCENT_500 } else { STONE_700 }))
-                    .bg(c(STONE_800))
+                    .border_color(if open { c(ACCENT_500) } else { a(WHITE, 0.12) })
+                    .bg(a(WHITE, 0.08))
                     .px(px(12.))
                     .py(px(6.))
                     .text_size(px(14.))
@@ -352,7 +352,7 @@ impl CapcoveApp {
                             .text_size(px(13.))
                             .cursor_pointer()
                             .when(selected, |s| s.bg(a(ACCENT_500, 0.15)).text_color(c(ACCENT_300)))
-                            .when(!selected, |s| s.text_color(c(STONE_300)).hover(|s| s.bg(c(STONE_800))))
+                            .when(!selected, |s| s.text_color(c(STONE_300)).hover(|s| s.bg(a(WHITE, 0.07))))
                             .child(div().whitespace_nowrap().child(t_owned(&label)))
                             .on_click(move |_, _, cx| {
                                 entity.update(cx, |this, cx| {
@@ -414,7 +414,6 @@ impl CapcoveApp {
                     .min_w(px(0.))
                     .overflow_y_scroll()
                     .track_scroll(&self.settings_scroll)
-                    .bg(c(STONE_950))
                     .child(
                         div()
                             .mx_auto()
@@ -463,11 +462,11 @@ impl CapcoveApp {
                             .text_size(px(13.))
                             .cursor_pointer()
                             .when(active, |s| {
-                                s.bg(c(STONE_800)).font_weight(FontWeight::MEDIUM).text_color(c(STONE_100))
+                                s.bg(super::glass::lit()).font_weight(FontWeight::MEDIUM).text_color(c(STONE_100))
                             })
                             .when(!active, |s| {
                                 s.text_color(c(STONE_400))
-                                    .hover(|s| s.bg(a(STONE_800, 0.5)).text_color(c(STONE_200)))
+                                    .hover(|s| s.bg(a(WHITE, 0.07)).text_color(c(STONE_200)))
                             })
                             .child(div().truncate().child(t(page.label())))
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -483,12 +482,17 @@ impl CapcoveApp {
         });
 
         div()
-            .w(px(240.))
+            .w(px(236.))
+            .ml(px(8.))
+            .mb(px(10.))
             .flex_none()
             .flex()
             .flex_col()
-            .border_r_1()
-            .border_color(c(STONE_800))
+            .rounded(px(20.))
+            .overflow_hidden()
+            .bg(super::glass::pane())
+            .border_1()
+            .border_color(super::glass::edge())
             .child(div().p(px(12.)).child(search))
             .child(
                 div()
@@ -503,7 +507,7 @@ impl CapcoveApp {
             .child(
                 div()
                     .border_t_1()
-                    .border_color(c(STONE_800))
+                    .border_color(a(WHITE, 0.07))
                     .px(px(20.))
                     .py(px(10.))
                     .text_size(px(10.))
@@ -537,8 +541,8 @@ impl CapcoveApp {
             .items_center()
             .rounded(px(8.))
             .border_1()
-            .border_color(c(if focused { ACCENT_500 } else { STONE_800 }))
-            .bg(c(STONE_900))
+            .border_color(if focused { c(ACCENT_500) } else { a(WHITE, 0.1) })
+            .bg(a(WHITE, 0.05))
             .pl(px(32.))
             .pr(px(10.))
             .text_size(px(12.))
@@ -615,8 +619,8 @@ impl CapcoveApp {
                     .text_size(px(12.))
                     .font_weight(FontWeight::MEDIUM)
                     .cursor_pointer()
-                    .when(selected, |s| s.bg(c(STONE_800)).text_color(c(STONE_100)))
-                    .when(!selected, |s| s.text_color(c(STONE_500)).hover(|s| s.bg(a(STONE_800, 0.6))))
+                    .when(selected, |s| s.bg(a(WHITE, 0.08)).text_color(c(STONE_100)))
+                    .when(!selected, |s| s.text_color(c(STONE_500)).hover(|s| s.bg(a(WHITE, 0.07))))
                     .child(flag_image(flag))
                     .child(t(label))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -638,7 +642,7 @@ impl CapcoveApp {
             .text_size(px(12.))
             .font_weight(FontWeight::MEDIUM)
             .when(self.elevated, |s| s.bg(a(EMERALD_500, 0.2)).text_color(c(EMERALD_500)))
-            .when(!self.elevated, |s| s.bg(c(STONE_800)).text_color(c(STONE_500)))
+            .when(!self.elevated, |s| s.bg(a(WHITE, 0.08)).text_color(c(STONE_500)))
             .child(if self.elevated { t("Administrator") } else { t("Standard user") })
             .into_any_element();
 
@@ -712,7 +716,7 @@ impl CapcoveApp {
                 .justify_between()
                 .px(px(16.))
                 .py(px(10.))
-                .when(!last, |s| s.border_b_1().border_color(c(STONE_800)))
+                .when(!last, |s| s.border_b_1().border_color(a(WHITE, 0.07)))
                 .child(div().text_size(px(12.)).text_color(c(STONE_500)).child(t(label)))
                 .child(value)
         };
@@ -724,8 +728,8 @@ impl CapcoveApp {
                 .w_full()
                 .rounded(px(12.))
                 .border_1()
-                .border_color(c(STONE_800))
-                .bg(c(STONE_900))
+                .border_color(super::glass::edge())
+                .bg(super::glass::card())
                 .overflow_hidden()
         };
 
@@ -738,7 +742,7 @@ impl CapcoveApp {
                     .px(px(16.))
                     .py(px(10.))
                     .border_b_1()
-                    .border_color(c(STONE_800))
+                    .border_color(a(WHITE, 0.07))
                     .child(
                         div()
                             .child(
@@ -767,7 +771,7 @@ impl CapcoveApp {
                     .text_size(px(12.))
                     .text_color(c(STONE_400))
                     .cursor_pointer()
-                    .hover(|s| s.bg(a(STONE_800, 0.5)).text_color(c(STONE_200)))
+                    .hover(|s| s.bg(a(WHITE, 0.07)).text_color(c(STONE_200)))
                     .child(if self.release_history_loading { t("Loading history…") } else { t("Release history") })
                     .on_click(cx.listener(|this, _, _, cx| this.open_release_history(cx))),
             );
@@ -816,8 +820,8 @@ impl CapcoveApp {
                     .px(px(16.))
                     .py(px(8.))
                     .cursor_pointer()
-                    .when(ix > 0, |s| s.border_t_1().border_color(a(STONE_800, 0.7)))
-                    .hover(|s| s.bg(a(STONE_800, 0.5)))
+                    .when(ix > 0, |s| s.border_t_1().border_color(a(WHITE, 0.07)))
+                    .hover(|s| s.bg(a(WHITE, 0.07)))
                     .child(
                         div()
                             .text_size(px(12.))
@@ -945,7 +949,7 @@ pub(super) fn switch(id: SharedString, checked: bool) -> Stateful<Div> {
         .flex_none()
         .rounded_full()
         .cursor_pointer()
-        .bg(c(if checked { ACCENT_500 } else { STONE_700 }))
+        .bg(if checked { c(ACCENT_500) } else { a(WHITE, 0.16) })
         .child(
             div()
                 .absolute()

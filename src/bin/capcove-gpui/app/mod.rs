@@ -649,7 +649,7 @@ impl Render for CapcoveApp {
                             .min_w(px(0.))
                             .flex()
                             .flex_col()
-                            .child(content)
+                            .when(self.player.is_none(), |s| s.child(content))
                             .children(self.player.clone()),
                     ),
             )

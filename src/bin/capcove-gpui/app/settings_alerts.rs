@@ -110,8 +110,8 @@ impl CapcoveApp {
             .flex_none()
             .rounded(px(6.))
             .border_1()
-            .border_color(c(STONE_700))
-            .bg(a(STONE_800, 0.4))
+            .border_color(a(WHITE, 0.12))
+            .bg(a(WHITE, 0.06))
             .children(CORNERS.iter().map(|&(corner, top, left)| {
                 let selected = current == corner;
                 let offset = px(if selected { 2. } else { 4. });
@@ -159,9 +159,9 @@ impl CapcoveApp {
                     .rounded_full()
                     .border_1()
                     .cursor_pointer()
-                    .when(open, |s| s.border_color(c(ACCENT_400)).bg(c(STONE_800)))
+                    .when(open, |s| s.border_color(c(ACCENT_400)).bg(a(WHITE, 0.08)))
                     .when(!open, |s| {
-                        s.border_color(c(STONE_700)).bg(c(STONE_900)).hover(|s| s.border_color(c(STONE_600)))
+                        s.border_color(a(WHITE, 0.12)).bg(a(WHITE, 0.05)).hover(|s| s.border_color(c(STONE_600)))
                     })
                     .child(icon(&trigger_icon, 16., STONE_100))
             },
@@ -185,7 +185,7 @@ impl CapcoveApp {
                             .border_1()
                             .cursor_pointer()
                             .when(selected, |s| s.bg(a(ACCENT_500, 0.2)).border_color(a(ACCENT_500, 0.5)))
-                            .when(!selected, |s| s.border_color(gpui::transparent_black()).hover(|s| s.bg(c(STONE_800))))
+                            .when(!selected, |s| s.border_color(gpui::transparent_black()).hover(|s| s.bg(a(WHITE, 0.07))))
                             .child(icon(&hud_icon(key), 14., if selected { ACCENT_300 } else { STONE_400 }))
                             .on_click(move |_, _, cx| {
                                 entity.update(cx, |this, cx| {
@@ -329,8 +329,8 @@ impl CapcoveApp {
                     .text_size(px(14.))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(c(STONE_200))
-                    .bg(c(STONE_800))
-                    .hover(|s| s.bg(c(STONE_700)))
+                    .bg(a(WHITE, 0.08))
+                    .hover(|s| s.bg(a(WHITE, 0.14)))
                     .cursor_pointer()
                     .child(div().truncate().child(name))
                     .on_click(cx.listener(move |_, _, _, cx| {
@@ -365,9 +365,9 @@ impl CapcoveApp {
             .items_center()
             .justify_center()
             .rounded(px(8.))
-            .bg(c(STONE_800))
+            .bg(a(WHITE, 0.08))
             .cursor_pointer()
-            .hover(|s| s.bg(c(STONE_700)))
+            .hover(|s| s.bg(a(WHITE, 0.14)))
             .child(icon("play-arrow", 16., STONE_300))
             .on_click(move |_, _, _| {
                 if let Some(source) = sound::Source::from_json(&preview_source, "soft_ping") {

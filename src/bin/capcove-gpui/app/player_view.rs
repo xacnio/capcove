@@ -514,13 +514,12 @@ impl PlayerView {
             .relative()
             .flex_none()
             .overflow_hidden()
-            .bg(c(STONE_950))
             .when_some(item.app_icon.clone(), |s, path| {
-                s.child(img(path).absolute().inset_0().size_full().object_fit(ObjectFit::Cover)).child(
+                s.child(img(path).absolute().inset_0().size_full().object_fit(ObjectFit::Cover).opacity(0.5)).child(
                     div().absolute().inset_0().bg(linear_gradient(
                         0.,
-                        linear_color_stop(c(STONE_950), 0.),
-                        linear_color_stop(a(STONE_950, 0.6), 1.),
+                        linear_color_stop(a(0x0c0c10, 0.95), 0.),
+                        linear_color_stop(a(0x0c0c10, 0.55), 1.),
                     )),
                 )
             })
@@ -568,9 +567,11 @@ impl PlayerView {
                             .items_center()
                             .justify_center()
                             .rounded_full()
-                            .bg(a(STONE_900, 0.7))
+                            .bg(super::glass::pane())
+                            .border_1()
+                            .border_color(super::glass::edge())
                             .cursor_pointer()
-                            .hover(|s| s.bg(c(STONE_800)))
+                            .hover(|s| s.bg(super::glass::pane_hover()))
                             .child(icon("close", 18., STONE_300))
                             .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
                     ),
@@ -710,8 +711,10 @@ impl PlayerView {
             .h(px(40.))
             .mb(px(10.))
             .overflow_hidden()
-            .rounded(px(8.))
-            .bg(c(STONE_950))
+            .rounded(px(10.))
+            .bg(a(BLACK, 0.35))
+            .border_1()
+            .border_color(super::glass::edge())
             .cursor_pointer()
             .child(
                 canvas(
@@ -832,7 +835,14 @@ impl PlayerView {
 
         div()
             .flex_none()
-            .bg(c(STONE_900))
+            .mx(px(12.))
+            .mt(px(10.))
+            .mb(px(12.))
+            .rounded(px(18.))
+            .bg(super::glass::pane())
+            .border_1()
+            .border_color(super::glass::edge())
+            .shadow_lg()
             .px(px(16.))
             .pt(px(14.))
             .pb(px(12.))
@@ -1046,8 +1056,8 @@ impl PlayerView {
                         .w(px(176.))
                         .rounded(px(12.))
                         .border_1()
-                        .border_color(a(WHITE, 0.1))
-                        .bg(c(STONE_900))
+                        .border_color(a(WHITE, 0.14))
+                        .bg(super::glass::sheet())
                         .p(px(4.))
                         .shadow_xl()
                         .child(
@@ -1181,7 +1191,6 @@ impl Render for PlayerView {
             .inset_0()
             .flex()
             .flex_col()
-            .bg(c(STONE_900))
             .occlude()
             .on_key_down(cx.listener(|this, event, window, cx| this.on_key(event, window, cx)))
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
