@@ -1,3 +1,4 @@
+mod bulk;
 mod card_menu;
 mod chrome;
 mod folder_edit;
@@ -151,6 +152,10 @@ pub struct CapcoveApp {
     tile_menu: Option<folder_edit::TileMenu>,
     folder_edit: Option<folder_edit::FolderEdit>,
     storage_summary: Option<storage_summary::StorageSummary>,
+    bulk_menu: Option<bulk::BulkMenu>,
+    confirm_delete: Option<bulk::ConfirmDelete>,
+    /// Items whose files are being deleted.
+    deleting: HashSet<String>,
     storage_summary_checked: bool,
     game_detail: Option<String>,
     game_detail_focus: FocusHandle,
@@ -239,6 +244,9 @@ impl CapcoveApp {
             tile_menu: None,
             folder_edit: None,
             storage_summary: None,
+            bulk_menu: None,
+            confirm_delete: None,
+            deleting: HashSet::new(),
             storage_summary_checked: false,
             game_detail: None,
             game_detail_focus: cx.focus_handle(),
@@ -366,7 +374,9 @@ impl Render for CapcoveApp {
                             .children(self.player.clone()),
                     ),
             )
+            .when(matches!(self.view, View::Folders | View::Gallery), |s| s.children(self.selection_bar(cx)))
             .children(self.card_menu_overlay(cx))
+            .children(self.bulk_menu_overlay(cx))
             .children(self.details_overlay(cx))
             .children(self.size_calculator_overlay(window, cx))
             .children(self.quality_wizard_overlay(cx))
@@ -374,6 +384,7 @@ impl Render for CapcoveApp {
             .children(self.tag_manage_overlay(window, cx))
             .children(self.folder_edit_overlay(window, cx))
             .children(self.tile_menu_overlay(cx))
+            .children(self.confirm_delete_overlay(cx))
             .children(self.storage_summary_overlay(cx))
     }
 }

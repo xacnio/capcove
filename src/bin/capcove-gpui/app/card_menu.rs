@@ -21,10 +21,15 @@ enum Action {
     Details,
     Reveal,
     ShowInFolderView,
+    Delete,
 }
 
 impl CapcoveApp {
     pub(super) fn open_card_menu(&mut self, name: String, position: Point<Pixels>, cx: &mut Context<Self>) {
+        if self.selected.len() > 1 && self.selected.contains(&name) {
+            self.open_bulk_menu(position, cx);
+            return;
+        }
         self.card_menu = Some(CardMenu { name, position });
         self.menu = None;
         cx.notify();
@@ -60,6 +65,8 @@ impl CapcoveApp {
         if self.view == View::Gallery {
             entries.push(Some(("folders", "Show in Folder View", STONE_200, Action::ShowInFolderView)));
         }
+        entries.push(None);
+        entries.push(Some(("delete-outline", "Delete local copy", RED_400, Action::Delete)));
 
         let rows = entries.into_iter().enumerate().map(|(ix, entry)| match entry {
             None => div().my(px(4.)).h(px(1.)).bg(c(STONE_800)).into_any_element(),
@@ -125,6 +132,7 @@ impl CapcoveApp {
                 self.details = Some(name.to_string());
                 window.focus(&self.details_focus);
             }
+            Action::Delete => self.confirm_delete(vec![name.to_owned()], cx),
             Action::ShowInFolderView => {
                 let target = Location {
                     game: item.app.clone(),

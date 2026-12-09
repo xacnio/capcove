@@ -697,6 +697,7 @@ impl CapcoveApp {
             .cursor_pointer()
             .hover(|s| s.bg(a(STONE_800, 0.8)))
             .when(selected, |s| s.bg(a(ACCENT_500, 0.1)))
+            .when(self.deleting.contains(&item.name), |s| s.opacity(0.4))
             .child(thumb)
             .child(info)
             .when(selected, |s| {
@@ -749,6 +750,7 @@ impl CapcoveApp {
             .cursor_pointer()
             .hover(|s| s.bg(a(STONE_800, 0.6)))
             .when(selected, |s| s.bg(a(ACCENT_500, 0.1)))
+            .when(self.deleting.contains(&item.name), |s| s.opacity(0.4))
             .child(div().w(px(28.)).flex_none())
             .child(
                 div()
