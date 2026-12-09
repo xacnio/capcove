@@ -9,6 +9,7 @@ mod settings;
 mod settings_alerts;
 mod settings_capture;
 mod settings_quality;
+mod settings_shortcuts;
 mod settings_storage;
 
 use std::collections::{HashMap, HashSet};
@@ -118,6 +119,9 @@ pub struct CapcoveApp {
     quality_guide_open: bool,
     quality_capture_open: bool,
     guide_tab: settings_quality::GuideTab,
+    hotkey_slot: Option<String>,
+    hotkey_focus: FocusHandle,
+    shortcut_label_focus: FocusHandle,
     windows_sounds: Vec<(String, PathBuf)>,
     elevated: bool,
     flags: [Arc<Image>; 2],
@@ -167,6 +171,9 @@ impl CapcoveApp {
             quality_guide_open: false,
             quality_capture_open: false,
             guide_tab: Default::default(),
+            hotkey_slot: None,
+            hotkey_focus: cx.focus_handle(),
+            shortcut_label_focus: cx.focus_handle(),
             windows_sounds: crate::sound::windows_sounds(),
             elevated: settings::is_elevated(),
             flags: [crate::assets::FLAG_GB, crate::assets::FLAG_TR]

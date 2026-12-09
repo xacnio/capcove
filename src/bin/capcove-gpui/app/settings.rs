@@ -143,6 +143,11 @@ fn log_file() -> Option<std::path::PathBuf> {
 }
 
 pub(super) fn card(title: Option<&'static str>, rows: Vec<AnyElement>) -> Div {
+    card_with(title, None, rows)
+}
+
+/// Card whose header also carries `right` (buttons, switches) next to the title.
+pub(super) fn card_with(title: Option<&'static str>, right: Option<AnyElement>, rows: Vec<AnyElement>) -> Div {
     div()
         .rounded(px(12.))
         .border_1()
@@ -158,7 +163,12 @@ pub(super) fn card(title: Option<&'static str>, rows: Vec<AnyElement>) -> Div {
                     .text_size(px(14.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(c(STONE_100))
-                    .child(title),
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(12.))
+                    .child(title)
+                    .children(right),
             )
         })
         .child(div().px(px(16.)).children(rows.into_iter().enumerate().map(|(ix, row)| {
@@ -384,6 +394,7 @@ impl CapcoveApp {
             Page::Storage => self.storage_page(cx),
             Page::Replay => self.replay_page(cx),
             Page::Quality => self.quality_page(cx),
+            Page::Shortcuts => self.shortcuts_page(window, cx),
             _ => vec![card(
                 None,
                 vec![div()
