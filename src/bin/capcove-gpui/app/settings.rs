@@ -618,7 +618,7 @@ impl CapcoveApp {
                     .when(selected, |s| s.bg(c(STONE_800)).text_color(c(STONE_100)))
                     .when(!selected, |s| s.text_color(c(STONE_500)).hover(|s| s.bg(a(STONE_800, 0.6))))
                     .child(flag_image(flag))
-                    .child(label)
+                    .child(t(label))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.set_setting(&["language"], Value::String(code.to_owned()));
                         cx.notify();
@@ -704,7 +704,7 @@ impl CapcoveApp {
                 .px(px(16.))
                 .py(px(10.))
                 .when(!last, |s| s.border_b_1().border_color(c(STONE_800)))
-                .child(div().text_size(px(12.)).text_color(c(STONE_500)).child(label))
+                .child(div().text_size(px(12.)).text_color(c(STONE_500)).child(t(label)))
                 .child(value)
         };
         let value = |text: &'static str| {
@@ -775,7 +775,7 @@ impl CapcoveApp {
             .into_any_element();
         let facts = panel()
             .child(info_row(t("Developer"), value("Alperen Çetin (xacnio)"), false))
-            .child(info_row("Platform", value("Windows (GPUI)"), false))
+            .child(info_row(t("Platform"), value("Windows (GPUI)"), false))
             .child(info_row(t("License"), license, true));
 
         let credits = div()
@@ -852,7 +852,7 @@ impl CapcoveApp {
                         div()
                             .text_size(px(14.))
                             .text_color(c(STONE_500))
-                            .child(concat!("Version ", env!("CARGO_PKG_VERSION"))),
+                            .child(format!("{} {}", t("Version"), env!("CARGO_PKG_VERSION"))),
                     ),
             )
             .child(

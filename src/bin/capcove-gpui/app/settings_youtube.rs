@@ -112,14 +112,14 @@ impl CapcoveApp {
                     .mt(px(6.))
                     .text_size(px(12.))
                     .text_color(c(STONE_500))
-                    .child("Placeholders: {game} (the detected game, or \"Capcove\"), {date}, {time}, {datetime}."),
+                    .child(t("Placeholders: {game} (the detected game, or \"Capcove\"), {date}, {time}, {datetime}.")),
             )
             .child(
                 div()
                     .mt(px(4.))
                     .text_size(px(11.))
                     .text_color(c(STONE_600))
-                    .child(format!("Preview: {}", title_preview(&self.str_at(YT, "title_template").unwrap_or_default()))),
+                    .child(format!("{}: {}", t("Preview"), title_preview(&self.str_at(YT, "title_template").unwrap_or_default()))),
             )
             .into_any_element()
     }

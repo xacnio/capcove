@@ -354,7 +354,7 @@ impl CapcoveApp {
                 this.wizard_pick(item.id);
                 cx.notify();
             }));
-        let desc = div().w_full().text_size(px(11.)).line_height(px(15.)).text_color(c(STONE_500)).child(item.desc);
+        let desc = div().w_full().text_size(px(11.)).line_height(px(15.)).text_color(c(STONE_500)).child(t(item.desc));
         if preset {
             return card
                 .p(px(16.))
@@ -369,7 +369,7 @@ impl CapcoveApp {
                         .bg(a(base, 0.1))
                         .child(icon(item.icon, 18., fg)),
                 )
-                .child(div().text_size(px(14.)).font_weight(FontWeight::BOLD).text_color(c(STONE_100)).child(item.label))
+                .child(div().text_size(px(14.)).font_weight(FontWeight::BOLD).text_color(c(STONE_100)).child(t(item.label)))
                 .child(desc)
                 .into_any_element();
         }
@@ -389,7 +389,7 @@ impl CapcoveApp {
                     .text_size(px(14.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(c(if selected { STONE_100 } else { STONE_300 }))
-                    .child(item.label),
+                    .child(t(item.label)),
             )
             .child(desc)
             .into_any_element()
@@ -433,7 +433,7 @@ impl CapcoveApp {
                     .child(pair(stat_chip("graphic-eq", t("Rate control"), rate_control), stat_chip("tune", t("Bitrate"), bitrate)))
                     .child(pair(
                         stat_chip("memory", t("Encoder"), label_of(&ENCODERS, patch.encoder)),
-                        stat_chip("verified", "Audio codec", patch.audio_codec.to_uppercase()),
+                        stat_chip("verified", t("Audio codec"), patch.audio_codec.to_uppercase()),
                     )),
             )
             .when_some(note, |s, note| {
@@ -451,7 +451,7 @@ impl CapcoveApp {
                         .line_height(px(17.))
                         .text_color(c(STONE_500))
                         .child(icon("auto-awesome", 13., ACCENT_500).mt(px(2.)))
-                        .child(div().flex_1().min_w(px(0.)).child(note)),
+                        .child(div().flex_1().min_w(px(0.)).child(t(note))),
                 )
             })
             .when(patch.rate_control == "lossless", |s| {
@@ -630,7 +630,7 @@ impl CapcoveApp {
                                     .text_size(px(18.))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(c(0xfafaf9))
-                                    .child(title),
+                                    .child(t(title)),
                             ),
                     )
                     .child(

@@ -84,7 +84,7 @@ fn danger_button(id: &'static str, label: &'static str) -> Stateful<Div> {
         .bg(a(RED_500, 0.15))
         .text_color(c(RED_400))
         .hover(|s| s.bg(a(RED_500, 0.25)))
-        .child(label)
+        .child(t(label))
 }
 
 fn radio(checked: bool) -> Div {
@@ -316,7 +316,7 @@ impl CapcoveApp {
                 .flex_1()
                 .min_w(px(0.))
                 .child(div().truncate().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(c(STONE_100)).child(title))
-                .child(div().truncate().text_size(px(11.)).text_color(c(STONE_500)).child(hint))
+                .child(div().truncate().text_size(px(11.)).text_color(c(STONE_500)).child(t(hint)))
         };
         let connect = |id: &'static str, label: &'static str, primary: bool| {
             button(id, label, primary).text_size(px(12.)).px(px(10.)).py(px(5.)).on_click(cx.listener(|this, _, _, cx| {
@@ -382,8 +382,8 @@ impl CapcoveApp {
                         div()
                             .flex()
                             .flex_col()
-                            .child(div().text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(c(STONE_200)).child(label))
-                            .child(div().text_size(px(11.)).text_color(c(STONE_500)).child(desc))
+                            .child(div().text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(c(STONE_200)).child(t(label)))
+                            .child(div().text_size(px(11.)).text_color(c(STONE_500)).child(t(desc)))
                             .when(warn && checked, |s| {
                                 s.child(div().mt(px(2.)).text_size(px(11.)).text_color(a(AMBER_500, 0.9)).child(format!("⚠ {SYNC_WARN}")))
                             }),
@@ -806,7 +806,7 @@ impl CapcoveApp {
         } else {
             t("No built-in credentials. Enter your own Google Cloud OAuth client to enable Drive sync.")
         };
-        let mut rows = vec![div().py(px(12.)).text_size(px(12.)).text_color(c(STONE_500)).child(hint).into_any_element()];
+        let mut rows = vec![div().py(px(12.)).text_size(px(12.)).text_color(c(STONE_500)).child(t(hint)).into_any_element()];
         if builtin {
             let options: Vec<SelectOption> = [(t("Capcove (built-in)"), false), (t("Custom"), true)]
                 .into_iter()

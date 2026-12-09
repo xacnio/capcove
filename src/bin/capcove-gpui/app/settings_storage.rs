@@ -1,6 +1,6 @@
 //! Settings → Recording Mode and Storage pages.
 
-use crate::i18n::t;
+use crate::i18n::{t, tf};
 use std::path::Path;
 use std::rc::Rc;
 
@@ -142,7 +142,7 @@ impl CapcoveApp {
                             .text_size(px(12.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(c(if selected { STONE_100 } else { STONE_500 }))
-                            .child(label),
+                            .child(t(label)),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.set_setting(MODE_PATH, Value::String(id.to_owned()));
@@ -167,7 +167,7 @@ impl CapcoveApp {
                     .text_size(px(12.))
                     .line_height(px(19.))
                     .text_color(c(STONE_400))
-                    .child(desc),
+                    .child(t(desc)),
             );
 
         let youtube = (mode == "full_session").then(|| {
@@ -304,14 +304,14 @@ impl CapcoveApp {
 
         let mut segments = vec![(clips, ACCENT_400), (recordings, ACCENT_700)];
         let mut legends = vec![
-            legend(ACCENT_400, format!("Clips {}", fmt_bytes(clips))),
-            legend(ACCENT_700, format!("Recordings {}", fmt_bytes(recordings))),
+            legend(ACCENT_400, format!("{} {}", t("Clips"), fmt_bytes(clips))),
+            legend(ACCENT_700, format!("{} {}", t("Recordings"), fmt_bytes(recordings))),
         ];
         let bar_total = match (limit_bytes, disk) {
             (Some(limit), _) => {
                 segments.push((limit.saturating_sub(local), STONE_800));
                 legends.push(if local > limit {
-                    div().text_color(c(RED_400)).child(format!("over by {}", fmt_bytes(local - limit))).into_any_element()
+                    div().text_color(c(RED_400)).child(tf("over by {}", &[&fmt_bytes(local - limit)])).into_any_element()
                 } else {
                     div().child(format!("{} / {}", fmt_bytes(local), fmt_bytes(limit))).into_any_element()
                 });
@@ -321,8 +321,8 @@ impl CapcoveApp {
                 let other = total.saturating_sub(free).saturating_sub(local);
                 segments.push((other, STONE_600));
                 segments.push((free, STONE_800));
-                legends.push(legend(STONE_600, format!("Other {}", fmt_bytes(other))));
-                legends.push(div().child(format!("{} free of {}", fmt_bytes(free), fmt_bytes(total))).into_any_element());
+                legends.push(legend(STONE_600, format!("{} {}", t("Other"), fmt_bytes(other))));
+                legends.push(div().child(tf("{} free of {}", &[&fmt_bytes(free), &fmt_bytes(total)])).into_any_element());
                 total.max(1)
             }
             (None, None) => local.max(1),
@@ -346,7 +346,7 @@ impl CapcoveApp {
                     .child(limit_select),
             )
             .when_some(drive_letter, |s, letter| {
-                s.child(div().mb(px(4.)).text_size(px(12.)).text_color(c(STONE_500)).child(format!("Drive {letter}")))
+                s.child(div().mb(px(4.)).text_size(px(12.)).text_color(c(STONE_500)).child(tf("Drive {}", &[&letter])))
             })
             .child(
                 div()

@@ -138,7 +138,7 @@ impl CapcoveApp {
                         )),
                 )
                 .child(list)
-                .child(div().mt(px(10.)).text_size(px(12.)).text_color(c(STONE_500)).child(note))
+                .child(div().mt(px(10.)).text_size(px(12.)).text_color(c(STONE_500)).child(t(note)))
                 .when(state.recycle_bin, |s| {
                     s.child(div().mt(px(8.)).flex().child(
                         div()
@@ -258,7 +258,7 @@ fn section(glyph: impl IntoElement, title: &'static str, body: impl IntoElement)
                 .flex_1()
                 .flex()
                 .flex_col()
-                .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).text_color(c(STONE_100)).child(title))
+                .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).text_color(c(STONE_100)).child(t(title)))
                 .child(body),
         )
         .into_any_element()

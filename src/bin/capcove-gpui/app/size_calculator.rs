@@ -395,7 +395,7 @@ impl CapcoveApp {
                     .border_t_1()
                     .border_color(a(WHITE, 0.05))
                     .hover(|s| s.bg(a(WHITE, 0.03)))
-                    .child(label_cell().py(px(8.)).font_weight(FontWeight::MEDIUM).text_color(c(STONE_300)).child(label))
+                    .child(label_cell().py(px(8.)).font_weight(FontWeight::MEDIUM).text_color(c(STONE_300)).child(t(label)))
                     .children([30., 60.].map(|fps| {
                         div().flex_1().flex().text_color(c(STONE_400)).children(FAMILIES.iter().enumerate().map(
                             |(ix, (_, encoder))| {
@@ -453,7 +453,7 @@ impl CapcoveApp {
                     .border_t_1()
                     .border_color(a(WHITE, 0.05))
                     .hover(|s| s.bg(a(WHITE, 0.03)))
-                    .child(label_cell().py(px(10.)).font_weight(FontWeight::MEDIUM).text_color(c(STONE_300)).child(label))
+                    .child(label_cell().py(px(10.)).font_weight(FontWeight::MEDIUM).text_color(c(STONE_300)).child(t(label)))
                     .children(tiers.iter().map(|&tier| {
                         let (size, sub) = cell(key, tier);
                         div()

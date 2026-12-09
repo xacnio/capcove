@@ -1,6 +1,6 @@
 //! Folder create/edit modal and the right-click menu of folder and game tiles.
 
-use crate::i18n::t;
+use crate::i18n::{t, tf};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -160,7 +160,7 @@ impl CapcoveApp {
     fn validate_folder_name(&self, name: &str, game: Option<&str>, except: Option<&str>) -> Result<(), String> {
         let stem = name.split('.').next().unwrap_or(name);
         if RESERVED.iter().any(|r| stem.eq_ignore_ascii_case(r)) {
-            return Err(format!("\"{name}\" is a reserved Windows name and can't be used for a folder"));
+            return Err(tf("\"{}\" is a reserved Windows name and can't be used for a folder", &[&name]));
         }
         let library = self.library.as_ref();
         let is_game_folder = library.is_some_and(|l| l.items.iter().any(|i| i.app.as_deref().is_some_and(|app| sanitize(app).eq_ignore_ascii_case(name))))
@@ -183,7 +183,7 @@ impl CapcoveApp {
         let state = self.folder_edit.as_ref().ok_or("closed")?;
         let name = sanitize(state.name.trim());
         if state.name.trim().is_empty() {
-            return Err("Folder name can't be empty".into());
+            return Err(t("Folder name can't be empty").into());
         }
         let game = state.game.clone().filter(|g| !g.trim().is_empty());
         self.validate_folder_name(&name, game.as_deref(), state.id.as_deref())?;
@@ -291,7 +291,7 @@ impl CapcoveApp {
                 .cursor_pointer()
                 .hover(|s| s.bg(c(STONE_800)))
                 .child(icon(icon_name, 13., ACCENT_400))
-                .child(label)
+                .child(t(label))
         };
         let settings_label = if folder_id.is_some() { t("Folder settings") } else { t("Game settings") };
         Some(
@@ -307,7 +307,7 @@ impl CapcoveApp {
                         .bg(c(STONE_900))
                         .py(px(6.))
                         .shadow_2xl()
-                        .child(entry("tile-explorer", "folder", "Open in Explorer").on_click(cx.listener(move |this, _, _, cx| {
+                        .child(entry("tile-explorer", "folder", t("Open in Explorer")).on_click(cx.listener(move |this, _, _, cx| {
                             this.tile_menu = None;
                             if let Some(dir) = &dir {
                                 let _ = std::fs::create_dir_all(dir);
@@ -349,8 +349,8 @@ impl CapcoveApp {
                 div()
                     .min_w(px(0.))
                     .flex_1()
-                    .child(div().text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(c(STONE_300)).child(label))
-                    .child(div().text_size(px(11.)).text_color(c(STONE_500)).child(hint)),
+                    .child(div().text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(c(STONE_300)).child(t(label)))
+                    .child(div().text_size(px(11.)).text_color(c(STONE_500)).child(t(hint))),
             )
             .child(div().flex_none().child(control))
             .into_any_element()
@@ -416,7 +416,7 @@ impl CapcoveApp {
         let focused = state.name_focus.is_focused(window);
         let ready = !state.name.trim().is_empty();
         let scope = match &state.game {
-            Some(game) => div().flex().items_center().gap(px(6.)).child(icon("monitor", 12., STONE_500)).child(format!("Only for {game}")),
+            Some(game) => div().flex().items_center().gap(px(6.)).child(icon("monitor", 12., STONE_500)).child(tf("Only for {}", &[&game])),
             None => div().flex().items_center().gap(px(6.)).child(icon("folder", 12., STONE_500)).child(t("Available for any game")),
         };
         let name_input = div()

@@ -803,7 +803,7 @@ impl PlayerView {
                 .cursor_pointer()
                 .when(active, |s| s.bg(a(WHITE, 0.9)).text_color(c(STONE_950)))
                 .when(!active, |s| s.text_color(a(WHITE, 0.6)).hover(|s| s.text_color(a(WHITE, 0.9))))
-                .child(label)
+                .child(t(label))
         };
         let bracket = |id: &'static str, label: &'static str| {
             div()
@@ -820,7 +820,7 @@ impl PlayerView {
                 .text_color(a(WHITE, 0.8))
                 .cursor_pointer()
                 .hover(|s| s.bg(a(WHITE, 0.1)).text_color(c(WHITE)))
-                .child(label)
+                .child(t(label))
         };
         let trimmed = self.is_trimmed();
 
@@ -992,7 +992,7 @@ impl PlayerView {
         let progress = self.saving.as_ref().map(|p| *p.lock().unwrap());
         let idle = progress.is_none();
         let label = match progress {
-            Some(p) => format!("Saving clip… {}%", (p * 100.).round() as u32),
+            Some(p) => format!("{} {}%", t("Saving clip…"), (p * 100.).round() as u32),
             None if trimmed => t("Save Clip").to_owned(),
             None => t("Compress").to_owned(),
         };

@@ -293,7 +293,7 @@ impl CapcoveApp {
                         .cursor_pointer()
                         .hover(move |s| if danger { s.bg(a(RED_500, 0.25)) } else { s.bg(c(STONE_700)) })
                         .child(icon(icon_name, 13., color))
-                        .child(label)
+                        .child(t(label))
                         .on_click(cx.listener(move |this, _, _, cx| this.run_bulk(action, cx)))
                 }),
             );
@@ -344,7 +344,7 @@ impl CapcoveApp {
                         .cursor_pointer()
                         .hover(|s| s.bg(c(STONE_800)))
                         .child(icon(icon_name, 14., color))
-                        .child(label)
+                        .child(t(label))
                         .on_click(cx.listener(move |this, _, _, cx| this.run_bulk(action, cx)))
                         .into_any_element(),
                 );

@@ -64,7 +64,7 @@ fn mix_chip(id: SharedString, on: bool) -> Stateful<Div> {
         .when(!on, |s| {
             s.border_color(c(STONE_700)).bg(c(STONE_900)).text_color(c(STONE_600)).hover(|s| s.border_color(c(STONE_600)))
         })
-        .child("Mix")
+        .child(t("Mix"))
 }
 
 fn info_box() -> Div {
@@ -334,7 +334,7 @@ impl CapcoveApp {
         let current_id = source.map(|s| text(s, "device_id")).unwrap_or_default();
         let devices = self.devices_for(kind);
         let default_label = match devices.iter().find(|d| d.is_default) {
-            Some(device) => format!("Default device ({})", device.label),
+            Some(device) => format!("{} ({})", t("Default device"), device.label),
             None => t("Default device").to_owned(),
         };
         let current = if current_id.is_empty() {
@@ -378,7 +378,7 @@ impl CapcoveApp {
             None => this.set_primary_device(kind, ""),
         });
         let name = source.map(|s| text(s, "label")).unwrap_or_default();
-        self.device_row(icon_name, ix, on, name, label.into(), picker, trailing, toggle, window, cx)
+        self.device_row(icon_name, ix, on, name, t(label).into(), picker, trailing, toggle, window, cx)
     }
 
     fn extra_rows(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -677,13 +677,13 @@ impl CapcoveApp {
                     .text_color(c(ACCENT_400))
                     .cursor_pointer()
                     .hover(|s| s.text_color(c(ACCENT_300)))
-                    .child("+ Add device")
+                    .child(format!("+ {}", t("Add device")))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.audio_adding = !this.audio_adding;
                         cx.notify();
                     })),
             )
-            .when(separate, |s| s.child(div().px(px(4.)).text_size(px(11.)).text_color(c(STONE_600)).child(MIX_HINT)))
+            .when(separate, |s| s.child(div().px(px(4.)).text_size(px(11.)).text_color(c(STONE_600)).child(t(MIX_HINT))))
             .into_any_element();
 
         let app_rows = self.app_rows(window, cx);

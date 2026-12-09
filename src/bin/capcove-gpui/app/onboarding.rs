@@ -1,6 +1,6 @@
 //! First-run setup wizard.
 
-use crate::i18n::t;
+use crate::i18n::{t, tf};
 use std::rc::Rc;
 
 use gpui::{div, img, prelude::*, px, relative, AnyElement, Context, ElementId, FontWeight, SharedString, Window};
@@ -169,7 +169,7 @@ impl CapcoveApp {
                         .underline()
                         .cursor_pointer()
                         .hover(|s| s.text_color(c(STONE_300)))
-                        .child(label)
+                        .child(t(label))
                         .on_click(cx.listener(move |this, _, window, cx| this.open_legal_doc(doc, window, cx)))
                 };
                 vec![div()
@@ -227,7 +227,7 @@ impl CapcoveApp {
                             .text_size(px(12.))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(c(EMERALD_400))
-                            .child(format!("Connected as {who}")),
+                            .child(tf("Connected as {}", &[&who])),
                     )
                     .into_any_element()
             }
@@ -304,7 +304,7 @@ impl CapcoveApp {
                         div()
                             .text_size(px(12.))
                             .text_color(c(STONE_500))
-                            .child(format!("Step {} of {}", ix + 1, STEPS.len())),
+                            .child(tf("Step {} of {}", &[&(ix + 1), &STEPS.len()])),
                     ),
             )
             .child(

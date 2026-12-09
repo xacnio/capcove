@@ -144,7 +144,7 @@ impl CapcoveApp {
                     .cursor_pointer()
                     .hover(|s| s.bg(c(STONE_800)))
                     .child(icon(icon_name, 14., if icon_name == "youtube" { RED_500 } else { color }))
-                    .child(div().flex_1().min_w(px(0.)).truncate().child(label))
+                    .child(div().flex_1().min_w(px(0.)).truncate().child(t(label)))
                     .when(is_tags, |s| {
                         s.child(icon("chevron-right", 13., STONE_500)).on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                             if let Some(menu) = this.card_menu.as_mut().filter(|_| *hovered) {
@@ -356,7 +356,7 @@ impl CapcoveApp {
                         .text_size(px(12.))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(c(STONE_500))
-                        .child(label),
+                        .child(t(label)),
                 )
                 .child(
                     div()

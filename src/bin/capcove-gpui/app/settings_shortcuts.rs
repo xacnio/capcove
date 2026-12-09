@@ -450,7 +450,7 @@ impl CapcoveApp {
                     .text_center()
                     .text_size(px(12.))
                     .text_color(c(STONE_500))
-                    .child(kind_info(&kind).3),
+                    .child(t(kind_info(&kind).3)),
             )
             .child(menu_button)
             .into_any_element()
@@ -470,7 +470,7 @@ impl CapcoveApp {
                     .text_color(c(ACCENT_400))
                     .cursor_pointer()
                     .hover(|s| s.text_color(c(ACCENT_300)))
-                    .child("+ Add Shortcut")
+                    .child(format!("+ {}", t("Add Shortcut")))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.add_shortcut();
                         cx.notify();

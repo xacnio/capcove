@@ -1,6 +1,6 @@
 //! Manual Drive transfers from the gallery: upload, download and delete.
 
-use crate::i18n::t;
+use crate::i18n::{t, t_owned};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -113,7 +113,7 @@ impl CapcoveApp {
 
     fn toast_with(&mut self, text: SharedString, error: bool, cx: &mut Context<Self>) {
         let shown = Instant::now();
-        self.toast = Some((text, shown, error));
+        self.toast = Some((t_owned(&text).into(), shown, error));
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(TOAST_FOR).await;
             this.update(cx, |this, cx| {

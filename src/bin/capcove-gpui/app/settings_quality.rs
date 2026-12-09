@@ -550,7 +550,7 @@ impl CapcoveApp {
                                 .cursor_pointer()
                                 .when(on, |s| s.bg(c(STONE_700)).text_color(c(STONE_100)))
                                 .when(!on, |s| s.text_color(c(STONE_500)).hover(|s| s.text_color(c(STONE_300))))
-                                .child(label)
+                                .child(t(label))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.guide_tab = id;
                                     cx.notify();

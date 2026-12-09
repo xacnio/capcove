@@ -478,7 +478,7 @@ impl CapcoveApp {
                         .items_center()
                         .justify_between()
                         .py(px(6.))
-                        .child(div().text_size(px(14.)).text_color(c(if on { STONE_200 } else { STONE_500 })).child(label))
+                        .child(div().text_size(px(14.)).text_color(c(if on { STONE_200 } else { STONE_500 })).child(t(label)))
                         .child(switch(SharedString::from(format!("store-{key}")), on).on_click(cx.listener(move |this, _, _, cx| {
                             if let Some(state) = &mut this.games {
                                 this.settings_error = state

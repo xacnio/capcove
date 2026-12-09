@@ -211,7 +211,7 @@ impl CapcoveApp {
                     .cursor_pointer()
                     .when(active, |s| s.bg(c(ACCENT_500)).text_color(c(STONE_950)))
                     .when(!active, |s| s.text_color(c(STONE_400)).hover(|s| s.text_color(c(STONE_200))))
-                    .child(label)
+                    .child(t(label))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.export_update(|export| set(export, value.to_owned()));
                         cx.notify();
@@ -283,7 +283,7 @@ impl CapcoveApp {
                         self.export_pills("export-container", &CONTAINERS, &export.container, |e, v| e.container = v, cx),
                     ))
                     .child(field(
-                        "Audio codec",
+                        t("Audio codec"),
                         self.export_pills(
                             "export-audio",
                             &AUDIO_CODECS.map(|(v, l, _)| (v, l)),
@@ -410,7 +410,7 @@ impl CapcoveApp {
                             .truncate()
                             .text_size(px(12.))
                             .text_color(c(STONE_500))
-                            .child("Pick resolution, encoder and format for this clip"),
+                            .child(t("Pick resolution, encoder, format, and bitrate for this clip")),
                     ),
             )
             .child(

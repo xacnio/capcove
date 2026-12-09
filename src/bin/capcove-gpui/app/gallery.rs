@@ -125,7 +125,7 @@ impl CapcoveApp {
                             .when(!active, |s| {
                                 s.text_color(c(STONE_500)).hover(|s| s.text_color(c(STONE_300)))
                             })
-                            .child(label)
+                            .child(t(label))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.kind_filter = kind;
                                 cx.notify();
@@ -996,7 +996,7 @@ fn list_header() -> AnyElement {
             Some(w) => base.w(px(w)).flex_none(),
             None => base.flex_1().min_w(px(0.)),
         }
-        .child(label)
+        .child(t(label))
     };
     div()
         .h(px(32.))

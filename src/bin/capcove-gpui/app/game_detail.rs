@@ -69,7 +69,7 @@ fn text_button(id: &'static str, icon_name: &'static str, label: &'static str, c
         .cursor_pointer()
         .hover(move |s| s.text_color(c(hover)))
         .child(icon(icon_name, 13., color))
-        .child(label)
+        .child(t(label))
 }
 
 /// Asks for an .exe and hands back its path.
