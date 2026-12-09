@@ -11,6 +11,7 @@ mod settings_capture;
 mod settings_quality;
 mod settings_shortcuts;
 mod settings_storage;
+mod settings_youtube;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -122,6 +123,8 @@ pub struct CapcoveApp {
     hotkey_slot: Option<String>,
     hotkey_focus: FocusHandle,
     shortcut_label_focus: FocusHandle,
+    yt_title_focus: FocusHandle,
+    yt_advanced_open: bool,
     windows_sounds: Vec<(String, PathBuf)>,
     elevated: bool,
     flags: [Arc<Image>; 2],
@@ -174,6 +177,8 @@ impl CapcoveApp {
             hotkey_slot: None,
             hotkey_focus: cx.focus_handle(),
             shortcut_label_focus: cx.focus_handle(),
+            yt_title_focus: cx.focus_handle(),
+            yt_advanced_open: false,
             windows_sounds: crate::sound::windows_sounds(),
             elevated: settings::is_elevated(),
             flags: [crate::assets::FLAG_GB, crate::assets::FLAG_TR]

@@ -196,6 +196,7 @@ pub(super) fn edit_text(text: &mut String, event: &KeyDownEvent, window: &mut Wi
             text.clear();
             window.blur();
         }
+        "space" if !ctrl => text.push(' '),
         "v" if ctrl => {
             if let Some(pasted) = cx.read_from_clipboard().and_then(|item| item.text()) {
                 text.push_str(pasted.lines().next().unwrap_or_default());

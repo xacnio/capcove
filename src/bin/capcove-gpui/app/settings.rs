@@ -395,6 +395,7 @@ impl CapcoveApp {
             Page::Replay => self.replay_page(cx),
             Page::Quality => self.quality_page(cx),
             Page::Shortcuts => self.shortcuts_page(window, cx),
+            Page::Youtube => self.youtube_page(window, cx),
             _ => vec![card(
                 None,
                 vec![div()
