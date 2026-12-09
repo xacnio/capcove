@@ -160,7 +160,9 @@ impl CapcoveApp {
 
     /// Settings edited in this window may change shortcuts or menu labels.
     pub(super) fn settings_saved(&mut self) {
-        if let (Some(engine), Some(desktop)) = (crate::engine::handle(), self.desktop.as_mut()) {
+        let Some(engine) = crate::engine::handle() else { return };
+        capcove_engine::autostart::apply(engine);
+        if let Some(desktop) = self.desktop.as_mut() {
             desktop.reload(engine);
         }
     }

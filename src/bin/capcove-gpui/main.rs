@@ -65,9 +65,15 @@ fn main() {
             window_min_size: Some(size(px(720.), px(480.))),
             ..Default::default()
         };
+        // Started with Windows, or set not to open the gallery: stay in the tray.
+        let hidden = engine::handle().is_some()
+            && (std::env::args().any(|a| a == "--autostart") || !settings::Settings::load().bool(&["start_with_gallery"], true));
+        let options = WindowOptions { show: !hidden, focus: !hidden, ..options };
         cx.open_window(options, |window, cx| cx.new(|cx| app::CapcoveApp::new(window, cx)))
             .expect("open the Capcove window");
-        cx.activate(true);
+        if !hidden {
+            cx.activate(true);
+        }
     });
 }
 

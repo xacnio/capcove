@@ -1,5 +1,6 @@
 //! Recording, replay buffer, game detection and Drive sync, without any UI.
 
+pub mod autostart;
 pub mod capture;
 pub mod commands;
 pub mod config;
@@ -120,6 +121,7 @@ pub fn start(paths: host::Paths) -> AppHandle {
             }
         });
     }
+    autostart::apply(&app);
     games_db::spawn_refresh(&app);
     recording::game_detect::spawn_detection_loop(&app);
     recording::audio_capture::spawn_session_watcher();

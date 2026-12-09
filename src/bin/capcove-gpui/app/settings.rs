@@ -644,7 +644,7 @@ impl CapcoveApp {
 
         let mut startup = vec![
             row(t("Start on system startup"), None, vec![self.toggle(&["autostart"], false, cx)]),
-            row(t("Open gallery on start"), None, vec![self.toggle(&["start_with_gallery"], false, cx)]),
+            row(t("Open gallery on start"), None, vec![self.toggle(&["start_with_gallery"], true, cx)]),
             row(
                 t("Run as administrator"),
                 Some(t("Required for shortcuts to work with programs that run elevated")),
