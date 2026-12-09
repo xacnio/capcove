@@ -302,6 +302,7 @@ impl PlayerView {
     }
 
     pub(super) fn clip_saved(&mut self, source: &VideoItem, path: std::path::PathBuf, duration: f64, cx: &mut Context<Self>) {
+        crate::sound::play_event(&crate::settings::Settings::load(), "clip_saved");
         let file_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let name = match source.name.rsplit_once('/') {
             Some((dir, _)) => format!("{dir}/{file_name}"),

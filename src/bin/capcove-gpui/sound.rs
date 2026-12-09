@@ -25,6 +25,36 @@ pub enum Source {
     File(PathBuf),
 }
 
+impl Source {
+    /// Reads a `{ "kind": "preset" | "custom", ... }` setting; `None` for a custom slot with no file.
+    pub fn from_json(source: &serde_json::Value, default_preset: &str) -> Option<Self> {
+        let text = |key: &str| source.get(key).and_then(serde_json::Value::as_str);
+        match text("kind") {
+            Some("custom") => text("path").filter(|p| !p.is_empty()).map(|p| Source::File(p.into())),
+            _ => Some(Source::Preset(text("preset").unwrap_or(default_preset).to_owned())),
+        }
+    }
+}
+
+/// Plays the sound effect set for `event` (e.g. `clip_saved`) unless it is turned off.
+pub fn play_event(settings: &crate::settings::Settings, event: &str) {
+    let setting = settings.get(&["sound_effects", event]);
+    if !setting.and_then(|s| s.get("enabled")).and_then(serde_json::Value::as_bool).unwrap_or(true) {
+        return;
+    }
+    let default_preset = match event {
+        "recording_started" => "two_tone_up",
+        "recording_stopped" => "two_tone_down",
+        "buffer_stopped" => "marimba",
+        "clip_saved" => "success",
+        _ => "soft_ping",
+    };
+    let source = setting.and_then(|s| s.get("source")).cloned().unwrap_or_default();
+    if let Some(source) = Source::from_json(&source, default_preset) {
+        preview(source);
+    }
+}
+
 /// (overtone ratio, amplitude, decay rate)
 type Partial = (f32, f32, f32);
 

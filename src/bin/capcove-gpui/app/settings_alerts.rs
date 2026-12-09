@@ -369,16 +369,8 @@ impl CapcoveApp {
             .hover(|s| s.bg(c(STONE_700)))
             .child(icon("play-arrow", 16., STONE_300))
             .on_click(move |_, _, _| {
-                match preview_source.get("kind").and_then(Value::as_str) {
-                    Some("custom") => {
-                        if let Some(file) = preview_source.get("path").and_then(Value::as_str).filter(|p| !p.is_empty()) {
-                            sound::preview(sound::Source::File(file.into()));
-                        }
-                    }
-                    _ => {
-                        let preset = preview_source.get("preset").and_then(Value::as_str).unwrap_or("soft_ping");
-                        sound::preview(sound::Source::Preset(preset.to_owned()));
-                    }
+                if let Some(source) = sound::Source::from_json(&preview_source, "soft_ping") {
+                    sound::preview(source);
                 }
             })
             .into_any_element();
