@@ -350,7 +350,8 @@ pub fn create_admin_autostart() -> Result<(), String> {
             "/tn",
             "Capcove",
             "/tr",
-            &format!("\"{}\"", exe_str),
+            // Same flag as the Run value, so a logon start stays in the tray.
+            &format!("\"{}\" --autostart", exe_str),
             "/sc",
             "onlogon",
             "/rl",
