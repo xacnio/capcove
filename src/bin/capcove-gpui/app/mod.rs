@@ -5,6 +5,7 @@ mod gallery;
 mod menus;
 mod options;
 mod settings;
+mod settings_alerts;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -107,6 +108,9 @@ pub struct CapcoveApp {
     settings_search_focus: FocusHandle,
     settings_scroll: ScrollHandle,
     settings_error: Option<SharedString>,
+    settings_popover: Option<SharedString>,
+    popover_closed: Option<(SharedString, Instant)>,
+    windows_sounds: Vec<(String, PathBuf)>,
     elevated: bool,
     flags: [Arc<Image>; 2],
     _load: Task<()>,
@@ -146,6 +150,9 @@ impl CapcoveApp {
             settings_search_focus: cx.focus_handle(),
             settings_scroll: ScrollHandle::new(),
             settings_error: None,
+            settings_popover: None,
+            popover_closed: None,
+            windows_sounds: crate::sound::windows_sounds(),
             elevated: settings::is_elevated(),
             flags: [crate::assets::FLAG_GB, crate::assets::FLAG_TR]
                 .map(|bytes| Arc::new(Image::from_bytes(ImageFormat::Svg, bytes.to_vec()))),

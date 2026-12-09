@@ -11,6 +11,8 @@ mod library;
 #[cfg(windows)]
 mod settings;
 #[cfg(windows)]
+mod sound;
+#[cfg(windows)]
 mod theme;
 #[cfg(windows)]
 mod thumbs;

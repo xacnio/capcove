@@ -20,6 +20,20 @@ fn read(path: &PathBuf) -> Map<String, Value> {
         .unwrap_or_default()
 }
 
+/// Writes `value` at `path`, creating intermediate objects as needed.
+fn insert(map: &mut Map<String, Value>, path: &[&str], value: Value) {
+    let Some((last, parents)) = path.split_last() else { return };
+    let mut node = map;
+    for key in parents {
+        let entry = node.entry(*key).or_insert_with(|| Value::Object(Map::new()));
+        if !entry.is_object() {
+            *entry = Value::Object(Map::new());
+        }
+        node = entry.as_object_mut().expect("just made an object");
+    }
+    node.insert((*last).to_owned(), value);
+}
+
 impl Settings {
     pub fn load() -> Self {
         let path = std::env::var_os("APPDATA")
@@ -28,25 +42,30 @@ impl Settings {
         Self { path, values }
     }
 
-    pub fn bool(&self, key: &str, default: bool) -> bool {
-        self.values.get(key).and_then(Value::as_bool).unwrap_or(default)
+    pub fn get(&self, path: &[&str]) -> Option<&Value> {
+        let (first, rest) = path.split_first()?;
+        rest.iter().try_fold(self.values.get(*first)?, |node, key| node.get(key))
     }
 
-    pub fn str(&self, key: &str) -> Option<&str> {
-        self.values.get(key).and_then(Value::as_str)
+    pub fn bool(&self, path: &[&str], default: bool) -> bool {
+        self.get(path).and_then(Value::as_bool).unwrap_or(default)
     }
 
-    /// Patches one key on top of the file's current contents so other keys
+    pub fn str(&self, path: &[&str]) -> Option<&str> {
+        self.get(path).and_then(Value::as_str)
+    }
+
+    /// Patches one value on top of the file's current contents so keys
     /// written meanwhile by the desktop app are kept.
-    pub fn set(&mut self, key: &str, value: Value) -> std::io::Result<()> {
-        self.values.insert(key.to_owned(), value.clone());
-        let Some(path) = &self.path else { return Ok(()) };
-        let mut fresh = read(path);
-        fresh.insert(key.to_owned(), value);
+    pub fn set(&mut self, path: &[&str], value: Value) -> std::io::Result<()> {
+        insert(&mut self.values, path, value.clone());
+        let Some(file) = &self.path else { return Ok(()) };
+        let mut fresh = read(file);
+        insert(&mut fresh, path, value);
         let text = serde_json::to_string_pretty(&Value::Object(fresh.clone()))?;
-        let tmp = path.with_extension("json.tmp");
+        let tmp = file.with_extension("json.tmp");
         std::fs::write(&tmp, text)?;
-        std::fs::rename(&tmp, path)?;
+        std::fs::rename(&tmp, file)?;
         self.values = fresh;
         Ok(())
     }

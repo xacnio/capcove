@@ -18,7 +18,11 @@ icons!(
     "star-fill", "tag", "win-close", "win-max", "win-min", "win-restore", "window", "youtube",
     "zap", "info", "x", "tune", "keyboard", "info-fill", "videocam", "high-quality", "replay",
     "live-tv", "volume-up", "sports-esports", "record-dot", "bell", "music-note", "storage",
-    "shield", "google-drive", "github", "repo", "issue",
+    "shield", "google-drive", "github", "repo", "issue", "play-arrow",
+    "hud-dot", "hud-camera", "hud-square", "hud-controller", "hud-flame", "hud-target",
+    "hud-history", "hud-rewind", "hud-bolt", "hud-sparkle", "hud-hourglass", "hud-mic",
+    "hud-mic-alt", "hud-speaker", "hud-headset", "hud-star", "hud-heart", "hud-diamond",
+    "hud-crown", "hud-shield", "hud-trophy", "hud-rocket", "hud-skull", "hud-ghost", "hud-swords",
 );
 
 pub const LOGO: &[u8] = include_bytes!("../../assets/logo.png");

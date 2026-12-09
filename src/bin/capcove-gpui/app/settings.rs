@@ -1,15 +1,20 @@
 //! Settings screen: sidebar navigation plus the General and About pages.
 
+use std::rc::Rc;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use gpui::{
-    div, img, point, prelude::*, px, AnyElement, Context, Div, FontWeight, Image, KeyDownEvent,
+    anchored, deferred, div, img, point, prelude::*, px, AnyElement, Context, Div, FontWeight, Image, KeyDownEvent,
     SharedString, Stateful, Window,
 };
 use serde_json::Value;
 
 use super::{icon, menus::edit_text, CapcoveApp};
 use crate::theme::*;
+
+/// Label, whether it is the current value, and what picking it does.
+pub(super) type SelectOption = (SharedString, bool, Rc<dyn Fn(&mut CapcoveApp)>);
 
 const REPO: &str = "https://github.com/xacnio/capcove";
 
@@ -41,7 +46,7 @@ const GROUPS: [(&str, &[Page]); 4] = [
     ("Cloud & Storage", &[Page::Drive, Page::Storage]),
 ];
 
-const LANGUAGES: [(&str, &str); 2] = [("en", "English"), ("tr", "Türkçe")];
+const LANGUAGES: [(&str, &str); 2] = [("en", "English"), ("tr", "TÃ¼rkÃ§e")];
 
 const CREDITS: &[(&str, &str, &str)] = &[
     ("GPUI", "Apache-2.0", "https://www.gpui.rs"),
@@ -103,7 +108,7 @@ impl Page {
             Page::Replay => "Keep the last few minutes buffered so you can save them after the fact.",
             Page::Youtube => "Settings for streaming your gameplay live to YouTube.",
             Page::Audio => "Pick which system outputs and microphones get recorded.",
-            Page::Games => "Which games auto-detection reacts to — toggle games on or off, sync the catalog, add your own.",
+            Page::Games => "Which games auto-detection reacts to â€” toggle games on or off, sync the catalog, add your own.",
             Page::Indicator => "Corner for the on-screen recording/replay/mic badges.",
             Page::Notifications => "Corner and which on-screen alerts Capcove shows you.",
             Page::Sounds => "Sound effects for recording and replay-buffer start/stop/save, each on its own switch.",
@@ -115,7 +120,7 @@ impl Page {
     /// Extra words the sidebar search matches for pages with real content.
     fn keywords(self) -> &'static str {
         match self {
-            Page::General => "language english türkçe startup system administrator logs",
+            Page::General => "language english tÃ¼rkÃ§e startup system administrator logs",
             Page::About => "version updates license developer terms privacy github credits",
             _ => "",
         }
@@ -137,7 +142,7 @@ fn log_file() -> Option<std::path::PathBuf> {
         .map(|dir| std::path::PathBuf::from(dir).join("Capcove").join("capcove.log"))
 }
 
-fn card(title: Option<&'static str>, rows: Vec<AnyElement>) -> Div {
+pub(super) fn card(title: Option<&'static str>, rows: Vec<AnyElement>) -> Div {
     div()
         .rounded(px(12.))
         .border_1()
@@ -163,7 +168,7 @@ fn card(title: Option<&'static str>, rows: Vec<AnyElement>) -> Div {
         })))
 }
 
-fn row(label: &'static str, hint: Option<&'static str>, controls: Vec<AnyElement>) -> AnyElement {
+pub(super) fn row(label: &'static str, hint: Option<&'static str>, controls: Vec<AnyElement>) -> AnyElement {
     div()
         .flex()
         .items_center()
@@ -172,6 +177,7 @@ fn row(label: &'static str, hint: Option<&'static str>, controls: Vec<AnyElement
         .py(px(12.))
         .child(
             div()
+                .flex_1()
                 .min_w(px(0.))
                 .child(div().text_size(px(14.)).text_color(c(STONE_200)).child(label))
                 .when_some(hint, |s, hint| {
@@ -182,7 +188,7 @@ fn row(label: &'static str, hint: Option<&'static str>, controls: Vec<AnyElement
         .into_any_element()
 }
 
-fn button(id: &'static str, label: &'static str, primary: bool) -> Stateful<Div> {
+pub(super) fn button(id: &'static str, label: &'static str, primary: bool) -> Stateful<Div> {
     div()
         .id(id)
         .rounded(px(8.))
@@ -222,43 +228,171 @@ fn outline_button(id: &'static str, icon_name: Option<&'static str>, label: &'st
 }
 
 impl CapcoveApp {
-    fn set_setting(&mut self, key: &str, value: Value) {
+    pub(super) fn set_setting(&mut self, path: &[&str], value: Value) {
         self.settings_error = self
             .settings
-            .set(key, value)
+            .set(path, value)
             .err()
             .map(|err| SharedString::from(format!("Settings could not be saved: {err}")));
     }
 
-    fn toggle(&self, key: &'static str, default: bool, cx: &mut Context<Self>) -> AnyElement {
-        let checked = self.settings.bool(key, default);
-        div()
-            .id(SharedString::from(format!("toggle-{key}")))
-            .relative()
-            .w(px(44.))
-            .h(px(24.))
-            .flex_none()
-            .rounded_full()
-            .cursor_pointer()
-            .bg(c(if checked { ACCENT_500 } else { STONE_700 }))
-            .child(
-                div()
-                    .absolute()
-                    .top(px(2.))
-                    .left(px(if checked { 22. } else { 2. }))
-                    .size(px(20.))
-                    .rounded_full()
-                    .bg(c(WHITE))
-                    .shadow_sm(),
-            )
+    pub(super) fn toggle(&self, path: &'static [&'static str], default: bool, cx: &mut Context<Self>) -> AnyElement {
+        let checked = self.settings.bool(path, default);
+        switch(SharedString::from(format!("toggle-{}", path.join("."))), checked)
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.set_setting(key, Value::Bool(!checked));
+                this.set_setting(path, Value::Bool(!checked));
                 cx.notify();
             }))
             .into_any_element()
     }
 
+    /// A trigger that opens `popup` below itself; only one popover is open at a time.
+    pub(super) fn popover(
+        &self,
+        id: SharedString,
+        trigger: impl FnOnce(bool) -> Stateful<Div>,
+        popup: impl FnOnce() -> AnyElement,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let open = self.settings_popover.as_ref() == Some(&id);
+        let toggle_id = id.clone();
+        let trigger = trigger(open).on_click(cx.listener(move |this, _, _, cx| {
+            // The outside-click handler already closed this popover on mouse down.
+            let just_closed = this
+                .popover_closed
+                .take()
+                .is_some_and(|(closed, at)| closed == toggle_id && at.elapsed() < Duration::from_millis(300));
+            this.settings_popover = if open || just_closed { None } else { Some(toggle_id.clone()) };
+            cx.notify();
+        }));
+        let popup = open.then(|| {
+            deferred(
+                anchored().snap_to_window_with_margin(px(8.)).child(
+                    div()
+                        .id("settings-popover")
+                        .mt(px(6.))
+                        .rounded(px(10.))
+                        .border_1()
+                        .border_color(c(STONE_700))
+                        .bg(c(STONE_900))
+                        .shadow_lg()
+                        .occlude()
+                        .child(popup())
+                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                            if let Some(id) = this.settings_popover.take() {
+                                this.popover_closed = Some((id, Instant::now()));
+                                cx.notify();
+                            }
+                        })),
+                ),
+            )
+            .with_priority(1)
+        });
+        div().relative().flex_none().child(trigger).children(popup).into_any_element()
+    }
+
+    /// Dropdown styled like a native `<select>`.
+    pub(super) fn select(
+        &self,
+        id: SharedString,
+        width: f32,
+        current: SharedString,
+        options: Vec<SelectOption>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let entity = cx.entity();
+        self.popover(
+            id.clone(),
+            |open| {
+                div()
+                    .id(id.clone())
+                    .w(px(width))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(6.))
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(c(if open { ACCENT_500 } else { STONE_700 }))
+                    .bg(c(STONE_800))
+                    .px(px(12.))
+                    .py(px(6.))
+                    .text_size(px(14.))
+                    .text_color(c(STONE_100))
+                    .cursor_pointer()
+                    .child(div().min_w(px(0.)).truncate().child(current))
+                    .child(icon(if open { "chevron-up" } else { "chevron-down" }, 12., STONE_400))
+            },
+            move || {
+                div()
+                    .id("select-list")
+                    .min_w(px(width))
+                    .max_h(px(320.))
+                    .overflow_y_scroll()
+                    .p(px(6.))
+                    .children(options.into_iter().enumerate().map(|(ix, (label, selected, pick))| {
+                        let entity = entity.clone();
+                        div()
+                            .id(ix)
+                            .rounded(px(6.))
+                            .px(px(8.))
+                            .py(px(6.))
+                            .text_size(px(13.))
+                            .cursor_pointer()
+                            .when(selected, |s| s.bg(a(ACCENT_500, 0.15)).text_color(c(ACCENT_300)))
+                            .when(!selected, |s| s.text_color(c(STONE_300)).hover(|s| s.bg(c(STONE_800))))
+                            .child(div().whitespace_nowrap().child(label))
+                            .on_click(move |_, _, cx| {
+                                entity.update(cx, |this, cx| {
+                                    pick(this);
+                                    this.settings_popover = None;
+                                    cx.notify();
+                                });
+                            })
+                    }))
+                    .into_any_element()
+            },
+            cx,
+        )
+    }
+
     pub(super) fn settings_view(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let mut sections = Vec::new();
+        if self.settings_page != Page::About {
+            sections.push(self.page_header());
+        }
+        if let Some(error) = self.settings_error.clone() {
+            sections.push(
+                div()
+                    .rounded(px(8.))
+                    .bg(a(RED_500, 0.12))
+                    .px(px(12.))
+                    .py(px(8.))
+                    .text_size(px(12.))
+                    .text_color(c(RED_500))
+                    .child(error)
+                    .into_any_element(),
+            );
+        }
+        sections.extend(match self.settings_page {
+            Page::General => self.general_page(cx),
+            Page::About => self.about_page(cx),
+            Page::Indicator => self.indicator_page(cx),
+            Page::Notifications => self.notifications_page(cx),
+            Page::Sounds => self.sounds_page(cx),
+            _ => vec![card(
+                None,
+                vec![div()
+                    .py(px(24.))
+                    .flex()
+                    .justify_center()
+                    .text_size(px(12.))
+                    .text_color(c(STONE_500))
+                    .child("This page isn't available in this build yet.")
+                    .into_any_element()],
+            )
+            .into_any_element()],
+        });
         div()
             .flex_1()
             .min_h(px(0.))
@@ -277,40 +411,12 @@ impl CapcoveApp {
                             .mx_auto()
                             .w_full()
                             .max_w(px(672.))
-                            .flex()
-                            .flex_col()
-                            .gap(px(16.))
                             .px(px(24.))
                             .py(px(32.))
-                            .when(self.settings_page != Page::About, |s| s.child(self.page_header()))
-                            .when_some(self.settings_error.clone(), |s, error| {
-                                s.child(
-                                    div()
-                                        .rounded(px(8.))
-                                        .bg(a(RED_500, 0.12))
-                                        .px(px(12.))
-                                        .py(px(8.))
-                                        .text_size(px(12.))
-                                        .text_color(c(RED_500))
-                                        .child(error),
-                                )
-                            })
-                            .children(match self.settings_page {
-                                Page::General => self.general_page(cx),
-                                Page::About => self.about_page(cx),
-                                _ => vec![card(
-                                    None,
-                                    vec![div()
-                                        .py(px(24.))
-                                        .flex()
-                                        .justify_center()
-                                        .text_size(px(12.))
-                                        .text_color(c(STONE_500))
-                                        .child("This page isn't available in this build yet.")
-                                        .into_any_element()],
-                                )
-                                .into_any_element()],
-                            }),
+                            // Block layout: a flex column measures wrapped text too short.
+                            .children(sections.into_iter().enumerate().map(|(ix, section)| {
+                                div().when(ix > 0, |s| s.mt(px(16.))).child(section)
+                            })),
                     ),
             )
             .into_any_element()
@@ -478,7 +584,7 @@ impl CapcoveApp {
     }
 
     fn general_page(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let language = self.settings.str("language").unwrap_or("en").to_owned();
+        let language = self.settings.str(&["language"]).unwrap_or("en").to_owned();
         let languages = div()
             .flex()
             .items_center()
@@ -502,14 +608,14 @@ impl CapcoveApp {
                     .child(flag_image(flag))
                     .child(label)
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.set_setting("language", Value::String(code.to_owned()));
+                        this.set_setting(&["language"], Value::String(code.to_owned()));
                         cx.notify();
                     }))
             }))
             .into_any_element();
 
-        let run_as_admin = self.settings.bool("run_as_admin", false);
-        let autostart = self.settings.bool("autostart", false);
+        let run_as_admin = self.settings.bool(&["run_as_admin"], false);
+        let autostart = self.settings.bool(&["autostart"], false);
         let badge = div()
             .rounded_full()
             .px(px(8.))
@@ -522,12 +628,12 @@ impl CapcoveApp {
             .into_any_element();
 
         let mut startup = vec![
-            row("Start on system startup", None, vec![self.toggle("autostart", false, cx)]),
-            row("Open gallery on start", None, vec![self.toggle("start_with_gallery", false, cx)]),
+            row("Start on system startup", None, vec![self.toggle(&["autostart"], false, cx)]),
+            row("Open gallery on start", None, vec![self.toggle(&["start_with_gallery"], false, cx)]),
             row(
                 "Run as administrator",
                 Some("Required for shortcuts to work with programs that run elevated"),
-                vec![badge, self.toggle("run_as_admin", false, cx)],
+                vec![badge, self.toggle(&["run_as_admin"], false, cx)],
             ),
         ];
         if run_as_admin && !self.elevated {
@@ -624,7 +730,7 @@ impl CapcoveApp {
                                     .child("Looks for a new version on startup"),
                             ),
                     )
-                    .child(self.toggle("auto_update", true, cx)),
+                    .child(self.toggle(&["auto_update"], true, cx)),
             )
             .child(
                 div()
@@ -652,7 +758,7 @@ impl CapcoveApp {
             .on_click(cx.listener(|_, _, _, cx| cx.open_url(&format!("{REPO}/blob/master/LICENSE"))))
             .into_any_element();
         let facts = panel()
-            .child(info_row("Developer", value("Alperen Çetin (xacnio)"), false))
+            .child(info_row("Developer", value("Alperen Ã‡etin (xacnio)"), false))
             .child(info_row("Platform", value("Windows (GPUI)"), false))
             .child(info_row("License", license, true));
 
@@ -781,7 +887,7 @@ impl CapcoveApp {
                                     .text_color(c(AMBER_400))
                                     .cursor_pointer()
                                     .hover(|s| s.bg(a(AMBER_500, 0.18)))
-                                    .child("☕")
+                                    .child("â˜•")
                                     .child("Support the developer")
                                     .on_click(cx.listener(|_, _, _, cx| {
                                         cx.open_url("https://buymeacoffee.com/xacnio")
@@ -799,6 +905,28 @@ impl CapcoveApp {
             .child(credits)
             .into_any_element()]
     }
+}
+
+pub(super) fn switch(id: SharedString, checked: bool) -> Stateful<Div> {
+    div()
+        .id(id)
+        .relative()
+        .w(px(44.))
+        .h(px(24.))
+        .flex_none()
+        .rounded_full()
+        .cursor_pointer()
+        .bg(c(if checked { ACCENT_500 } else { STONE_700 }))
+        .child(
+            div()
+                .absolute()
+                .top(px(2.))
+                .left(px(if checked { 22. } else { 2. }))
+                .size(px(20.))
+                .rounded_full()
+                .bg(c(WHITE))
+                .shadow_sm(),
+        )
 }
 
 fn flag_image(flag: &Arc<Image>) -> AnyElement {
