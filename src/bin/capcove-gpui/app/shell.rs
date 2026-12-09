@@ -28,6 +28,7 @@ impl Render for Shell {
             if let Some(launched) = crate::engine::LAUNCHED.get() {
                 log::info!("Window ready {:?} after launch", launched.elapsed());
             }
+            std::thread::spawn(log_foreign_modules);
         }
         self.app.clone()
     }
@@ -116,4 +117,37 @@ fn trim_working_set(cx: &mut App) {
         }
     })
     .detach();
+}
+
+/// Logs DLLs loaded from outside Windows and the app folder. Overlays and
+/// capture tools that hook the GPU device show up here when startup is slow.
+fn log_foreign_modules() {
+    use windows::Win32::Foundation::HMODULE;
+    use windows::Win32::System::ProcessStatus::{EnumProcessModules, GetModuleFileNameExW};
+    use windows::Win32::System::Threading::GetCurrentProcess;
+
+    let app_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_string_lossy().to_lowercase()));
+    let windows_dir = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()).to_lowercase();
+    let mut modules = vec![HMODULE::default(); 1024];
+    let mut needed = 0u32;
+    let process = unsafe { GetCurrentProcess() };
+    let size = (modules.len() * std::mem::size_of::<HMODULE>()) as u32;
+    if unsafe { EnumProcessModules(process, modules.as_mut_ptr(), size, &mut needed) }.is_err() {
+        return;
+    }
+    let count = (needed as usize / std::mem::size_of::<HMODULE>()).min(modules.len());
+    let mut foreign = Vec::new();
+    for module in &modules[..count] {
+        let mut name = [0u16; 512];
+        let len = unsafe { GetModuleFileNameExW(process, *module, &mut name) } as usize;
+        let path = String::from_utf16_lossy(&name[..len]);
+        let lower = path.to_lowercase();
+        if lower.starts_with(&windows_dir) || app_dir.as_ref().is_some_and(|d| lower.starts_with(d.as_str())) {
+            continue;
+        }
+        foreign.push(path);
+    }
+    if !foreign.is_empty() {
+        log::info!("Foreign modules: {}", foreign.join(", "));
+    }
 }
