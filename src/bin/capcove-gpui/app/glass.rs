@@ -111,3 +111,8 @@ pub(super) fn card_hover() -> Background {
 pub(super) fn sheet() -> Background {
     gradient(a(0x2a2a32, 0.97), a(0x1c1c22, 0.98))
 }
+
+/// Dialogs over the dimmed window.
+pub(super) fn modal() -> Background {
+    gradient(a(0x26262e, 0.97), a(0x17171c, 0.98))
+}

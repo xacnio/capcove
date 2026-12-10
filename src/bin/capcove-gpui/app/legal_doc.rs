@@ -125,7 +125,7 @@ impl CapcoveApp {
                 .font_weight(FontWeight::MEDIUM)
                 .cursor_pointer()
                 .when(active, |s| s.bg(c(ACCENT_500)).text_color(c(STONE_950)))
-                .when(!active, |s| s.bg(c(STONE_800)).text_color(c(STONE_400)).hover(|s| s.bg(c(STONE_700))))
+                .when(!active, |s| s.bg(a(WHITE, 0.08)).text_color(c(STONE_400)).hover(|s| s.bg(a(WHITE, 0.08))))
                 .child(doc.title())
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.legal_update = Some(doc);
@@ -141,10 +141,10 @@ impl CapcoveApp {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .rounded(px(16.))
+            .rounded(px(20.))
             .border_1()
-            .border_color(a(STONE_700, 0.6))
-            .bg(c(STONE_950))
+            .border_color(a(WHITE, 0.12))
+            .bg(super::glass::modal())
             .shadow_2xl()
             .child(
                 div()
@@ -186,7 +186,7 @@ impl CapcoveApp {
                     .child(markdown(tab, body)),
             )
             .child(
-                div().flex_none().px(px(24.)).py(px(16.)).border_t_1().border_color(a(STONE_800, 0.6)).child(
+                div().flex_none().px(px(24.)).py(px(16.)).border_t_1().border_color(a(WHITE, 0.08)).child(
                     div()
                         .id("legal-update-accept")
                         .w_full()
@@ -215,7 +215,7 @@ impl CapcoveApp {
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(a(BLACK, 0.85))
+                .bg(a(BLACK, 0.55))
                 .p(px(16.))
                 .child(dialog)
                 .into_any_element(),
@@ -255,10 +255,10 @@ impl CapcoveApp {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .rounded(px(16.))
+            .rounded(px(20.))
             .border_1()
-            .border_color(a(STONE_700, 0.6))
-            .bg(c(STONE_950))
+            .border_color(a(WHITE, 0.12))
+            .bg(super::glass::modal())
             .shadow_2xl()
             .on_click(|_, _, cx| cx.stop_propagation())
             .child(
@@ -270,7 +270,7 @@ impl CapcoveApp {
                     .px(px(24.))
                     .py(px(16.))
                     .border_b_1()
-                    .border_color(c(STONE_800))
+                    .border_color(a(WHITE, 0.08))
                     .child(
                         div()
                             .child(
@@ -307,7 +307,7 @@ impl CapcoveApp {
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(a(BLACK, 0.85))
+                .bg(a(BLACK, 0.55))
                 .p(px(16.))
                 .child(dialog)
                 .on_click(cx.listener(|this, _, _, cx| this.close_legal_doc(cx)))

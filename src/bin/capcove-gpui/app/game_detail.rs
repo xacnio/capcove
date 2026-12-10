@@ -46,7 +46,7 @@ fn sub_label(text: &'static str) -> Div {
 }
 
 fn section() -> Div {
-    div().mt(px(12.)).border_t_1().border_color(a(STONE_800, 0.5)).pt(px(8.))
+    div().mt(px(12.)).border_t_1().border_color(a(WHITE, 0.08)).pt(px(8.))
 }
 
 fn grid(tiles: Vec<AnyElement>) -> Div {
@@ -178,7 +178,7 @@ impl CapcoveApp {
                 .text_size(px(10.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .cursor_pointer()
-                .when(active && value.is_none(), |s| s.bg(c(STONE_700)).text_color(c(STONE_200)))
+                .when(active && value.is_none(), |s| s.bg(a(WHITE, 0.14)).text_color(c(STONE_200)))
                 .when(active && value.is_some(), |s| s.bg(a(ACCENT_500, 0.2)).text_color(c(ACCENT_300)))
                 .when(!active, |s| s.text_color(c(STONE_600)).hover(|s| s.text_color(c(STONE_400))))
                 .child(t(label))
@@ -259,7 +259,7 @@ impl CapcoveApp {
                                         })),
                                 )
                             })
-                            .child(div().flex().items_center().rounded(px(8.)).bg(c(STONE_950)).p(px(2.)).children(pills)),
+                            .child(div().flex().items_center().rounded(px(8.)).bg(a(BLACK, 0.28)).p(px(2.)).children(pills)),
                     ),
             )
             .child(grid(main))
@@ -307,7 +307,7 @@ impl CapcoveApp {
                                     .rounded(px(4.))
                                     .p(px(2.))
                                     .cursor_pointer()
-                                    .hover(|s| s.bg(c(STONE_800)))
+                                    .hover(|s| s.bg(a(WHITE, 0.08)))
                                     .child(icon("close", 13., STONE_600))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.update_games(|prefs| prefs.remove_custom_exe(&exe));
@@ -388,7 +388,7 @@ impl CapcoveApp {
                     .items_center()
                     .justify_center()
                     .rounded(px(12.))
-                    .bg(c(STONE_800))
+                    .bg(a(WHITE, 0.08))
                     .child(icon("sports-esports", 26., STONE_600))
                     .into_any_element(),
             },
@@ -401,7 +401,7 @@ impl CapcoveApp {
             .items_center()
             .gap(px(14.))
             .border_b_1()
-            .border_color(c(STONE_800))
+            .border_color(a(WHITE, 0.08))
             .p(px(16.))
             .child(art)
             .child(
@@ -448,7 +448,7 @@ impl CapcoveApp {
                     .rounded(px(4.))
                     .p(px(4.))
                     .cursor_pointer()
-                    .hover(|s| s.bg(c(STONE_800)))
+                    .hover(|s| s.bg(a(WHITE, 0.08)))
                     .child(icon("close", 16., STONE_500))
                     .on_click(cx.listener(|this, _, _, cx| this.close_game_detail(cx))),
             );
@@ -484,10 +484,10 @@ impl CapcoveApp {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .rounded(px(12.))
+            .rounded(px(20.))
             .border_1()
-            .border_color(c(STONE_800))
-            .bg(c(STONE_900))
+            .border_color(a(WHITE, 0.12))
+            .bg(super::glass::modal())
             .shadow_2xl()
             .on_click(|_, _, cx| cx.stop_propagation())
             .child(header)
@@ -502,7 +502,7 @@ impl CapcoveApp {
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(a(BLACK, 0.6))
+                .bg(a(BLACK, 0.55))
                 .p(px(24.))
                 .child(dialog)
                 .on_click(cx.listener(|this, _, _, cx| this.close_game_detail(cx)))
@@ -563,8 +563,8 @@ impl CapcoveApp {
             .items_center()
             .rounded(px(8.))
             .border_1()
-            .border_color(c(if focused { ACCENT_500 } else { STONE_800 }))
-            .bg(c(STONE_950))
+            .border_color(if focused { c(ACCENT_500) } else { a(WHITE, 0.12) })
+            .bg(a(BLACK, 0.28))
             .px(px(10.))
             .text_size(px(12.))
             .cursor_text()
@@ -623,7 +623,7 @@ impl CapcoveApp {
                 .font_weight(FontWeight::SEMIBOLD)
                 .cursor_pointer()
                 .when(primary, |s| s.bg(c(ACCENT_500)).text_color(c(STONE_950)).hover(|s| s.bg(c(ACCENT_400))))
-                .when(!primary, |s| s.bg(c(STONE_800)).text_color(c(STONE_200)).hover(|s| s.bg(c(STONE_700))))
+                .when(!primary, |s| s.bg(a(WHITE, 0.08)).text_color(c(STONE_200)).hover(|s| s.bg(a(WHITE, 0.08))))
                 .child(text)
         };
         let preview = match &new_game.preview {
@@ -681,7 +681,7 @@ impl CapcoveApp {
                                 .justify_center()
                                 .overflow_hidden()
                                 .rounded(px(6.))
-                                .bg(c(STONE_800))
+                                .bg(a(WHITE, 0.08))
                                 .child(preview),
                         )
                         .child(

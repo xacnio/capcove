@@ -263,7 +263,7 @@ impl CapcoveApp {
                             .justify_center()
                             .rounded_full()
                             .cursor_pointer()
-                            .hover(|s| s.bg(c(STONE_800)))
+                            .hover(|s| s.bg(a(WHITE, 0.08)))
                             .child(icon("x", 12., STONE_400))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.selected.clear();
@@ -288,21 +288,21 @@ impl CapcoveApp {
                 .into_iter()
                 .filter(|(action, ..)| !self.selection_for(*action).is_empty())
                 .map(|(action, icon_name, label, danger)| {
-                    let (bg, color) = if danger { (RED_500, RED_400) } else { (STONE_800, STONE_200) };
+                    let (bg, color) = if danger { (RED_500, RED_400) } else { (WHITE, STONE_200) };
                     div()
                         .id(label)
                         .flex()
                         .items_center()
                         .gap(px(6.))
                         .rounded_full()
-                        .bg(if danger { a(bg, 0.15) } else { c(bg) })
+                        .bg(if danger { a(bg, 0.15) } else { a(bg, 0.08) })
                         .px(px(12.))
                         .py(px(6.))
                         .text_size(px(12.))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(c(color))
                         .cursor_pointer()
-                        .hover(move |s| if danger { s.bg(a(RED_500, 0.25)) } else { s.bg(c(STONE_700)) })
+                        .hover(move |s| if danger { s.bg(a(RED_500, 0.25)) } else { s.bg(a(WHITE, 0.14)) })
                         .child(icon(icon_name, 13., color))
                         .child(t(label))
                         .on_click(cx.listener(move |this, _, _, cx| this.run_bulk(action, cx)))
@@ -340,7 +340,7 @@ impl CapcoveApp {
             if available.is_empty() {
                 continue;
             }
-            rows.push(div().my(px(4.)).h(px(1.)).bg(c(STONE_800)).into_any_element());
+            rows.push(div().my(px(4.)).h(px(1.)).bg(a(WHITE, 0.08)).into_any_element());
             for &&(action, icon_name, label, color) in &available {
                 rows.push(
                     div()
@@ -353,7 +353,7 @@ impl CapcoveApp {
                         .text_size(px(13.))
                         .text_color(c(color))
                         .cursor_pointer()
-                        .hover(|s| s.bg(c(STONE_800)))
+                        .hover(|s| s.bg(a(WHITE, 0.08)))
                         .child(icon(icon_name, 14., color))
                         .child(t(label))
                         .on_click(cx.listener(move |this, _, _, cx| this.run_bulk(action, cx)))
@@ -370,8 +370,9 @@ impl CapcoveApp {
                         .w(px(224.))
                         .rounded(px(12.))
                         .border_1()
-                        .border_color(c(STONE_800))
-                        .bg(c(STONE_900))
+                        .border_color(a(WHITE, 0.12))
+                        .bg(super::glass::sheet())
+                        .shadow_2xl()
                         .py(px(6.))
                         .child(
                             div()
@@ -434,10 +435,11 @@ impl CapcoveApp {
             .id("confirm-delete")
             .w(px(384.))
             .max_w_full()
-            .rounded(px(12.))
+            .rounded(px(20.))
             .border_1()
-            .border_color(c(STONE_800))
-            .bg(c(STONE_900))
+            .border_color(a(WHITE, 0.12))
+            .bg(super::glass::modal())
+            .shadow_2xl()
             .p(px(20.))
             .on_click(|_, _, cx| cx.stop_propagation())
             .child(
@@ -464,7 +466,7 @@ impl CapcoveApp {
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(c(STONE_300))
                             .cursor_pointer()
-                            .hover(|s| s.bg(c(STONE_800)))
+                            .hover(|s| s.bg(a(WHITE, 0.08)))
                             .child(t("Cancel"))
                             .on_click(close_cancel),
                     )
@@ -493,7 +495,7 @@ impl CapcoveApp {
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(a(BLACK, 0.6))
+                .bg(a(BLACK, 0.55))
                 .p(px(24.))
                 .child(dialog)
                 .on_click(close_backdrop)

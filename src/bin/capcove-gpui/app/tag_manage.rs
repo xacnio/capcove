@@ -97,7 +97,7 @@ impl CapcoveApp {
         let swatch_id = tag.id.clone();
         div()
             .rounded(px(8.))
-            .hover(|s| s.bg(a(STONE_800, 0.6)))
+            .hover(|s| s.bg(a(WHITE, 0.08)))
             .child(
                 div()
                     .flex()
@@ -171,7 +171,7 @@ impl CapcoveApp {
                             .rounded(px(4.))
                             .p(px(4.))
                             .cursor_pointer()
-                            .hover(|s| s.bg(c(STONE_800)))
+                            .hover(|s| s.bg(a(WHITE, 0.08)))
                             .child(icon("delete-outline", 13., STONE_600).group_hover("tag-delete", |s| s.text_color(c(RED_400))))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.edit_tags(|tags| tags.retain(|t| t.id != delete_id));
@@ -213,8 +213,8 @@ impl CapcoveApp {
             .overflow_hidden()
             .rounded(px(8.))
             .border_1()
-            .border_color(c(if focused { ACCENT_500 } else { STONE_700 }))
-            .bg(c(STONE_800))
+            .border_color(if focused { c(ACCENT_500) } else { a(WHITE, 0.12) })
+            .bg(a(WHITE, 0.08))
             .px(px(10.))
             .text_size(px(13.))
             .cursor_text()
@@ -263,8 +263,8 @@ impl CapcoveApp {
         div()
             .rounded(px(8.))
             .border_1()
-            .border_color(c(STONE_800))
-            .bg(a(STONE_950, 0.4))
+            .border_color(a(WHITE, 0.08))
+            .bg(a(BLACK, 0.2))
             .p(px(12.))
             .child(div().mb(px(10.)).flex().items_center().gap(px(8.)).child(input).child(create))
             .child(self.swatches(Some(state.draft_color), "draft", cx, |this, color| {
@@ -302,10 +302,10 @@ impl CapcoveApp {
             .id("tag-manage")
             .w(px(384.))
             .max_w_full()
-            .rounded(px(12.))
+            .rounded(px(20.))
             .border_1()
-            .border_color(c(STONE_800))
-            .bg(c(STONE_900))
+            .border_color(a(WHITE, 0.12))
+            .bg(super::glass::modal())
             .p(px(20.))
             .shadow_2xl()
             .on_click(|_, _, cx| cx.stop_propagation())
@@ -322,7 +322,7 @@ impl CapcoveApp {
                             .rounded(px(4.))
                             .p(px(4.))
                             .cursor_pointer()
-                            .hover(|s| s.bg(c(STONE_800)))
+                            .hover(|s| s.bg(a(WHITE, 0.08)))
                             .child(icon("x", 16., STONE_500))
                             .on_click(close_button),
                     ),
@@ -339,7 +339,7 @@ impl CapcoveApp {
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(a(BLACK, 0.6))
+                .bg(a(BLACK, 0.55))
                 .p(px(24.))
                 .child(dialog)
                 .on_click(close_backdrop)

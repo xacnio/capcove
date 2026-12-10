@@ -386,7 +386,7 @@ impl CapcoveApp {
                 .gap(px(16.))
                 .py(px(8.))
                 .border_t_1()
-                .border_color(a(STONE_800, 0.7))
+                .border_color(a(WHITE, 0.08))
                 .child(
                     div()
                         .flex_none()
@@ -453,7 +453,7 @@ impl CapcoveApp {
                             .items_center()
                             .gap(px(4.))
                             .rounded_full()
-                            .bg(c(STONE_800))
+                            .bg(a(WHITE, 0.08))
                             .px(px(8.))
                             .py(px(2.))
                             .text_size(px(11.))
@@ -491,7 +491,7 @@ impl CapcoveApp {
                 .items_center()
                 .justify_center()
                 .rounded(px(8.))
-                .bg(c(STONE_800))
+                .bg(a(WHITE, 0.08))
                 .child(icon("monitor", 16., STONE_600))
                 .into_any_element(),
         };
@@ -499,11 +499,12 @@ impl CapcoveApp {
         let dialog = div()
             .id("details")
             .w(px(448.))
-            .rounded(px(12.))
+            .rounded(px(20.))
             .border_1()
-            .border_color(c(STONE_800))
-            .bg(c(STONE_900))
-            .p(px(16.))
+            .border_color(a(WHITE, 0.12))
+            .bg(super::glass::modal())
+            .shadow_2xl()
+            .p(px(20.))
             .child(
                 div()
                     .mb(px(12.))
@@ -552,7 +553,7 @@ impl CapcoveApp {
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(a(BLACK, 0.6))
+                .bg(a(BLACK, 0.55))
                 .p(px(24.))
                 .child(dialog)
                 .on_click(cx.listener(|this, _, _, cx| {

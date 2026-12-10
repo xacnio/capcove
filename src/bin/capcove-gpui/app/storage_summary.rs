@@ -99,8 +99,8 @@ impl CapcoveApp {
             .flex_col()
             .rounded(px(8.))
             .border_1()
-            .border_color(c(STONE_800))
-            .bg(a(STONE_900, 0.6))
+            .border_color(a(WHITE, 0.08))
+            .bg(a(WHITE, 0.04))
             .children(state.deletions.iter().enumerate().map(|(i, entry)| {
                 let file = entry.name.rsplit('/').next().unwrap_or(&entry.name).to_owned();
                 div()
@@ -111,7 +111,7 @@ impl CapcoveApp {
                     .px(px(12.))
                     .py(px(6.))
                     .text_size(px(12.))
-                    .when(i > 0, |s| s.border_t_1().border_color(a(STONE_800, 0.7)))
+                    .when(i > 0, |s| s.border_t_1().border_color(a(WHITE, 0.08)))
                     .child(div().min_w(px(0.)).truncate().text_color(c(STONE_300)).child(file))
                     .child(div().flex_none().text_color(c(STONE_500)).child(fmt_bytes(entry.size)))
             }));
@@ -145,14 +145,14 @@ impl CapcoveApp {
                             .id("open-recycle-bin")
                             .rounded(px(8.))
                             .border_1()
-                            .border_color(c(STONE_700))
+                            .border_color(a(WHITE, 0.12))
                             .px(px(12.))
                             .py(px(6.))
                             .text_size(px(12.))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(c(STONE_300))
                             .cursor_pointer()
-                            .hover(|s| s.bg(c(STONE_800)))
+                            .hover(|s| s.bg(a(WHITE, 0.08)))
                             .child(t("Open Recycle Bin"))
                             .on_click(cx.listener(|_, _, _, _| {
                                 let _ = std::process::Command::new("explorer.exe").arg("shell:RecycleBinFolder").spawn();
@@ -193,7 +193,7 @@ impl CapcoveApp {
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(c(STONE_300))
                         .cursor_pointer()
-                        .hover(|s| s.bg(c(STONE_800)))
+                        .hover(|s| s.bg(a(WHITE, 0.08)))
                         .child(t("Storage settings"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.storage_summary = None;
@@ -210,10 +210,10 @@ impl CapcoveApp {
             .max_w_full()
             .flex()
             .flex_col()
-            .rounded(px(16.))
+            .rounded(px(20.))
             .border_1()
-            .border_color(a(STONE_700, 0.6))
-            .bg(c(STONE_950))
+            .border_color(a(WHITE, 0.12))
+            .bg(super::glass::modal())
             .shadow_2xl()
             .on_click(|_, _, cx| cx.stop_propagation())
             .child(
@@ -237,7 +237,7 @@ impl CapcoveApp {
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(a(BLACK, 0.85))
+                .bg(a(BLACK, 0.55))
                 .p(px(16.))
                 .child(dialog)
                 .into_any_element(),

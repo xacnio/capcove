@@ -137,7 +137,7 @@ impl CapcoveApp {
         let entries = state.releases.iter().enumerate().map(|(ix, release)| {
             let open = state.open.get(ix).copied().unwrap_or(false);
             div()
-                .when(ix > 0, |s| s.mt(px(12.)).pt(px(12.)).border_t_1().border_color(a(STONE_800, 0.7)))
+                .when(ix > 0, |s| s.mt(px(12.)).pt(px(12.)).border_t_1().border_color(a(WHITE, 0.08)))
                 .child(
                     div()
                         .id(ElementId::NamedInteger("release".into(), ix as u64))
@@ -171,10 +171,10 @@ impl CapcoveApp {
             .max_h(relative(0.85))
             .flex()
             .flex_col()
-            .rounded(px(16.))
+            .rounded(px(20.))
             .border_1()
-            .border_color(a(STONE_700, 0.6))
-            .bg(c(STONE_950))
+            .border_color(a(WHITE, 0.12))
+            .bg(super::glass::modal())
             .shadow_2xl()
             .on_click(|_, _, cx| cx.stop_propagation())
             .child(
@@ -186,7 +186,7 @@ impl CapcoveApp {
                     .px(px(24.))
                     .py(px(16.))
                     .border_b_1()
-                    .border_color(c(STONE_800))
+                    .border_color(a(WHITE, 0.08))
                     .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).text_color(c(STONE_100)).child(t("What's New")))
                     .child(
                         div()
@@ -194,7 +194,7 @@ impl CapcoveApp {
                             .rounded(px(4.))
                             .p(px(4.))
                             .cursor_pointer()
-                            .hover(|s| s.bg(c(STONE_800)))
+                            .hover(|s| s.bg(a(WHITE, 0.08)))
                             .child(icon("x", 16., STONE_500))
                             .on_click(cx.listener(|this, _, _, cx| this.close_whats_new(cx))),
                     ),
@@ -213,7 +213,7 @@ impl CapcoveApp {
                     .children(entries),
             )
             .child(
-                div().flex_none().px(px(24.)).py(px(16.)).border_t_1().border_color(a(STONE_800, 0.6)).child(
+                div().flex_none().px(px(24.)).py(px(16.)).border_t_1().border_color(a(WHITE, 0.08)).child(
                     button("whats-new-close", t("Got it"), true)
                         .flex()
                         .justify_center()
@@ -229,7 +229,7 @@ impl CapcoveApp {
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(a(BLACK, 0.85))
+                .bg(a(BLACK, 0.55))
                 .p(px(16.))
                 .child(dialog)
                 .on_click(cx.listener(|this, _, _, cx| this.close_whats_new(cx)))

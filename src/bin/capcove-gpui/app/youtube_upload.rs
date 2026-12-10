@@ -153,8 +153,8 @@ impl CapcoveApp {
             .when(multiline, |s| s.min_h(px(72.)).py(px(8.)))
             .rounded(px(8.))
             .border_1()
-            .border_color(c(if focused { ACCENT_500 } else { STONE_700 }))
-            .bg(c(STONE_800))
+            .border_color(if focused { c(ACCENT_500) } else { a(WHITE, 0.12) })
+            .bg(a(WHITE, 0.08))
             .px(px(12.))
             .text_size(px(13.))
             .cursor_text()
@@ -257,7 +257,7 @@ impl CapcoveApp {
                         .flex_col()
                         .gap(px(4.))
                         .child(
-                            div().h(px(6.)).rounded_full().bg(c(STONE_800)).overflow_hidden().child(
+                            div().h(px(6.)).rounded_full().bg(a(WHITE, 0.08)).overflow_hidden().child(
                                 div().h_full().bg(c(ACCENT_400)).w(gpui::relative((sent as f32 / total as f32).min(1.))),
                             ),
                         )
@@ -355,10 +355,11 @@ impl CapcoveApp {
             .track_focus(&state.focus)
             .w(px(448.))
             .max_w_full()
-            .rounded(px(12.))
+            .rounded(px(20.))
             .border_1()
-            .border_color(c(STONE_800))
-            .bg(c(STONE_900))
+            .border_color(a(WHITE, 0.12))
+            .bg(super::glass::modal())
+            .shadow_2xl()
             .p(px(16.))
             .on_click(|_, _, cx| cx.stop_propagation())
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
@@ -390,7 +391,7 @@ impl CapcoveApp {
                                 .rounded(px(4.))
                                 .p(px(2.))
                                 .cursor_pointer()
-                                .hover(|s| s.bg(c(STONE_800)))
+                                .hover(|s| s.bg(a(WHITE, 0.08)))
                                 .child(icon("x", 16., STONE_500))
                                 .on_click(cx.listener(|this, _, _, cx| this.close_youtube_upload(cx))),
                         )
@@ -406,7 +407,7 @@ impl CapcoveApp {
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(a(BLACK, 0.6))
+                .bg(a(BLACK, 0.55))
                 .p(px(24.))
                 .child(dialog)
                 .on_click(cx.listener(|this, _, _, cx| this.close_youtube_upload(cx)))

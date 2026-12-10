@@ -490,12 +490,8 @@ impl CapcoveApp {
             .overflow_hidden()
             .rounded(px(24.))
             .border_1()
-            .border_color(a(WHITE, 0.1))
-            .bg(gpui::linear_gradient(
-                180.,
-                gpui::linear_color_stop(c(STONE_900), 0.),
-                gpui::linear_color_stop(c(STONE_950), 1.),
-            ))
+            .border_color(a(WHITE, 0.12))
+            .bg(super::glass::modal())
             .shadow_2xl()
             .on_click(|_, _, cx| cx.stop_propagation())
             .child(
@@ -579,7 +575,7 @@ impl CapcoveApp {
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(a(BLACK, 0.7))
+                .bg(a(BLACK, 0.55))
                 .p(px(32.))
                 .child(dialog)
                 .on_click(cx.listener(|this, _, _, cx| {

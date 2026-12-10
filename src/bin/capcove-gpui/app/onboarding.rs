@@ -317,7 +317,7 @@ impl CapcoveApp {
                     .text_size(px(12.))
                     .text_color(c(STONE_600))
                     .cursor_pointer()
-                    .hover(|s| s.bg(c(STONE_800)).text_color(c(STONE_400)))
+                    .hover(|s| s.bg(a(WHITE, 0.08)).text_color(c(STONE_400)))
                     .child(t("Skip"))
                     .on_click(cx.listener(|this, _, _, cx| this.finish_onboarding(cx))),
             );
@@ -328,7 +328,7 @@ impl CapcoveApp {
             } else if i == ix {
                 c(ACCENT_400)
             } else {
-                c(STONE_800)
+                a(WHITE, 0.12)
             };
             div().flex_1().h(px(2.)).rounded_full().bg(color)
         }));
@@ -380,7 +380,7 @@ impl CapcoveApp {
             .px(px(24.))
             .py(px(16.))
             .border_t_1()
-            .border_color(a(STONE_800, 0.6))
+            .border_color(a(WHITE, 0.08))
             .child(back)
             .child(next);
 
@@ -392,10 +392,10 @@ impl CapcoveApp {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .rounded(px(16.))
+            .rounded(px(20.))
             .border_1()
-            .border_color(a(STONE_700, 0.6))
-            .bg(c(STONE_950))
+            .border_color(a(WHITE, 0.12))
+            .bg(super::glass::modal())
             .shadow_2xl()
             .child(header)
             .child(progress)
@@ -411,7 +411,7 @@ impl CapcoveApp {
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(a(BLACK, 0.85))
+                .bg(a(BLACK, 0.55))
                 .p(px(16.))
                 .child(dialog)
                 .into_any_element(),

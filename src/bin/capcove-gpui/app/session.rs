@@ -415,14 +415,14 @@ impl CapcoveApp {
                                 .overflow_hidden()
                                 .rounded(px(12.))
                                 .border_1()
-                                .border_color(c(STONE_800))
+                                .border_color(a(WHITE, 0.08))
                                 .bg(c(BLACK))
                                 .flex()
                                 .items_center()
                                 .justify_center()
                                 .cursor_pointer()
                                 .when_some(thumb, |s, thumb| s.child(img(thumb).absolute().size_full().object_fit(ObjectFit::Contain)))
-                                .child(div().size(px(56.)).rounded_full().bg(a(BLACK, 0.6)).flex().items_center().justify_center().child(icon("play-arrow", 28., WHITE)))
+                                .child(div().size(px(56.)).rounded_full().bg(a(BLACK, 0.55)).flex().items_center().justify_center().child(icon("play-arrow", 28., WHITE)))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.prompt = None;
                                     this.view = View::Gallery;
@@ -469,10 +469,10 @@ impl CapcoveApp {
             .max_w_full()
             .flex()
             .flex_col()
-            .rounded(px(16.))
+            .rounded(px(20.))
             .border_1()
-            .border_color(a(STONE_700, 0.6))
-            .bg(c(STONE_950))
+            .border_color(a(WHITE, 0.12))
+            .bg(super::glass::modal())
             .shadow_2xl()
             .on_click(|_, _, cx| cx.stop_propagation())
             .child(
@@ -507,7 +507,7 @@ impl CapcoveApp {
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(a(BLACK, 0.85))
+                .bg(a(BLACK, 0.55))
                 .p(px(16.))
                 .child(dialog)
                 .into_any_element(),
@@ -562,7 +562,7 @@ fn small_button(id: &'static str, name: &'static str) -> gpui::Stateful<gpui::Di
         .items_center()
         .justify_center()
         .rounded(px(6.))
-        .bg(a(STONE_700, 0.6))
+        .bg(a(WHITE, 0.12))
         .cursor_pointer()
         .hover(|s| s.bg(c(STONE_600)))
         .child(icon(name, 12., STONE_100))

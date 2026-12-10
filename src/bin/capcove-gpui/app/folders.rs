@@ -301,7 +301,7 @@ impl CapcoveApp {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .bg(a(BLACK, 0.6))
+                            .bg(a(BLACK, 0.55))
                             .text_size(px(14.))
                             .font_weight(FontWeight::BOLD)
                             .text_color(c(WHITE))
@@ -311,7 +311,7 @@ impl CapcoveApp {
             }
             match image {
                 Some(image) => base.child(image).into_any_element(),
-                None => rounded(base.bg(a(STONE_900, 0.6)), corners).into_any_element(),
+                None => rounded(base.bg(a(WHITE, 0.04)), corners).into_any_element(),
             }
         };
         let cells = real + usize::from(extra > 0);
