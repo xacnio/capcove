@@ -2,18 +2,17 @@ use anyhow::{anyhow, Context, Result};
 use image::RgbaImage;
 use xcap::Monitor;
 
-/// Captures a monitor's image for the picker overlay backdrop only (not a
-/// saved product), so the plain `xcap` path is fine on every platform.
+/// Monitor image for the picker backdrop only, so plain `xcap` is fine everywhere.
 fn monitor_capture_image(monitor: &Monitor) -> Result<RgbaImage> {
     monitor.capture_image().context("failed to capture monitor image")
 }
 
-/// Full image of a monitor + position/scale information.
+/// Full image of a monitor plus position and scale.
 #[allow(dead_code)]
 pub struct MonitorShot {
     pub image: RgbaImage,
     pub scale: f32,
-    /// Monitor position in screen coordinates (physical pixels)
+    /// Position in screen coordinates (physical pixels).
     pub x: i32,
     pub y: i32,
     pub width: u32,
@@ -46,7 +45,7 @@ pub fn list_monitors() -> Vec<crate::MonitorInfo> {
         h: m.height().unwrap_or(1080),
         scale: m.scale_factor().unwrap_or(1.0),
     }).collect();
-    // Sort left-to-right, top-to-bottom so Monitor 1 is always the leftmost monitor.
+    // Left-to-right, top-to-bottom, so monitor 1 is the leftmost.
     monitors.sort_by_key(|m| (m.x, m.y));
     monitors
 }
@@ -62,7 +61,7 @@ pub fn monitor_at(px: i32, py: i32) -> Result<Monitor> {
         .ok_or_else(|| anyhow!("no monitor found"))
 }
 
-/// Information about a visible, top-level window (physical pixel coordinates).
+/// A visible top-level window (physical pixel coordinates).
 #[derive(Clone)]
 pub struct WinInfo {
     pub id: u32,
@@ -74,7 +73,7 @@ pub struct WinInfo {
     pub h: i32,
 }
 
-/// Returns the executable name (without extension) for a process id.
+/// Executable name (without extension) for a process id.
 #[cfg(windows)]
 pub fn exe_for_pid(pid: u32) -> Option<String> {
     let path = exe_path_for_pid(pid)?;
@@ -84,9 +83,7 @@ pub fn exe_for_pid(pid: u32) -> Option<String> {
         .map(|s| s.to_string())
 }
 
-/// Full image path of a process — game detection needs it to match the
-/// catalog's path-qualified executable entries ("dir/name.exe"), which
-/// can't be checked against a bare stem.
+/// Full image path of a process; game detection matches path-qualified catalog entries against it.
 #[cfg(windows)]
 pub fn exe_path_for_pid(pid: u32) -> Option<String> {
     use windows::core::PWSTR;
@@ -109,7 +106,7 @@ pub fn exe_path_for_pid(pid: u32) -> Option<String> {
     }
 }
 
-/// Full image path of a window's owning process — see `exe_path_for_pid`.
+/// Full image path of a window's owning process.
 #[cfg(windows)]
 pub fn window_exe_path(hwnd_u32: u32) -> Option<String> {
     exe_path_for_pid(pid_for_hwnd(hwnd_u32)?)
@@ -127,10 +124,8 @@ pub fn pid_for_hwnd(hwnd_u32: u32) -> Option<u32> {
     }
 }
 
-/// The process that actually *is* the app behind `hwnd_u32` — its owner, except
-/// for an `ApplicationFrameHost.exe`-hosted UWP window, where the app runs as a
-/// separate process reached via the inner `Windows.UI.Core.CoreWindow` child.
-/// So audio capture and game detection see the app, not the host.
+/// The process behind `hwnd_u32`: its owner, or for a UWP window hosted by `ApplicationFrameHost.exe`,
+/// the app process behind the inner `CoreWindow` child.
 #[cfg(windows)]
 pub fn app_pid_for_hwnd(hwnd_u32: u32) -> Option<u32> {
     let direct_pid = pid_for_hwnd(hwnd_u32)?;
@@ -151,12 +146,12 @@ pub fn app_pid_for_hwnd(hwnd_u32: u32) -> Option<u32> {
     pid_for_hwnd(hwnd_u32)
 }
 
-/// Alias kept for the per-process audio-capture call sites — see `app_pid_for_hwnd`.
+/// Alias of `app_pid_for_hwnd` for audio capture.
 pub fn audio_pid_for_hwnd(hwnd_u32: u32) -> Option<u32> {
     app_pid_for_hwnd(hwnd_u32)
 }
 
-/// Returns the executable name (without extension) of a window.
+/// Executable name (without extension) of a window.
 #[cfg(windows)]
 fn window_exe(hwnd: windows::Win32::Foundation::HWND) -> Option<String> {
     use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
@@ -186,17 +181,15 @@ fn window_title(hwnd: windows::Win32::Foundation::HWND) -> Option<String> {
     }
 }
 
-/// (title, exe-derived app name) for a raw HWND — u32 flavor of the private
-/// helpers above, for callers outside this module (game detection).
+/// (title, exe-derived app name) for a raw HWND.
 #[cfg(windows)]
 pub fn window_info(hwnd_u32: u32) -> (Option<String>, Option<String>) {
     let hwnd = windows::Win32::Foundation::HWND(hwnd_u32 as usize as *mut _);
     (window_title(hwnd), window_exe(hwnd))
 }
 
-/// Whether the window is currently minimized (iconic). Used by the encoder
-/// writer loops to choose between repeating the last frame (WGC only
-/// delivers frames on change) and showing the "minimized" placeholder card.
+/// Whether the window is minimized. The writer loops use it to pick between repeating the last frame
+/// (WGC only delivers frames on change) and the minimized card.
 #[cfg(windows)]
 pub fn is_window_minimized(hwnd_u32: u32) -> bool {
     use windows::Win32::Foundation::HWND;
@@ -204,17 +197,14 @@ pub fn is_window_minimized(hwnd_u32: u32) -> bool {
     unsafe { IsIconic(HWND(hwnd_u32 as usize as *mut _)).as_bool() }
 }
 
-/// Whether the window is the current foreground window — the writer loops'
-/// "alt-tabbed" privacy card keys off this.
+/// Whether the window is in the foreground; drives the alt-tab privacy card.
 #[cfg(windows)]
 pub fn is_window_foreground(hwnd_u32: u32) -> bool {
     use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
     unsafe { GetForegroundWindow().0 as usize as u32 == hwnd_u32 }
 }
 
-/// Whether the current foreground window belongs to Capcove itself (the
-/// shortcut wheel, the gallery, …). Our own transient overlays taking focus
-/// must not count as the game being alt-tabbed.
+/// Whether the foreground window belongs to this app, so its own overlays don't count as alt-tabbing.
 #[cfg(windows)]
 pub fn is_foreground_own_process() -> bool {
     use windows::Win32::System::Threading::GetCurrentProcessId;
@@ -230,9 +220,8 @@ pub fn is_foreground_own_process() -> bool {
     }
 }
 
-/// Returns a window's visual bounds (x, y, width, height) in physical pixels,
-/// using DWM's extended frame bounds to strip the invisible shadow margin
-/// `GetWindowRect` includes.
+/// Visual bounds (x, y, width, height) in physical pixels, from DWM extended frame bounds
+/// to exclude the invisible shadow margin `GetWindowRect` includes.
 #[cfg(windows)]
 pub fn window_frame_rect(hwnd: u32) -> Option<(i32, i32, u32, u32)> {
     use windows::Win32::Foundation::{HWND, RECT};
@@ -251,20 +240,9 @@ pub fn window_frame_rect(hwnd: u32) -> Option<(i32, i32, u32, u32)> {
     Some((rect.left, rect.top, (rect.right - rect.left) as u32, (rect.bottom - rect.top) as u32))
 }
 
-/// Captures a snapshot of a specific window's current on-screen content, for
-/// the recorder's Window-mode picker grid. `xcap::Window::id()` returns the
-/// same raw HWND value as `WinInfo::id` on Windows, so matching by id lines
-/// up with `list_windows()`'s native-enumeration results even though this
-/// capture itself goes through the cross-platform `xcap` path.
-///
-/// On Windows this goes through `PrintWindow`, which — for a window that's
-/// covered by others (not minimized, just occluded) — can report success
-/// while actually handing back a solid-black image: some GPU-accelerated
-/// apps don't repaint their off-screen surface for a `WM_PRINT` request the
-/// way `PrintWindow` needs. There's no way to tell success from this failure
-/// mode from the API's own return value, so a near-solid-black result is
-/// treated as "capture failed" here, so the picker shows its "no preview"
-/// placeholder rather than a black square for an app that didn't repaint.
+/// Snapshot of a window's on-screen content for the window picker. `xcap::Window::id()` is the raw HWND.
+/// `PrintWindow` can return solid black for occluded GPU-accelerated windows, so a near-black result
+/// is treated as a failure.
 pub fn capture_window_thumbnail(hwnd_u32: u32) -> Option<RgbaImage> {
     let windows = xcap::Window::all().ok()?;
     let win = windows.into_iter().find(|w| w.id().ok() == Some(hwnd_u32))?;
@@ -275,9 +253,7 @@ pub fn capture_window_thumbnail(hwnd_u32: u32) -> Option<RgbaImage> {
     Some(img)
 }
 
-/// Whether `img` is (near-)solid black across a sampled subset of its
-/// pixels — cheap enough to run on every capture, only needs to catch
-/// "PrintWindow silently gave us nothing", not do real image analysis.
+/// Whether `img` is near-solid black, from a sampled subset of pixels.
 pub(crate) fn is_blank_capture(img: &RgbaImage) -> bool {
     let (w, h) = img.dimensions();
     if w == 0 || h == 0 {
@@ -291,14 +267,13 @@ pub(crate) fn is_blank_capture(img: &RgbaImage) -> bool {
         }
         let [r, g, b, _] = p.0;
         if r.max(g).max(b) >= 6 {
-            return false; // found a non-black pixel — this is a real capture
+            return false; // real content
         }
     }
     true
 }
 
-/// Lists visible, top-level windows in z-order (topmost first).
-/// Used for highlighting in the window-picker overlay.
+/// Visible top-level windows in z-order, topmost first.
 pub fn list_windows() -> Vec<WinInfo> {
     #[cfg(windows)]
     {
@@ -314,36 +289,23 @@ pub fn list_windows() -> Vec<WinInfo> {
                 if !IsWindowVisible(hwnd).as_bool() {
                     return TRUE;
                 }
-                // Minimizing doesn't clear WS_VISIBLE, so a minimized window
-                // still passes the check above — kept pickable (it's already
-                // restorable: `bring_window_to_foreground` calls `SW_RESTORE`
-                // when picked). Its rect/frame is a meaningless off-screen
-                // placeholder while iconic, though, so it's excluded from the
-                // size filter below rather than being wrongly judged "too small".
+                // Minimized windows keep WS_VISIBLE and stay pickable, but their rect is a meaningless
+                // off-screen placeholder, so they skip the size filter below.
                 let minimized = IsIconic(hwnd).as_bool();
-                // Never list Capcove's own windows (control bar, gallery, …) —
-                // recording our own UI makes no sense, and several of them
-                // share the plain "Capcove" title, which read as confusing
-                // duplicates in the picker.
+                // Skip this app's own windows.
                 let mut owner_pid = 0u32;
                 GetWindowThreadProcessId(hwnd, Some(&mut owner_pid));
                 if owner_pid == GetCurrentProcessId() {
                     return TRUE;
                 }
                 let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
-                // Skip floating toolbars and non-activatable system UI (e.g. input panel)
+                // Skip floating toolbars and non-activatable system UI.
                 use windows::Win32::UI::WindowsAndMessaging::{WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW};
                 if ex & WS_EX_TOOLWINDOW.0 != 0 || ex & WS_EX_NOACTIVATE.0 != 0 {
                     return TRUE;
                 }
-                // An empty native title isn't reason to drop the window —
-                // browser "app mode" windows (a website installed as a
-                // standalone app, e.g. Chrome/Edge `--app-id=`) mirror the
-                // page's <title> into the caption, which is blank during
-                // navigation/load, making them intermittently vanish from
-                // the picker for no visible reason. Keep the window with a
-                // blank title; the picker's own UI already falls back to
-                // the app/exe name when the title is empty.
+                // Keep windows with an empty title; app-mode browser windows blank it while loading.
+                // The UI falls back to the app name.
                 let title = window_title(hwnd).unwrap_or_default();
                 let mut rect = RECT::default();
                 if GetWindowRect(hwnd, &mut rect).is_err() {
@@ -352,7 +314,7 @@ pub fn list_windows() -> Vec<WinInfo> {
                 use windows::Win32::Graphics::Dwm::{
                     DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
                 };
-                // Skip cloaked windows: virtual desktops, shell-managed hidden windows
+                // Skip cloaked windows (other virtual desktops, shell-hidden windows).
                 let mut cloaked: u32 = 0;
                 let _ = DwmGetWindowAttribute(
                     hwnd,
@@ -363,8 +325,7 @@ pub fn list_windows() -> Vec<WinInfo> {
                 if cloaked != 0 {
                     return TRUE;
                 }
-                // Prefer DWM frame bounds — strips the invisible shadow margin that
-                // GetWindowRect includes, giving accurate visual coordinates.
+                // DWM frame bounds exclude the invisible shadow margin.
                 let mut frame = rect;
                 let _ = DwmGetWindowAttribute(
                     hwnd,
@@ -403,20 +364,19 @@ pub fn list_windows() -> Vec<WinInfo> {
     Vec::new()
 }
 
-/// Cross-platform window enumeration via `xcap::Window` (macOS, Linux/X11+XWayland).
-/// Returns an empty list on native Wayland sessions, where per-window introspection
-/// isn't available — callers should fall back to monitor-level capture there.
+/// Window enumeration via `xcap::Window`. Empty on native Wayland, where callers should fall back
+/// to monitor capture.
 #[cfg(not(windows))]
 fn list_windows_xcap() -> Vec<WinInfo> {
-    /// Returns true for system/desktop windows that should never appear in the picker.
+    /// System and desktop windows that never appear in the picker.
     fn is_system_window(title: &str, app: &str) -> bool {
-        // Desktop icon overlays (GNOME, Nemo, KDE Plasma, etc.)
+        // Desktop icon layers.
         let title_lc = title.to_lowercase();
         let app_lc   = app.to_lowercase();
         if title_lc.starts_with("desktop icons") {
             return true;
         }
-        // Taskbars / panels / docks
+        // Taskbars, panels, docks.
         if app_lc.contains("panel")
             || app_lc.contains("plank")
             || app_lc.contains("xfce4-panel")
@@ -427,8 +387,7 @@ fn list_windows_xcap() -> Vec<WinInfo> {
         {
             return true;
         }
-        // macOS system chrome that shows up in the window list but isn't a
-        // real pickable window.
+        // macOS system chrome that isn't a real window.
         if app_lc == "dock"
             || app_lc == "window server"
             || app_lc == "control center"
@@ -465,8 +424,7 @@ fn list_windows_xcap() -> Vec<WinInfo> {
                 height -= top + bottom;
             }
             let app_name = w.app_name().unwrap_or_default();
-            // Many macOS apps never set a CGWindowName, so fall back to the
-            // app name rather than dropping the window entirely.
+            // Many macOS apps have no window name; fall back to the app name.
             let title = w.title().ok().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| app_name.clone());
             if title.is_empty() && app_name.is_empty() {
                 return None;

@@ -59,9 +59,8 @@ impl FrameMailbox {
         self.cond.notify_one();
     }
 
-    /// Like `pop`, but gives up after `timeout` — lets writer loops notice
-    /// the source going quiet (e.g. a minimized window) so they can
-    /// synthesize placeholder frames and keep timeline/audio in sync.
+    /// Like `pop`, but gives up after `timeout`, so writer loops notice a quiet source (e.g. minimized)
+    /// and write placeholder frames to keep video and audio in sync.
     pub fn pop_timeout(&self, timeout: Duration) -> PopResult {
         let deadline = std::time::Instant::now() + timeout;
         let mut slot = self.slot.lock().unwrap();
@@ -121,9 +120,8 @@ impl GraphicsCaptureApiHandler for FrameSource {
     ) -> Result<(), Self::Error> {
         let full_w = frame.width();
         let full_h = frame.height();
-        // `Window::title_bar_height()` double-applies DPI scaling on a
-        // per-monitor-aware caller, which can wrap negative into a huge
-        // `u32` — skip a crop that would eat half the frame or more.
+        // `Window::title_bar_height()` double-applies DPI scaling for a per-monitor-aware caller and can
+        // wrap to a huge `u32`, so skip a crop of half the frame or more.
         let crop = self.crop.filter(|&(_, cy, _, _)| cy < full_h / 2);
 
         if let Some(target) = self.mailbox.target().filter(|_| !self.gpu_failed) {
@@ -193,8 +191,8 @@ impl FrameSource {
 
 pub type CaptureHandle = windows_capture::capture::CaptureControl<FrameSource, BoxError>;
 
-/// `WithoutBorder` only when granted — otherwise it fails the capture session
-/// on a packaged build; `Default` always starts (see `borderless_capture_granted`).
+/// `WithoutBorder` only when granted, otherwise it fails the session on a packaged build.
+/// `Default` always starts (see `borderless_capture_granted`).
 fn border_settings() -> DrawBorderSettings {
     if crate::win_util::borderless_capture_granted() {
         DrawBorderSettings::WithoutBorder
@@ -203,9 +201,8 @@ fn border_settings() -> DrawBorderSettings {
     }
 }
 
-/// Starts capturing `hwnd` on a dedicated thread. `fps` caps the update rate
-/// WGC will deliver frames at (it never delivers faster than the window
-/// actually redraws, so this is a ceiling, not a guarantee).
+/// Starts capturing `hwnd` on a dedicated thread. `fps` caps the frame rate; it is a ceiling,
+/// since frames never arrive faster than the window redraws.
 pub fn start_window_capture(
     hwnd: u32,
     fps: u32,
@@ -264,9 +261,8 @@ pub fn start_monitor_capture(
     FrameSource::start_free_threaded(settings).map_err(|e| e.to_string())
 }
 
-/// Finds the 1-based monitor index and physical-pixel origin of the display
-/// containing point `(x, y)`, by querying `GetMonitorInfoW` on each entry's
-/// own `HMONITOR` since enumeration order isn't guaranteed to match `capture::list_monitors()`.
+/// 1-based monitor index and physical-pixel origin of the display containing `(x, y)`. Matches by
+/// `HMONITOR` because enumeration order may differ from `capture::list_monitors()`.
 pub fn monitor_index_and_origin_at(x: i32, y: i32) -> Result<(usize, i32, i32), String> {
     use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, HMONITOR, MONITORINFO};
 

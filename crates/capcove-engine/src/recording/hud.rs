@@ -1,5 +1,4 @@
-//! On-screen status badges for recording, replay buffer, and an active
-//! microphone track. Purely informational and click-through.
+//! Click-through status badges for recording, replay buffer and an active microphone.
 //! Drawn by `crate::hud_native`.
 
 use std::sync::{Arc, Mutex};
@@ -10,15 +9,11 @@ use super::replay_buffer::ReplayBufferManager;
 use super::{RecordTarget, RecordingManager, RecordingSession};
 use crate::config::ReplayBufferTarget;
 
-/// Each badge is a fixed-size circle; the window is sized to fit however
-/// many badges are visible, laid out side by side with `GAP` — see
-/// `compute_size`.
+/// Badge diameter; badges sit side by side with `GAP` between them.
 const BADGE: f64 = 28.0;
 const GAP: f64 = 6.0;
 
-/// Which capture pipelines (recording, replay buffer) are actually running
-/// right now — not gated by the user's per-badge on/off settings, unlike
-/// `Badges` below.
+/// Which pipelines are running, regardless of the per-badge settings.
 #[derive(Default, Clone, Copy)]
 struct RawState {
     recording: bool,
@@ -27,9 +22,8 @@ struct RawState {
 
 static RAW: Mutex<RawState> = Mutex::new(RawState { recording: false, buffer: false });
 
-/// The actually-visible state sent to the frontend: `RawState` filtered
-/// through the user's enabled/disabled settings, plus each badge's icon.
-/// Cached so `get_hud_badges` answers with the window's last-shown state.
+/// Visible state: `RawState` filtered by the badge settings, plus each badge's icon.
+/// Cached so `get_hud_badges` returns the last-shown state.
 #[derive(Default, Clone, serde::Serialize)]
 pub struct Badges {
     pub(crate) recording: bool,
@@ -48,23 +42,18 @@ impl Badges {
 
 static VISIBLE: Mutex<Option<Badges>> = Mutex::new(None);
 
-/// Returns the current badge state — called by the HUD frontend on load to
-/// paint its initial state directly, sidestepping the race where an emitted
-/// event fires before the page's listener is registered.
+/// Current badge state, for painting the initial state without waiting for an event.
 pub fn get_hud_badges() -> Badges {
     VISIBLE.lock().unwrap().clone().unwrap_or_default()
 }
 
-/// Whether a microphone track is part of the recording/buffer audio
-/// configuration — checks configured sources, not that the device is open.
+/// Whether a microphone source is configured (not whether the device is open).
 fn mic_configured(app: &AppHandle) -> bool {
     let audio = app.state::<Arc<ConfigStore>>().get().video.audio;
     !audio.mic_muted && audio.sources.iter().any(|s| matches!(s, AudioSource::Microphone { .. }))
 }
 
-/// Picks the monitor to anchor the HUD to: prefers the active recording's
-/// target (if any), then the active replay buffer's, then the primary
-/// monitor as a last resort.
+/// Monitor for the HUD: the active recording's target, then the replay buffer's, then the primary.
 fn anchor_monitor(app: &AppHandle) -> Option<Monitor> {
     if let Some(session) = app.state::<Arc<RecordingManager>>().current_session() {
         if let Some(m) = target_monitor(app, &session.target) {
@@ -85,9 +74,8 @@ fn anchor_monitor(app: &AppHandle) -> Option<Monitor> {
     app.primary_monitor().ok().flatten()
 }
 
-/// Picks the monitor for a specific recording target: for `Window`/`Area`,
-/// the monitor under the region's top-left corner; otherwise the primary
-/// monitor. Must run on the main thread — monitor lookups are unreliable off it.
+/// Monitor under a `Window`/`Area` target's top-left corner, otherwise the primary.
+/// Must run on the main thread; monitor lookups are unreliable off it.
 fn target_monitor(app: &AppHandle, target: &RecordTarget) -> Option<Monitor> {
     let point = match target {
         RecordTarget::Window { hwnd, .. } => crate::capture::window_frame_rect(*hwnd).map(|(x, y, _, _)| (x, y)),
@@ -99,14 +87,13 @@ fn target_monitor(app: &AppHandle, target: &RecordTarget) -> Option<Monitor> {
         .or_else(|| app.primary_monitor().ok().flatten())
 }
 
-/// Total window size for `count` visible badges, laid out side by side.
+/// Window size for `count` badges side by side.
 fn compute_size(count: usize) -> (f64, f64) {
     let w = (count as f64) * BADGE + (count.saturating_sub(1).max(0) as f64) * GAP;
     (w.max(BADGE), BADGE)
 }
 
-/// Recomputes `Badges` from `RAW` + the current `hud_badges` settings and
-/// applies it. Hides once nothing is visible; shows it on the way back up.
+/// Recomputes `Badges` from `RAW` and the settings and applies it, hiding when nothing is visible.
 fn refresh(app: &AppHandle) {
     let app2 = app.clone();
     let _ = app.run_on_main_thread(move || {
@@ -157,15 +144,12 @@ pub fn set_buffer(app: &AppHandle, running: bool) {
     refresh(app);
 }
 
-/// Re-applies `hud_corner`/`hud_badges` to an already-visible HUD, or
-/// shows/hides it if enabled state changed — a no-op if nothing should be
-/// visible.
+/// Re-applies `hud_corner`/`hud_badges`, showing or hiding the HUD if that changed.
 pub fn reanchor(app: &AppHandle) {
     refresh(app);
 }
 
-/// Re-applies the capture-hidden preference to the HUD window if it's
-/// currently on screen — see `wheel::apply_capture_hidden` for why.
+/// Re-applies the capture-hidden preference to the HUD window if it's on screen.
 pub fn apply_capture_hidden(app: &AppHandle, hidden: bool) {
     crate::hud_native::apply_capture_hidden(app, hidden);
 }

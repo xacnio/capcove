@@ -17,9 +17,7 @@ pub async fn start_window_recording(
     recording::start_window_recording(&app, hwnd, title, app_name).await
 }
 
-// `recording::stop_recording` blocks on native-thread joins (capture thread,
-// ffmpeg writer flush), which would freeze the IPC dispatch thread if run
-// inline; `spawn_blocking` moves it onto a dedicated thread instead.
+// Blocks on capture and writer thread joins, so it runs in `spawn_blocking`.
 pub async fn stop_recording(app: AppHandle) -> Result<PathBuf, String> {
     crate::host::async_runtime::spawn_blocking(move || recording::stop_recording(&app))
         .await
@@ -36,21 +34,18 @@ pub fn get_recording_status(app: AppHandle) -> Option<RecordingSession> {
     app.state::<Arc<RecordingManager>>().current_session()
 }
 
-/// Pull side of `recording::check_crash_recovery`'s result, in case the
-/// startup check already fired before the window was done mounting and
-/// listening for it. `None` once fetched or if nothing needed recovering.
+/// Result of `recording::check_crash_recovery`, for a UI that missed the startup event.
+/// `None` once fetched or if nothing needed recovering.
 pub fn get_crash_recovery_result(app: AppHandle) -> Option<serde_json::Value> {
     app.state::<Arc<recording::CrashRecoveryState>>().take()
 }
 
-/// Pull side of `replay_buffer::stage_replay_buffer_crash_recovery` — same
-/// startup-mount race as `get_crash_recovery_result`.
+/// Result of `replay_buffer::stage_replay_buffer_crash_recovery`; same startup race.
 pub fn get_replay_crash_recovery_result(app: AppHandle) -> Option<serde_json::Value> {
     app.state::<Arc<ReplayCrashRecoveryState>>().take()
 }
 
-// `replay_buffer::recover_replay_buffer_crash` blocks on an ffmpeg
-// subprocess — same inline-on-IPC-thread freeze risk as `save_replay` above.
+// Blocks on an ffmpeg subprocess, so it runs in `spawn_blocking`.
 pub async fn recover_replay_buffer_crash(app: AppHandle) -> Result<PathBuf, String> {
     replay_buffer::recover_replay_buffer_crash(&app).await
 }
@@ -59,14 +54,12 @@ pub fn discard_replay_buffer_crash(app: AppHandle) -> Result<(), String> {
     replay_buffer::discard_replay_buffer_crash(&app)
 }
 
-/// Pull side of `replay_buffer::stop_replay_buffer_for_pending_save` — same
-/// startup-mount race as `get_replay_crash_recovery_result`.
+/// Result of `replay_buffer::stop_replay_buffer_for_pending_save`; same startup race.
 pub fn get_pending_clip_result(app: AppHandle) -> Option<serde_json::Value> {
     app.state::<Arc<PendingClipState>>().take()
 }
 
-// `replay_buffer::confirm_pending_clip` blocks on an ffmpeg subprocess —
-// same inline-on-IPC-thread freeze risk as `save_replay`/crash recovery.
+// Blocks on an ffmpeg subprocess, so it runs in `spawn_blocking`.
 pub async fn confirm_pending_clip(app: AppHandle) -> Result<PathBuf, String> {
     replay_buffer::confirm_pending_clip(&app).await
 }
@@ -75,8 +68,7 @@ pub fn discard_pending_clip(app: AppHandle) -> Result<(), String> {
     replay_buffer::discard_pending_clip(&app)
 }
 
-/// Pauses/resumes the active recording: video frames are skipped and audio
-/// bytes dropped in lockstep, so the output simply has no gap.
+/// Pauses/resumes the active recording; video and audio skip in lockstep so the output has no gap.
 pub fn pause_recording(app: AppHandle, paused: bool) -> Result<(), String> {
     if app.state::<Arc<RecordingManager>>().set_paused(paused) {
         Ok(())
@@ -89,13 +81,12 @@ pub fn get_recording_paused(app: AppHandle) -> bool {
     app.state::<Arc<RecordingManager>>().is_paused()
 }
 
-/// Turns the local file on/off independently of any live stream (see the
-/// wheel's matching wedge in `wheel::wheel_action`). Returns the new state.
+/// Turns the local file on/off independently of the live stream. Returns the new state.
 pub async fn toggle_local_recording(app: AppHandle) -> Result<bool, String> {
     recording::toggle_local_recording(&app).await
 }
 
-/// Turns the YouTube live feed on/off independently of the local file.
+/// Turns the live feed on/off independently of the local file.
 pub async fn toggle_live_streaming(app: AppHandle) -> Result<bool, String> {
     recording::toggle_live_streaming(&app).await
 }
@@ -104,8 +95,7 @@ pub async fn list_available_encoders(app: AppHandle) -> Vec<EncoderInfo> {
     list_encoders(&app).await
 }
 
-/// What "Auto" concretely resolves to on this machine right now (cached per
-/// app run) — the settings UI shows it next to the Auto option.
+/// What "Auto" resolves to on this machine (cached per run), shown next to the Auto option.
 pub async fn resolve_auto_encoder(app: AppHandle) -> crate::config::EncoderChoice {
     recording::resolve_encoder(&app, &crate::config::EncoderChoice::Auto).await
 }
@@ -130,25 +120,18 @@ pub async fn list_audio_devices() -> Result<AudioDeviceLists, String> {
 #[derive(serde::Serialize)]
 pub struct AudioAppEntry {
     pub exe: String,
-    /// Display name — the games catalog's title when the exe is a known
-    /// game, the exe stem otherwise.
+    /// The catalog title for a known game, the exe stem otherwise.
     pub name: String,
-    /// `data:image/png;base64,...` icon extracted from the process's own
-    /// executable, when available, shown next to the row instead of bare text.
+    /// `data:image/png;base64,...` icon extracted from the process's executable.
     pub icon: Option<String>,
 }
 
-/// Per-exe icon memo for the audio-apps list — extraction reads the PE's
-/// icon resource off disk, no need to redo it on every settings refresh.
+/// Per-exe icon memo; extraction reads the icon resource from disk.
 fn cached_exe_icon(exe_lower: &str, exe_path: Option<&str>) -> Option<String> {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
-    // Capped so a long session that sees many distinct executables producing
-    // audio (each icon can be tens of KB as a base64 PNG) doesn't grow this
-    // forever — clearing occasionally just costs one extra icon extraction
-    // next time that exe reappears, which is cheap and rare compared to the
-    // common case this memo exists for (the same handful of apps refreshed
-    // repeatedly as the settings page polls).
+    // Capped so a long session with many audio apps doesn't grow it forever; clearing only costs
+    // a re-extraction.
     const MAX_ENTRIES: usize = 500;
     static CACHE: OnceLock<Mutex<HashMap<String, Option<String>>>> = OnceLock::new();
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
@@ -167,9 +150,8 @@ fn cached_exe_icon(exe_lower: &str, exe_path: Option<&str>) -> Option<String> {
     icon
 }
 
-/// Best-effort Discord install lookup (stable, then PTB/Canary):
-/// `%LOCALAPPDATA%\Discord<flavor>\app-*\Discord<flavor>.exe`. Newest
-/// `app-*` folder wins — that's the currently-installed version.
+/// Best-effort lookup of the installed voice chat client (stable, then PTB/Canary); the newest
+/// `app-*` folder is the installed version.
 fn installed_discord() -> Option<(String, String)> {
     let local = std::env::var_os("LOCALAPPDATA")?;
     for flavor in ["Discord", "DiscordPTB", "DiscordCanary"] {
@@ -191,23 +173,18 @@ fn installed_discord() -> Option<(String, String)> {
     None
 }
 
-/// Apps that currently have an audio session (candidates for per-app
-/// recording tracks), plus Discord pinned whenever it's installed even if
-/// idle-silent, since capturing voice chat is the most common per-app track.
+/// Apps with an active audio session (per-app track candidates), plus the voice chat client
+/// whenever it's installed, even if silent.
 pub async fn list_audio_apps(app: AppHandle) -> Result<Vec<AudioAppEntry>, String> {
     let games = app.state::<Arc<crate::games_db::GamesDb>>().inner().clone();
     crate::host::async_runtime::spawn_blocking(move || {
         let apps = crate::recording::audio_capture::list_audio_apps()?;
-        // The currently-detected game is hidden: its audio is what the main
-        // system/game capture already records, so listing it invites
-        // accidentally double-tracking it.
+        // Hide the detected game: the main capture already records it, so listing it invites double tracks.
         let current_game = games.current_game().map(|g| g.to_lowercase());
         let mut out: Vec<AudioAppEntry> = apps
             .into_iter()
             .filter_map(|a| {
-                // Display-name lookup only (no full path at hand) — a
-                // generic stem staying unresolved here just shows the exe
-                // name, which is fine for an audio-track label.
+                // Name lookup only; an unresolved stem just shows the exe name.
                 let name = games.lookup(&a.exe, None).map(|e| e.name).unwrap_or_else(|| a.exe.clone());
                 if current_game.as_deref() == Some(name.to_lowercase().as_str()) {
                     return None;
@@ -239,9 +216,7 @@ pub async fn stop_replay_buffer(app: AppHandle) -> Result<(), String> {
         .map_err(|e| e.to_string())?
 }
 
-// `replay_buffer::save_replay` blocks on a native thread join plus a
-// `block_on` of the ffmpeg concat subprocess — same inline-on-IPC-thread
-// freeze risk as `stop_recording` above.
+// Blocks on a thread join and the ffmpeg concat, so it runs in `spawn_blocking`.
 pub async fn save_replay(app: AppHandle) -> Result<PathBuf, String> {
     crate::host::async_runtime::spawn_blocking(move || replay_buffer::save_replay(&app))
         .await

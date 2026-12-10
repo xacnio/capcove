@@ -1,8 +1,5 @@
-//! Native (no WebView2) rendering backend for the recording HUD badges —
-//! see `recording::hud`'s `USE_NATIVE` switch. State/settings/monitor logic
-//! stays in `recording::hud`; this module only owns the layered window and
-//! drawing it. Icons mirror `src/lib/hudIcons.js`'s SVG markup, rasterized
-//! via `resvg` and cached.
+//! Layered-window backend for the HUD badges. State, settings and monitor logic stay in
+//! `recording::hud`; icons are SVG rasterized with `resvg` and cached.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -30,8 +27,7 @@ const BADGE: i32 = 28;
 const GAP: i32 = 6;
 const ICON_PX: u32 = 15;
 
-/// Exact copy of `src/lib/hudIcons.js`'s `HUD_ICONS` — inner SVG markup,
-/// `viewBox="0 0 24 24"`, fills only.
+/// Badge icons as inner SVG markup, `viewBox="0 0 24 24"`, fills only.
 const ICONS: &[(&str, &str)] = &[
     ("dot", r#"<circle cx="12" cy="12" r="7"/>"#),
     ("camera", r#"<path d="M17 10.5V7c0-.55-.45-1-1-1H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.55 0 1-.45 1-1v-3.5l4 4v-11l-4 4z"/>"#),
@@ -60,9 +56,7 @@ const ICONS: &[(&str, &str)] = &[
     ("swords", r#"<path d="M3 3l7 7-1.5 1.5-7-7zM21 3l-7 7 1.5 1.5 7-7zM10 14l-6 6 1.5 1.5 6-6zm4 0l6 6-1.5 1.5-6-6z"/>"#),
 ];
 
-/// Rasterized once per icon key and cached — an SVG parse+render per badge
-/// per frame would be wasteful when nothing about a badge's icon changes
-/// between renders.
+/// Rasterized once per icon key.
 static ICON_CACHE: Mutex<Option<HashMap<String, image::RgbaImage>>> = Mutex::new(None);
 
 fn icon_bitmap(key: &str) -> Option<image::RgbaImage> {
@@ -79,10 +73,8 @@ fn icon_bitmap(key: &str) -> Option<image::RgbaImage> {
     let opt = resvg::usvg::Options::default();
     let tree = resvg::usvg::Tree::from_str(&svg, &opt).ok()?;
     let mut pixmap = resvg::tiny_skia::Pixmap::new(ICON_PX, ICON_PX)?;
-    // Every icon in `ICONS` shares the same `viewBox="0 0 24 24"` — scaling
-    // against that fixed, known size instead of `tree.size()` (which depends
-    // on how usvg resolves the *absence* of explicit width/height attributes)
-    // avoids a size mismatch silently mis-scaling every icon.
+    // Scale against the shared 24x24 viewBox, not `tree.size()`, which varies with how usvg
+    // handles missing width/height attributes.
     let scale = ICON_PX as f32 / 24.0;
     resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
     let img = image::RgbaImage::from_raw(ICON_PX, ICON_PX, pixmap.data().to_vec())?;
@@ -95,7 +87,7 @@ struct WinState {
 }
 
 static STATE: Mutex<Option<WinState>> = Mutex::new(None);
-// Reused across `render()` calls instead of a fresh `Vec` every call.
+// Reused across `render()` calls.
 static PIXEL_BUF: Mutex<Vec<u8>> = Mutex::new(Vec::new());
 
 fn hwnd_of(state: &WinState) -> HWND {
@@ -148,9 +140,7 @@ pub fn apply_capture_hidden(_app: &AppHandle, hidden: bool) {
     }
 }
 
-/// Shrinks the window to nothing — mirrors the webview backend closing its
-/// window when no badge is visible, without actually tearing down the
-/// layered window (cheap enough to just leave parked at 1x1).
+/// Parks the window at 1x1 instead of destroying it when no badge is visible.
 pub fn hide(_app: &AppHandle) {
     if let Some(state) = STATE.lock().unwrap().as_ref() {
         let hwnd = hwnd_of(state);
@@ -160,10 +150,8 @@ pub fn hide(_app: &AppHandle) {
     }
 }
 
-/// Computes the exact physical-pixel position for `corner`, flush against
-/// the monitor's full physical bounds (not the work area — the HUD sits on
-/// top of the taskbar). Mirrors `hud::corner_physical_position` but takes
-/// the window size directly instead of querying a live `WebviewWindow`.
+/// Physical-pixel position for `corner`, against the full monitor bounds (not the work area),
+/// so the HUD sits over the taskbar.
 fn corner_position(monitor: &Monitor, corner: HudCorner, win_w: i32, win_h: i32) -> (i32, i32) {
     const MARGIN_PX: i32 = 6;
     let mpos = monitor.position();
@@ -182,7 +170,7 @@ pub fn render(app: &AppHandle, badges: &Badges, monitor: &Monitor, corner: HudCo
     let Some(hwnd) = ensure_window(app) else { return };
     let (win_x, win_y) = corner_position(monitor, corner, win_w, win_h);
 
-    // Reused across calls instead of a fresh allocation each time.
+    // Reused across calls.
     let mut pixels_buf = PIXEL_BUF.lock().unwrap();
     let pixel_len = (win_w * win_h * 4) as usize;
     if pixels_buf.len() < pixel_len {
@@ -206,7 +194,7 @@ pub fn render(app: &AppHandle, badges: &Badges, monitor: &Monitor, corner: HudCo
         x += BADGE + GAP;
     }
 
-    // Premultiply RGB by alpha — required for `ULW_ALPHA` compositing.
+    // `ULW_ALPHA` needs premultiplied RGB.
     for px in pixels.chunks_exact_mut(4) {
         let a = px[3] as u32;
         px[0] = ((px[0] as u32 * a) / 255) as u8;
@@ -253,7 +241,7 @@ pub fn render(app: &AppHandle, badges: &Badges, monitor: &Monitor, corner: HudCo
     }
 }
 
-/// One badge: a `rgba(0,0,0,0.7)` circle, its icon centered in white.
+/// One badge: a `rgba(0,0,0,0.7)` circle with its icon centered in white.
 fn draw_badge(pixels: &mut [u8], win_w: i32, win_h: i32, x_off: i32, icon_key: &str) {
     let cx = x_off + BADGE / 2;
     let cy = BADGE / 2;

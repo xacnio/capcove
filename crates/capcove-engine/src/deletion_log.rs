@@ -1,6 +1,5 @@
-//! A small persisted record of files `enforce_storage_limit` has auto-deleted —
-//! surfaced in Settings -> Storage so the storage-limit/auto-delete behavior
-//! (otherwise silent besides a log line) is actually verifiable from the UI.
+//! Persisted record of files auto-deleted by `enforce_storage_limit`, listed in
+//! Settings > Storage so the cleanup is visible.
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -21,8 +20,7 @@ pub struct DeletionLogEntry {
     pub deleted_at: i64,
 }
 
-/// Newest-first; capped so a machine that's been auto-cleaning for years
-/// doesn't grow this file forever.
+/// Newest first, capped so the file stays bounded.
 const MAX_ENTRIES: usize = 200;
 
 pub struct DeletionLogStore {

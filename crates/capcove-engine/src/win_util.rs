@@ -1,5 +1,4 @@
-/// Makes an overlay window pop rather than animate in: disables DWM open/
-/// close transition animations.
+/// Disables DWM open/close transition animations so an overlay appears instantly.
 #[cfg(windows)]
 pub fn make_overlay_ghost(hwnd_u32: u32) {
     use windows::Win32::Foundation::HWND;
@@ -20,9 +19,8 @@ pub fn make_overlay_ghost(hwnd_u32: u32) {
 #[cfg(not(windows))]
 pub fn make_overlay_ghost(_hwnd_u32: u32) {}
 
-/// Sets (or clears) `WDA_EXCLUDEFROMCAPTURE` (Win10 2004+) on an overlay
-/// window, so no other capture/streaming software can see it either.
-/// User-toggleable (`Settings::hide_overlays_from_capture`, default on).
+/// Sets or clears `WDA_EXCLUDEFROMCAPTURE` (Win10 2004+) on an overlay window, hiding it
+/// from other capture software. Controlled by `Settings::hide_overlays_from_capture`.
 #[cfg(windows)]
 pub fn set_capture_hidden(hwnd_u32: u32, hidden: bool) {
     use windows::Win32::Foundation::HWND;
@@ -38,9 +36,7 @@ pub fn set_capture_hidden(hwnd_u32: u32, hidden: bool) {
 #[cfg(not(windows))]
 pub fn set_capture_hidden(_hwnd_u32: u32, _hidden: bool) {}
 
-/// Restores (if minimized) and brings a window to the foreground — used
-/// when the recorder's Window-mode picker hands back a target, so the
-/// picked window is what the user actually sees while recording.
+/// Restores and focuses a window, used when the Window-mode picker returns a target.
 #[cfg(windows)]
 pub fn bring_window_to_foreground(hwnd_u32: u32) {
     use windows::Win32::Foundation::HWND;
@@ -58,8 +54,8 @@ pub fn bring_window_to_foreground(hwnd_u32: u32) {
 #[cfg(not(windows))]
 pub fn bring_window_to_foreground(_hwnd_u32: u32) {}
 
-/// Waits up to `timeout_ms` for a process to exit on its own; force-kills it
-/// if it hasn't. Safety net for ffmpeg's graceful stdin-close stop.
+/// Waits up to `timeout_ms` for a process to exit, then force-kills it. Safety net for
+/// ffmpeg's graceful stdin-close stop.
 #[cfg(windows)]
 pub fn wait_or_kill_process(pid: u32, timeout_ms: u32) {
     use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
@@ -79,7 +75,7 @@ pub fn wait_or_kill_process(pid: u32, timeout_ms: u32) {
 #[cfg(not(windows))]
 pub fn wait_or_kill_process(_pid: u32, _timeout_ms: u32) {}
 
-// 2 = unresolved (default until a check/request completes at least once).
+// 2 = unresolved, until a check or request completes once.
 #[cfg(windows)]
 static BORDERLESS_GRANTED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(2);
 
@@ -88,11 +84,9 @@ fn set_borderless_granted(granted: bool) {
     BORDERLESS_GRANTED.store(granted as u8, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// Whether the OS has granted borderless capture. Non-blocking: capture
-/// callers gate their `DrawBorderSettings` on this, so it must never block.
-/// Until a status check has resolved it at least once, unpackaged builds
-/// report `true` (they can always drop the border) and packaged builds
-/// report `false` (record bordered rather than risk a failed/hung start).
+/// Whether borderless capture is granted. Must never block, since capture setup gates
+/// on it. Until resolved, unpackaged builds report `true` and packaged builds `false`
+/// (record bordered rather than risk a failed start).
 #[cfg(windows)]
 pub fn borderless_capture_granted() -> bool {
     match BORDERLESS_GRANTED.load(std::sync::atomic::Ordering::Relaxed) {
@@ -107,39 +101,34 @@ pub fn borderless_capture_granted() -> bool {
     true
 }
 
-/// Current state of an OS consent capability, for the settings-icon warning
-/// and its explainer modal in the frontend.
+/// Current state of an OS consent capability, for the settings warning in the UI.
 #[derive(serde::Serialize, Clone, Copy, PartialEq, Eq, Debug)]
 #[serde(rename_all = "snake_case")]
 pub enum CapabilityStatus {
-    /// Unpackaged build — the capability doesn't apply.
+    /// Unpackaged build; the capability doesn't apply.
     NotApplicable,
-    /// Packaged, never decided yet — requesting access will show the OS prompt.
+    /// Packaged, not decided yet; requesting access shows the OS prompt.
     NeedsPrompt,
     Granted,
-    /// Packaged and previously denied (by the user or by policy) — Windows
-    /// won't show the prompt again; only Settings can change this now.
+    /// Packaged and denied by the user or policy. Windows won't prompt again; only
+    /// Settings can change it.
     Denied,
 }
 
-/// The consent-gated capabilities Capcove tracks, unified under one
-/// "requested permissions" UI in the frontend instead of separate one-off
-/// modals per capability.
+/// Consent-gated capabilities, shown together under one permissions UI.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 #[serde(rename_all = "snake_case")]
 pub enum CapabilityKind {
-    /// `graphicsCaptureWithoutBorder` — suppresses the OS's yellow capture
-    /// border from ending up in recordings/screenshots.
+    /// `graphicsCaptureWithoutBorder`: keeps the yellow capture border out of recordings.
     BorderlessCapture,
-    /// `microphone` — capturing the mic as an audio track.
+    /// `microphone`: capturing the mic as an audio track.
     Microphone,
 }
 
 impl CapabilityKind {
     pub const ALL: [CapabilityKind; 2] = [CapabilityKind::BorderlessCapture, CapabilityKind::Microphone];
 
-    /// The name Windows tracks this capability's consent under — matches the
-    /// manifest's `<rescap:Capability>`/`<DeviceCapability>` `Name` attribute.
+    /// Name Windows tracks consent under; matches the manifest capability `Name`.
     fn capability_name(self) -> &'static str {
         match self {
             Self::BorderlessCapture => "graphicsCaptureWithoutBorder",
@@ -147,8 +136,7 @@ impl CapabilityKind {
         }
     }
 
-    /// Deep link to this capability's page in Windows Settings, for when
-    /// Windows won't show the consent prompt again after a denial.
+    /// Windows Settings page for this capability, for after a denial.
     pub fn settings_uri(self) -> &'static str {
         match self {
             Self::BorderlessCapture => "ms-settings:privacy-graphicscapturewithoutborder",
@@ -157,8 +145,7 @@ impl CapabilityKind {
     }
 }
 
-/// Checks the current OS consent status for `kind` without showing any
-/// prompt. Blocks on a WinRT call, so it must run off the UI thread.
+/// Checks OS consent for `kind` without prompting. Blocks on WinRT; run off the UI thread.
 #[cfg(windows)]
 pub fn capability_status(kind: CapabilityKind) -> CapabilityStatus {
     if !is_packaged() {
@@ -192,17 +179,9 @@ pub fn capability_status(_kind: CapabilityKind) -> CapabilityStatus {
     CapabilityStatus::NotApplicable
 }
 
-/// Actually shows the OS consent prompt for `kind` (only does so if Windows
-/// hasn't recorded a decision yet — otherwise it just returns the cached
-/// status, or in microphone's case briefly opens the device for nothing).
-/// Blocks on a WinRT/WASAPI call, so it must run off the UI thread.
-///
-/// Borderless capture and microphone need genuinely different APIs to
-/// trigger their prompt: `GraphicsCaptureAccess.RequestAccessAsync` works
-/// directly. Microphone consent isn't tied to a request API at all — Windows
-/// shows it the first time an app actually starts a capture stream, so
-/// `audio_capture::request_microphone_consent` just does exactly that,
-/// briefly, and tears it back down.
+/// Shows the OS consent prompt for `kind` if Windows hasn't recorded a decision yet.
+/// Blocks on WinRT/WASAPI; run off the UI thread. Microphone consent has no request
+/// API, so it is triggered by briefly opening a capture stream.
 #[cfg(windows)]
 pub fn request_capability(kind: CapabilityKind) -> CapabilityStatus {
     if !is_packaged() {
@@ -225,10 +204,8 @@ pub fn request_capability(_kind: CapabilityKind) -> CapabilityStatus {
     CapabilityStatus::NotApplicable
 }
 
-/// Runs the request on an MTA thread on purpose: a blocking `.get()` on an STA
-/// thread deadlocks, since the async completion needs the STA message pump this
-/// thread isn't pumping — which previously hung the whole capture on packaged
-/// builds.
+/// Runs the request on an MTA thread: a blocking `.get()` on an STA thread deadlocks
+/// because the completion needs a message pump that isn't running.
 #[cfg(windows)]
 fn request_borderless_capture_access() -> CapabilityStatus {
     use windows::Graphics::Capture::{GraphicsCaptureAccess, GraphicsCaptureAccessKind};
@@ -255,8 +232,7 @@ fn request_borderless_capture_access() -> CapabilityStatus {
     }
 }
 
-/// Sets whole-window opacity (0-255) via a layered-window attribute. Needs
-/// `WS_EX_LAYERED` set once before `SetLayeredWindowAttributes` takes effect.
+/// Sets whole-window opacity (0-255). Needs `WS_EX_LAYERED` set first.
 #[cfg(windows)]
 pub fn set_window_opacity(hwnd_u32: u32, alpha: u8) {
     use windows::Win32::Foundation::HWND;
@@ -278,7 +254,7 @@ pub fn set_window_opacity(hwnd_u32: u32, alpha: u8) {
 pub fn set_window_opacity(_hwnd_u32: u32, _alpha: u8) {}
 
 
-/// Returns true if the current process is running with elevated (administrator) privileges.
+/// True if the process runs elevated.
 #[cfg(windows)]
 pub fn is_elevated() -> bool {
     use windows::Win32::Foundation::{CloseHandle, HANDLE};
@@ -311,7 +287,7 @@ pub fn is_elevated() -> bool {
     false
 }
 
-/// Re-launches the current executable with UAC elevation ("runas") then exits this process.
+/// Relaunches the current exe with UAC elevation ("runas"), then exits.
 #[cfg(windows)]
 pub fn restart_as_admin() {
     use windows::Win32::UI::Shell::ShellExecuteW;
@@ -335,8 +311,8 @@ pub fn restart_as_admin() {
 #[cfg(not(windows))]
 pub fn restart_as_admin() {}
 
-/// Creates a Windows Task Scheduler logon task that launches the app with highest privileges.
-/// Requires the caller to already be running elevated.
+/// Creates a logon task that launches the app with highest privileges.
+/// The caller must already be elevated.
 #[cfg(windows)]
 pub fn create_admin_autostart() -> Result<(), String> {
     use std::os::windows::process::CommandExt;
@@ -372,7 +348,7 @@ pub fn create_admin_autostart() -> Result<(), String> {
     Ok(())
 }
 
-/// Removes the Capcove Task Scheduler logon task if it exists.
+/// Removes the app's logon task if it exists.
 #[cfg(windows)]
 pub fn remove_admin_autostart() {
     use std::os::windows::process::CommandExt;
@@ -386,9 +362,8 @@ pub fn remove_admin_autostart() {
 #[cfg(not(windows))]
 pub fn remove_admin_autostart() {}
 
-/// Returns true if the process is running from an installed MSIX/AppX package
-/// (e.g. Microsoft Store). Such installs already get a Start Menu entry from
-/// their manifest and are updated by the Store, not by our own logic.
+/// True when running from an installed MSIX/AppX package. Such installs get their
+/// Start Menu entry from the manifest and are updated by the Store.
 #[cfg(windows)]
 pub fn is_packaged() -> bool {
     extern "system" {
@@ -406,10 +381,9 @@ pub fn is_packaged() -> bool {
     false
 }
 
-/// Package family name (e.g. `Alperenetin.Capcove_w4kcn2812j35r`) when running
-/// from an MSIX/AppX package, else `None`. Used to locate the package's real
-/// writable folders, whose paths differ from the plain `%LOCALAPPDATA%` ones a
-/// packaged process's file writes get redirected into.
+/// Package family name (e.g. `Publisher.App_xxxxxxxxxxxxx`) when packaged, else `None`.
+/// Used to find the package's real writable folders, which differ from the redirected
+/// `%LOCALAPPDATA%` paths.
 #[cfg(windows)]
 pub fn package_family_name() -> Option<String> {
     extern "system" {
@@ -418,7 +392,7 @@ pub fn package_family_name() -> Option<String> {
     const ERROR_INSUFFICIENT_BUFFER: u32 = 122;
 
     let mut length: u32 = 0;
-    // First call reports the required buffer length (including the null).
+    // First call reports the required buffer length, including the null.
     if unsafe { GetCurrentPackageFamilyName(&mut length, std::ptr::null_mut()) } != ERROR_INSUFFICIENT_BUFFER
         || length == 0
     {
@@ -489,8 +463,8 @@ pub fn register_app_shortcut(run_as_admin: bool) -> Result<(), Box<dyn std::erro
         persist_file.Save(PCWSTR(shortcut_path_u16.as_ptr()), true)?;
     }
 
-    // Set/clear the SLDF_RUNAS_USER (0x2000) bit in the .lnk LinkFlags field at offset 0x14.
-    // This controls "Run as administrator" on the Start Menu shortcut.
+    // SLDF_RUNAS_USER (0x2000) in the .lnk LinkFlags at offset 0x14 controls
+    // "Run as administrator".
     if let Ok(mut data) = std::fs::read(&shortcut_path) {
         if data.len() >= 0x18 {
             let flags = u32::from_le_bytes([data[0x14], data[0x15], data[0x16], data[0x17]]);
@@ -506,7 +480,7 @@ pub fn register_app_shortcut(run_as_admin: bool) -> Result<(), Box<dyn std::erro
 }
 
 /// Creates or updates the Start Menu shortcut with the current exe path and admin flag.
-/// No-op in debug builds or on non-Windows.
+/// No-op in debug builds or off Windows.
 pub fn update_start_menu_shortcut(run_as_admin: bool) {
     let _ = run_as_admin;
     #[cfg(all(windows, not(debug_assertions)))]
@@ -515,13 +489,11 @@ pub fn update_start_menu_shortcut(run_as_admin: bool) {
     }
 }
 
-/// Loopback port used to signal a running instance to open its gallery window.
-/// Picked away from a value an earlier build of this codebase also used.
+/// Loopback port used to ask a running instance to open its gallery window.
 const SINGLE_INSTANCE_PORT: u16 = 58312;
 
-/// Tries to claim a process-wide named mutex. Returns `true` if first/only instance;
-/// otherwise signals the running instance (via [`start_single_instance_listener`])
-/// to open its gallery window and returns `false`.
+/// Claims a process-wide named mutex. Returns `true` for the first instance; otherwise
+/// signals the running instance to open its gallery window and returns `false`.
 #[cfg(windows)]
 pub fn acquire_single_instance() -> bool {
     acquire_single_instance_with(true)
@@ -533,10 +505,9 @@ pub fn acquire_single_instance_with(notify: bool) -> bool {
     use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
     use windows::Win32::System::Threading::CreateMutexW;
 
-    // Reverse-DNS app id, not just "Capcove" — avoids colliding with a
-    // differently-branded build of the same codebase.
+    // Reverse-DNS id, to avoid colliding with other builds of the same codebase.
     let Ok(handle) = (unsafe { CreateMutexW(None, true, windows::core::w!("Local\\dev.xacnio.capcove.SingleInstanceMutex")) }) else {
-        return true; // couldn't create the mutex — don't block startup over it
+        return true; // don't block startup over it
     };
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         if notify {
@@ -544,8 +515,7 @@ pub fn acquire_single_instance_with(notify: bool) -> bool {
         }
         return false;
     }
-    // Never closed — the mutex stays held for the lifetime of this process;
-    // Windows releases it automatically on process exit.
+    // Never closed; Windows releases the mutex on process exit.
     let _ = handle;
     true
 }
@@ -555,8 +525,8 @@ pub fn acquire_single_instance() -> bool {
     true
 }
 
-/// Connects to the running instance's listener to ask it to open its gallery window.
-/// A few short retries cover the brief startup window before the listener binds its socket.
+/// Asks the running instance to open its gallery window. Short retries cover the
+/// moment before its listener binds.
 #[cfg(windows)]
 fn notify_running_instance() {
     use std::net::{SocketAddr, TcpStream};
@@ -571,13 +541,12 @@ fn notify_running_instance() {
     }
 }
 
-/// Starts a background listener that opens the gallery window (creating it if needed)
-/// whenever a second instance signals via [`notify_running_instance`].
+/// Background listener that opens the gallery window when a second instance signals.
 pub fn start_single_instance_listener(app: crate::host::AppHandle) {
     std::thread::spawn(move || {
         use std::net::{Ipv4Addr, TcpListener};
         let Ok(listener) = TcpListener::bind((Ipv4Addr::LOCALHOST, SINGLE_INSTANCE_PORT)) else {
-            return; // port unavailable — best effort only, doesn't affect normal operation
+            return; // port unavailable; best effort only
         };
         for stream in listener.incoming() {
             if stream.is_err() {
@@ -591,9 +560,8 @@ pub fn start_single_instance_listener(app: crate::host::AppHandle) {
     });
 }
 
-/// Explicitly sets this process's AppUserModelID, used for taskbar grouping/jump lists.
-/// Does *not* affect toast notifications — those resolve their displayed name/icon via
-/// [`register_notification_aumid`] instead (see its doc comment for why).
+/// Sets this process's AppUserModelID for taskbar grouping. Toasts use
+/// [`register_notification_aumid`] instead.
 #[cfg(windows)]
 pub fn set_app_user_model_id() {
     use windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
@@ -605,9 +573,8 @@ pub fn set_app_user_model_id() {
 #[cfg(not(windows))]
 pub fn set_app_user_model_id() {}
 
-/// Registers the "dev.xacnio.capcove" AppUserModelID in the registry with a display
-/// name and icon, so Windows toast notifications show "Capcove" instead of the
-/// launching host process. `icon_path` must point to a real `.ico` file on disk.
+/// Registers the app's AppUserModelID with a display name and icon, so toasts show the
+/// app instead of the host process. `icon_path` must be a real `.ico` on disk.
 #[cfg(windows)]
 pub fn register_notification_aumid(icon_path: &std::path::Path) {
     use std::os::windows::process::CommandExt;
@@ -628,8 +595,8 @@ pub fn register_notification_aumid(icon_path: &std::path::Path) {
 #[cfg(not(windows))]
 pub fn register_notification_aumid(_icon_path: &std::path::Path) {}
 
-/// Opts a process out of EcoQoS so Windows keeps it on full-speed cores
-/// while a game has focus. `None` means the current process.
+/// Opts a process out of EcoQoS so it stays on full-speed cores while a game has focus.
+/// `None` means the current process.
 #[cfg(windows)]
 pub fn disable_power_throttling(pid: Option<u32>) {
     use windows::Win32::Foundation::CloseHandle;

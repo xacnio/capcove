@@ -5,8 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use crate::host::{AppHandle, Emitter, Manager, State};
-/// No-op cache stub kept because `sync.rs`/`tray.rs` still call `.clear()`
-/// after operations that used to invalidate a now-removed cache.
+/// No-op cache stub; callers still call `.clear()` after mutations.
 #[derive(Default)]
 pub struct LibraryCache;
 
@@ -14,9 +13,8 @@ impl LibraryCache {
     pub fn clear(&self) {}
 }
 
-/// Extracts a Unix timestamp from a screenshot filename. Recognizes Capcove's
-/// own format plus common macOS/Android/Windows screenshot naming schemes,
-/// falling back to scanning for a date+time pattern anywhere in the name.
+/// Extracts a Unix timestamp from a screenshot filename. Knows the app's own format and
+/// common macOS/Android/Windows schemes, then scans for any date+time pattern.
 pub(crate) fn parse_timestamp_from_filename(name: &str) -> Option<i64> {
     use chrono::NaiveDateTime;
 
@@ -28,32 +26,31 @@ pub(crate) fn parse_timestamp_from_filename(name: &str) -> Option<i64> {
             .map(|dt| dt.and_utc().timestamp())
     };
 
-    // 1. Capcove: "2026-06-11_16-36-58" (ignore milliseconds if present)
+    // 1. App format: "2026-06-11_16-36-58" (milliseconds ignored)
     if stem.len() >= 19 && stem.is_char_boundary(19) {
         if let Some(ts) = try_parse(&stem[..19], "%Y-%m-%d_%H-%M-%S") {
             return Some(ts);
         }
     }
 
-    // 2. macOS " at " format:
-    //    "Screenshot 2026-06-11 at 16.36.58"
-    //    "Screen Shot 2026-06-11 at 01.36.58.564 AM"
+    // 2. macOS " at " format, e.g. "Screenshot 2026-06-11 at 16.36.58"
+    // or "Screen Shot 2026-06-11 at 01.36.58.564 AM"
     if let Some(at_idx) = stem.find(" at ") {
         if stem.is_char_boundary(at_idx) && stem.is_char_boundary(at_idx + 4) {
             let before = stem[..at_idx].trim();
             let rest   = stem[at_idx + 4..].trim();
-            // Date: last 10 characters of before are "YYYY-MM-DD"
+            // Date: last 10 characters before " at " are "YYYY-MM-DD"
             if before.len() >= 10 && before.is_char_boundary(before.len() - 10) {
                 let date_str = &before[before.len() - 10..];
                 let tokens: Vec<&str> = rest.split_whitespace().collect();
                 if let Some(raw_time) = tokens.first() {
-                    // If there's a third dot, trim milliseconds
+                    // A third dot means milliseconds; trim them
                     let time_str = {
                         let third_dot = raw_time.match_indices('.').nth(2).map(|(i, _)| i);
                         if let Some(pos) = third_dot { &raw_time[..pos] } else { raw_time }
                     };
                     let ampm = tokens.get(1).map(|s| s.to_ascii_uppercase());
-                    // If AM/PM present, use 12-hour format
+                    // AM/PM present: 12-hour format
                     if matches!(ampm.as_deref(), Some("AM") | Some("PM")) {
                         let combined = format!("{} {} {}", date_str, time_str, ampm.unwrap());
                         if let Some(ts) = try_parse(&combined, "%Y-%m-%d %I.%M.%S %p") {
@@ -70,7 +67,7 @@ pub(crate) fn parse_timestamp_from_filename(name: &str) -> Option<i64> {
         }
     }
 
-    // 3. Look after underscore (Screenshot_... formats)
+    // 3. After the underscore (Screenshot_... formats)
     if let Some(uidx) = stem.find('_') {
         if stem.is_char_boundary(uidx + 1) {
             let after = &stem[uidx + 1..];
@@ -96,8 +93,7 @@ pub(crate) fn parse_timestamp_from_filename(name: &str) -> Option<i64> {
         }
     }
 
-    // 5. General scan: find "YYYY-MM-DD" anywhere in the filename
-    //    then look for a time separated by space/dash/colon
+    // 5. Find "YYYY-MM-DD" anywhere, then a time separated by space, dash or colon
     let bytes = stem.as_bytes();
     let mut i = 0usize;
     while i + 10 <= bytes.len() {
@@ -138,9 +134,7 @@ pub(crate) fn parse_timestamp_from_filename(name: &str) -> Option<i64> {
     None
 }
 
-// ---------------------------------------------------------------------------
-// Offline Drive operation queue — persists ops that couldn't run without network
-// ---------------------------------------------------------------------------
+// Offline Drive operation queue: ops that could not run without network
 
 #[derive(Serialize, Deserialize, Clone)]
 struct OfflineOp {
@@ -167,7 +161,7 @@ fn save_offline_ops(app: &AppHandle, ops: &[OfflineOp]) {
     }
 }
 
-/// Called on startup and after Drive reconnect — executes any queued offline ops.
+/// Runs queued offline ops; called on startup and after Drive reconnects.
 pub async fn drain_offline_ops(app: &AppHandle) {
     let drive = app.state::<Arc<DriveClient>>();
     if !drive.is_connected() {
@@ -216,8 +210,7 @@ pub async fn upload_items(app: AppHandle, paths: Vec<String>) -> Result<(), Stri
         }
     }
     let path_bufs: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
-    // force=true: this is the gallery's explicit "Upload to Drive" action,
-    // which must work even in Manual sync mode.
+    // force=true: explicit "Upload to Drive" must work in Manual sync mode.
     crate::sync::inspect_and_enqueue_background(app, path_bufs, true);
     Ok(())
 }
@@ -228,16 +221,14 @@ pub struct StorageInfo {
     pub drive_limit: Option<u64>,
     pub drive_usage: u64,
     pub cache_bytes: u64,
-    /// Bytes used by the recordings folder's clips (kind == "clip") and
-    /// full recordings (everything else), respectively.
+    /// Bytes used by clips (kind == "clip") and by full recordings, respectively.
     pub clips_bytes: u64,
     pub recordings_bytes: u64,
-    /// Total/free space of the drive the recordings folder lives on —
-    /// `None` if it couldn't be determined (non-Windows, or the query failed).
+    /// Total/free space of the recordings drive; `None` if it couldn't be determined.
     pub disk_total: Option<u64>,
     pub disk_free: Option<u64>,
-    /// The actual effective recordings path, since `Settings.video.recordings_dir`
-    /// is often empty (meaning "use the default").
+    /// Effective recordings path, since `Settings.video.recordings_dir` is often empty
+    /// (meaning the default).
     pub resolved_dir: String,
 }
 
@@ -246,9 +237,7 @@ fn disk_space(path: &Path) -> Option<(u64, u64)> {
     use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
     use windows::core::HSTRING;
 
-    // GetDiskFreeSpaceExW wants an existing path — walk up to the nearest
-    // ancestor that exists (the recordings dir may not have been created
-    // yet on a fresh install).
+    // GetDiskFreeSpaceExW needs an existing path, and the recordings dir may not exist yet.
     let existing = path.ancestors().find(|p| p.exists())?;
     let wide = HSTRING::from(existing.as_os_str());
     let mut free_to_caller = 0u64;
@@ -271,10 +260,8 @@ fn disk_space(_path: &Path) -> Option<(u64, u64)> {
     None
 }
 
-/// Every disposable cache directory, tagged with a stable id the cleanup UI
-/// selects by. All hold only re-derivable data — video thumbnails/waveforms
-/// (re-extracted via ffmpeg), remuxed "playable" copies, downloaded Drive
-/// thumbnails, and extracted app icons — so any is safe to wipe at any time.
+/// Every disposable cache dir, tagged with a stable id the cleanup UI selects by.
+/// All hold re-derivable data, so any is safe to wipe at any time.
 fn cache_dirs_tagged(app: &AppHandle) -> Vec<(&'static str, PathBuf)> {
     let mut out = Vec::new();
     if let Ok(c) = app.path().app_cache_dir() {
@@ -286,9 +273,7 @@ fn cache_dirs_tagged(app: &AppHandle) -> Vec<(&'static str, PathBuf)> {
     if let Ok(cfg) = app.path().app_config_dir() {
         out.push(("icons", cfg.join("icon_cache")));
     }
-    // Editor audio-preview extractions live under the system temp dir, not
-    // app_cache_dir (see `commands::video_editor`) — re-extracted on demand,
-    // so just as disposable as the rest.
+    // Editor audio previews live under the system temp dir and are re-extracted on demand.
     out.push(("editor_previews", std::env::temp_dir().join("dev.xacnio.capcove").join("editor_preview")));
     out
 }
@@ -297,8 +282,7 @@ fn cache_dirs(app: &AppHandle) -> Vec<PathBuf> {
     cache_dirs_tagged(app).into_iter().map(|(_, p)| p).collect()
 }
 
-/// Recursive — the video-thumbnail/waveform caches mirror the recordings'
-/// own `<Game>/<Folder>/` subdirectory structure, so a flat read undercounts.
+/// Recursive, since caches mirror the recordings' `<Game>/<Folder>/` layout.
 fn dir_size(dir: &Path) -> u64 {
     let Ok(rd) = std::fs::read_dir(dir) else { return 0 };
     rd.flatten()
@@ -309,10 +293,8 @@ fn dir_size(dir: &Path) -> u64 {
         .sum()
 }
 
-/// For a name-keyed cache dir, the source recording's relative name a cache
-/// file belongs to (strip the cache suffix) — or `None` for dirs keyed by
-/// something other than the recording name (Drive thumbs by file id, icons by
-/// app name), which have no per-recording orphan to detect.
+/// For a name-keyed cache dir, the recording a cache file belongs to (cache suffix
+/// stripped). `None` for dirs keyed by something else (Drive file id, app name).
 fn orphan_source_name(cache_id: &str, rel: &str) -> Option<String> {
     match cache_id {
         "video_thumbs" => rel.strip_suffix(".jpg").or_else(|| rel.strip_suffix(".dur")).map(str::to_string),
@@ -322,9 +304,8 @@ fn orphan_source_name(cache_id: &str, rel: &str) -> Option<String> {
     }
 }
 
-/// Cache files left behind by recordings that no longer exist locally (deleted,
-/// moved, or renamed). `skip` names dirs already being fully cleared, so their
-/// orphans aren't counted/removed twice. Returns (bytes, file paths).
+/// Cache files whose recording no longer exists locally. `skip` names dirs already
+/// being fully cleared, so nothing counts twice. Returns (bytes, file paths).
 fn collect_orphans(app: &AppHandle, recordings_dir: &Path, skip: &std::collections::HashSet<&str>) -> (u64, Vec<PathBuf>) {
     let mut bytes = 0u64;
     let mut files = Vec::new();
@@ -369,8 +350,7 @@ pub async fn get_storage_info(
     let mut recordings_bytes = 0u64;
     if let Ok(rd) = std::fs::read_dir(&dir) {
         for entry in rd.flatten() {
-            // Recording folders are handled in the pass below, so their
-            // bytes aren't double-counted here.
+            // Recording folders are handled below, so their bytes aren't counted twice.
             if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
                 continue;
             }
@@ -384,8 +364,7 @@ pub async fn get_storage_info(
             if is_clip { clips_bytes += size } else { recordings_bytes += size };
         }
     }
-    // Recordings under a game and/or recording-folder subdirectory (see
-    // `RecordingFolder`) only show up via `list_video_files`'s recursion.
+    // Recordings in game/folder subdirectories only show up via the recursive listing.
     for (name, path) in crate::video_thumb::list_video_files(&dir) {
         if !name.contains('/') {
             continue; // already counted at the root, above
@@ -418,8 +397,7 @@ pub async fn get_storage_info(
     })
 }
 
-/// Wipes the disposable thumbnail/icon caches and returns the number of bytes freed.
-/// Everything removed here is re-downloaded or re-extracted on demand.
+/// Wipes the disposable thumbnail/icon caches and returns the bytes freed.
 pub fn clear_app_cache(app: AppHandle) -> Result<u64, String> {
     let mut freed = 0u64;
     for dir in cache_dirs(&app) {
@@ -437,10 +415,8 @@ pub struct CacheCategory {
     pub bytes: u64,
 }
 
-/// Per-category cache sizes for the cleanup UI, so each can be cleared on its
-/// own. `"unused"` is the subset of the name-keyed caches whose source
-/// recording is gone — it overlaps the per-dir totals (it's a subset), and is
-/// offered as its own "just reclaim the orphans" action.
+/// Per-category cache sizes for the cleanup UI. `"unused"` is the subset of
+/// name-keyed caches whose recording is gone, so it overlaps the per-dir totals.
 pub fn get_cache_breakdown(app: AppHandle, config: State<Arc<ConfigStore>>) -> Vec<CacheCategory> {
     let recordings_dir = config.get().resolved_recordings_dir();
     let mut out: Vec<CacheCategory> = cache_dirs_tagged(&app)
@@ -452,9 +428,8 @@ pub fn get_cache_breakdown(app: AppHandle, config: State<Arc<ConfigStore>>) -> V
     out
 }
 
-/// Clears the selected cache categories, returning bytes freed. A full-dir
-/// category wipes its whole directory; `"unused"` removes only orphaned files
-/// from the dirs NOT already being fully cleared (so nothing double-counts).
+/// Clears the selected cache categories and returns bytes freed. `"unused"` only
+/// removes orphans from dirs not already being fully cleared.
 pub fn clear_cache_categories(app: AppHandle, config: State<Arc<ConfigStore>>, categories: Vec<String>) -> Result<u64, String> {
     let recordings_dir = config.get().resolved_recordings_dir();
     let dirs = cache_dirs_tagged(&app);
@@ -485,8 +460,7 @@ pub struct ReclaimFile {
     pub size: u64,
 }
 
-/// Local recordings that are also backed up to Drive — deleting the local copy
-/// frees disk space while the file stays safe on Drive. Largest first.
+/// Local recordings also backed up to Drive, largest first.
 pub fn get_reclaimable_files(
     config: State<Arc<ConfigStore>>,
     sync_state: State<Arc<crate::sync::SyncState>>,
@@ -501,10 +475,8 @@ pub fn get_reclaimable_files(
     out
 }
 
-/// Deletes the local copies of `names` (permanently — they're backed up on
-/// Drive, the whole point) while keeping the Drive record, so each stays in
-/// the gallery as a `drive_only` card. Only touches files that are actually
-/// synced. Returns bytes freed.
+/// Permanently deletes the local copies of `names` while keeping the Drive record,
+/// so each stays in the gallery as a `drive_only` card. Synced files only. Returns bytes freed.
 pub fn delete_local_copies(
     app: AppHandle,
     config: State<Arc<ConfigStore>>,
@@ -515,7 +487,7 @@ pub fn delete_local_copies(
     let mut freed = 0u64;
     for name in names {
         if sync_state.get_by_relative_name(&name).is_none() {
-            continue; // never delete an unsynced local file here — that's data loss
+            continue; // never delete an unsynced local file
         }
         let path = dir.join(&name);
         if let Ok(m) = std::fs::metadata(&path) {

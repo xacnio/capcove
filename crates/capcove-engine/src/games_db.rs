@@ -1,6 +1,6 @@
-//! Known-game executable catalog, sourced from a public game-detection catalog endpoint.
-//! Game detection checks the foreground exe against this catalog first, falling back to the
-//! fullscreen heuristic only for unknown exes. Cached on disk, refreshed at most once a week.
+//! Known-game executable catalog from a public game-detection endpoint. Detection checks
+//! the foreground exe against it first and falls back to the fullscreen heuristic.
+//! Cached on disk, refreshed at most weekly.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -13,15 +13,12 @@ use crate::host::{AppHandle, Manager};
 const URL: &str = "https://discord.com/api/v9/applications/detectable";
 const REFRESH_AFTER: Duration = Duration::from_secs(7 * 24 * 3600);
 
-/// Build-time snapshot of the catalog, so a fresh install has the full game
-/// list immediately, offline included. Superseded by the disk cache once
-/// refresh/sync writes one.
+/// Build-time snapshot so a fresh install has the full list offline. Superseded by the
+/// disk cache once one is written.
 pub const EMBEDDED_CATALOG: &[u8] = include_bytes!("../resources/games_catalog.json");
 
-/// Shared format for `game_icons.pack`/`game_covers.pack`: `[u32 LE index
-/// length][index JSON {name: [offset, len]}][blob bytes]`. Bundled as
-/// resource files, not `include_bytes!`-embedded; each lookup is a
-/// seek+read of one entry, not a load of the whole pack.
+/// Format of `game_icons.pack`/`game_covers.pack`: `[u32 LE index length][index JSON
+/// {name: [offset, len]}][blob bytes]`. Shipped as resource files; each lookup reads one entry.
 struct ArtPack {
     path: PathBuf,
     blob_start: u64,
@@ -74,8 +71,8 @@ pub fn embedded_icon(app: &AppHandle, name: &str) -> Option<Vec<u8>> {
     read_art_pack_entry(icon_pack(app)?, name)
 }
 
-/// Best available icon for a game, as raw bytes decodable by `image::load_from_memory`. Same
-/// embedded -> synced cache -> catalog cache priority as `commands::app::get_app_icon`.
+/// Best available icon bytes for a game, decodable by `image::load_from_memory`.
+/// Priority: embedded pack, synced cache, catalog cache.
 pub fn best_icon_bytes(app: &AppHandle, icons: &crate::icon_cache::IconCache, name: &str) -> Option<Vec<u8>> {
     embedded_icon(app, name)
         .or_else(|| icons.get_bytes(name))
@@ -103,32 +100,27 @@ fn cover_pack(app: &AppHandle) -> Option<&'static ArtPack> {
         .as_ref()
 }
 
-/// The packed square cover art for a game display name, as a data URL —
-/// `None` when the pack is missing or has no entry for this game.
+/// Packed square cover art for a game, as a data URL.
 pub fn packed_cover_data_url(app: &AppHandle, name: &str) -> Option<String> {
     use base64::Engine;
     let bytes = read_art_pack_entry(cover_pack(app)?, name)?;
     Some(format!("data:image/webp;base64,{}", base64::engine::general_purpose::STANDARD.encode(&bytes)))
 }
 
-/// One catalog hit: display name plus (when the catalog has art for it) the
-/// Discord CDN URLs of the game's icon and wide cover art.
+/// One catalog hit: display name plus CDN URLs of the icon and wide cover, when present.
 #[derive(Clone)]
 pub struct GameEntry {
     pub name: String,
     pub icon_url: Option<String>,
     pub cover_url: Option<String>,
-    /// When the game was added to Discord's catalog, unix ms — decoded from
-    /// the app id, which is a snowflake (`(id >> 22) + discord epoch`).
+    /// When the game was added to the catalog, unix ms, decoded from the snowflake app id.
     pub created_ms: Option<i64>,
 }
 
-/// One executable entry under a stem in the lookup map. Catalog names are either a bare file
-/// name (stem match) or a path-qualified one, which disambiguates generic binaries like
-/// "launcher.exe" so one doesn't light up the wrong game.
+/// One executable under a stem. Entries are a bare file name or path-qualified, which
+/// disambiguates generic binaries like "launcher.exe".
 struct CatalogHit {
-    /// Lowercased, forward-slash path suffix the process path must end
-    /// with — `None` for bare names (stem match is sufficient).
+    /// Lowercased forward-slash suffix the process path must end with; `None` for bare names.
     path_suffix: Option<Box<str>>,
     game: u32,
 }
@@ -187,14 +179,13 @@ impl Catalog {
     }
 }
 
-/// Discord snowflake → unix ms of creation (Discord epoch = 2015-01-01).
+/// Snowflake id -> unix ms of creation (epoch 2015-01-01).
 fn snowflake_ms(id: &str) -> Option<i64> {
     id.parse::<u64>().ok().map(|id| ((id >> 22) + 1_420_070_400_000) as i64)
 }
 
-/// Canonical key for a store SKU: `distributor:id`, distributor lowercased and
-/// id uppercased — matches the `by_sku` index and lets Steam numeric / Epic hex
-/// ids compare case-insensitively.
+/// Canonical SKU key `distributor:id` (distributor lowercased, id uppercased) so ids
+/// compare case-insensitively.
 fn sku_key(distributor: &str, id: &str) -> String {
     format!("{}:{}", distributor.to_ascii_lowercase(), id.to_ascii_uppercase())
 }
@@ -202,30 +193,27 @@ fn sku_key(distributor: &str, id: &str) -> String {
 /// User-managed per-game preferences, persisted to `games_prefs.json`.
 #[derive(Default, Serialize, Deserialize)]
 struct GamePrefs {
-    /// Exe stems (lowercase) the user turned OFF — detection ignores them.
+    /// Exe stems (lowercase) the user disabled; detection ignores them.
     #[serde(default)]
     disabled: HashSet<String>,
-    /// Store SKUs (`sku_key`) the user turned OFF — the SKU-fallback detection
-    /// ignores them, so a store-only game can be disabled per distributor id.
+    /// Store SKUs (`sku_key`) the user disabled, so a store-only game can be turned off.
     #[serde(default)]
     disabled_skus: HashSet<String>,
     /// Manually added games (exes the catalog doesn't know).
     #[serde(default)]
     custom: Vec<CustomGame>,
-    /// exe stem (lowercase) → unix seconds of the last detection.
+    /// exe stem (lowercase) -> unix seconds of the last detection.
     #[serde(default)]
     last_played: HashMap<String, i64>,
-    /// display name (lowercase) → per-game capture overrides.
+    /// display name (lowercase) -> per-game capture overrides.
     #[serde(default)]
     overrides: HashMap<String, crate::config::GameOverrides>,
-    /// Global on/off per store for the store-SKU detection fallback (see
-    /// `detect_game`). All on by default.
+    /// Per-store on/off for the store-SKU detection fallback. All on by default.
     #[serde(default)]
     store_detection: StoreDetection,
 }
 
-/// Master switches for each store's SKU detection — the Games page's bottom
-/// toggles. Off skips that store's whole detection vector.
+/// Per-store master switches for SKU detection. Off skips that store entirely.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct StoreDetection {
     pub steam: bool,
@@ -245,16 +233,15 @@ struct CustomGame {
     name: String,
 }
 
-/// One executable of a grouped game row, with its own enabled state so the
-/// expanded row view can toggle exes individually.
+/// One executable of a grouped game row, individually toggleable.
 #[derive(Clone, Serialize)]
 pub struct ExeStatus {
     pub exe: String,
     pub enabled: bool,
 }
 
-/// One store SKU of a game row, individually toggleable — the SKU counterpart
-/// of `ExeStatus` (also the only vector for a store-only entry, no `executables`).
+/// One store SKU of a game row, individually toggleable. The only detection vector for
+/// a store-only entry.
 #[derive(Clone, Serialize)]
 pub struct SkuStatus {
     pub distributor: String,
@@ -262,35 +249,29 @@ pub struct SkuStatus {
     pub enabled: bool,
 }
 
-/// One row of the settings "Games" page — one game, possibly known under
-/// several executables (launcher variants, anti-cheat wrappers, …).
+/// One row of the Games settings page: one game, possibly with several executables.
 #[derive(Clone, Serialize)]
 pub struct GameRow {
     /// Every exe stem the catalog maps to this game.
     pub exes: Vec<ExeStatus>,
-    /// Store SKUs mapped to this game (may be the only detection vector for a
-    /// store-only catalog entry, whose `exes` is then empty).
+    /// Store SKUs mapped to this game; the only vector for a store-only entry (empty `exes`).
     pub skus: Vec<SkuStatus>,
     pub name: String,
-    /// ON while at least one of the exes isn't disabled; toggling flips all.
+    /// On while any exe isn't disabled; toggling flips all.
     pub enabled: bool,
     pub custom: bool,
     pub last_played: Option<i64>,
-    /// Catalog-addition time (unix ms, from the Discord snowflake id) — the
-    /// list's newest-first sort key for games the user hasn't played.
+    /// Catalog-addition time (unix ms), the newest-first sort key for unplayed games.
     pub created: Option<i64>,
     pub has_icon_url: bool,
-    /// Whether the catalog has wide cover art for this game — gates the
-    /// settings list's lazy `fetch_game_cover` calls so the (majority of)
-    /// games without one don't each fire a doomed request.
+    /// Whether the catalog has wide cover art, so rows without one skip the cover fetch.
     pub has_cover_url: bool,
     /// Per-game capture overrides, when any are set.
     pub overrides: Option<crate::config::GameOverrides>,
 }
 
-/// Window handle/title of the game `GamesDb::current_game()` names, kept in
-/// lockstep with it by the detection loop — lets a caller target "whatever's
-/// currently playing" without re-running foreground detection itself.
+/// Window handle/title of the game `GamesDb::current_game()` names, kept in sync by the
+/// detection loop so callers can target the current game without re-detecting.
 #[derive(Clone, Serialize)]
 pub struct CurrentGameTarget {
     pub hwnd: u32,
@@ -303,11 +284,9 @@ pub struct GamesDb {
     catalog: RwLock<Catalog>,
     cache_path: PathBuf,
     prefs: crate::shared_json::SharedJson<GamePrefs>,
-    /// Display name of the game currently detected in the foreground (kept
-    /// fresh by the detection loop) — powers the "Playing now" row badge.
+    /// Display name of the game detected in the foreground, kept fresh by the detection loop.
     current: RwLock<Option<String>>,
-    /// Same timing/lifecycle as `current`, but with enough detail to target
-    /// the window directly. See `CurrentGameTarget`.
+    /// Same lifecycle as `current`, with enough detail to target the window.
     current_target: RwLock<Option<CurrentGameTarget>>,
 }
 
@@ -322,9 +301,8 @@ struct DetectableApp {
     cover_image_hash: Option<String>,
     #[serde(default)]
     executables: Vec<Executable>,
-    /// Store SKUs (Steam AppID / Epic CatalogItemId) — the fallback detection
-    /// signal when a running game's exe name isn't in `executables` but its
-    /// install folder resolves to one of these (see `crate::store_detect`).
+    /// Store SKUs (Steam AppID / Epic CatalogItemId), the fallback when the exe name isn't
+    /// in `executables` but its install folder resolves to one (see `crate::store_detect`).
     #[serde(default)]
     third_party_skus: Vec<Sku>,
 }
@@ -346,8 +324,7 @@ struct Executable {
     os: Option<String>,
 }
 
-/// "grand theft auto v/gta5.exe" → "gta5"; also strips the catalog's ">" relative-path marker
-/// prefix. Also used by the "add custom game" file-picker preview (`commands::games::inspect_exe_file`).
+/// "grand theft auto v/gta5.exe" -> "gta5"; also strips the catalog's ">" prefix.
 pub(crate) fn exe_stem(raw: &str) -> String {
     let last = raw.rsplit(['/', '\\']).next().unwrap_or(raw);
     last.trim_start_matches('>')
@@ -366,8 +343,7 @@ impl GamesDb {
         if from_cache > 0 {
             log::info!("games db: loaded {from_cache} known game executables from cache");
         } else {
-            // No (or unparseable) disk cache — fall back to the snapshot
-            // baked into the binary so the catalog works from first launch.
+            // No usable disk cache: fall back to the embedded snapshot.
             let n = db.ingest(EMBEDDED_CATALOG);
             log::info!("games db: loaded {n} known game executables from the embedded snapshot");
         }
@@ -391,8 +367,7 @@ impl GamesDb {
         self.prefs.lock().disabled_skus.contains(&sku_key(distributor, id))
     }
 
-    /// Whether store-SKU detection is globally on for `distributor` (the Games
-    /// page's master switches). Unknown distributors are off.
+    /// Whether store-SKU detection is on for `distributor`. Unknown distributors are off.
     pub fn store_detection_enabled(&self, distributor: &str) -> bool {
         let sd = &self.prefs.lock().store_detection;
         match distributor {
@@ -411,9 +386,7 @@ impl GamesDb {
         self.prefs.lock_mut().store_detection = sd;
     }
 
-    /// Flips the enabled state of store SKUs (`(distributor, id)` pairs) — the
-    /// SKU counterpart of `set_enabled`, used by the settings row's per-SKU and
-    /// master toggles.
+    /// Sets the enabled state of store SKUs (`(distributor, id)` pairs).
     pub fn set_skus_enabled(&self, skus: &[(String, String)], enabled: bool) {
         {
             let mut prefs = self.prefs.lock_mut();
@@ -428,7 +401,7 @@ impl GamesDb {
         }
     }
 
-    /// Flips every exe of a game row in one go (rows group a game's exes).
+    /// Sets every exe of a game row at once.
     pub fn set_enabled(&self, exes: &[String], enabled: bool) {
         {
             let mut prefs = self.prefs.lock_mut();
@@ -443,9 +416,8 @@ impl GamesDb {
         }
     }
 
-    /// Returns the effective display name actually stored (falls back to
-    /// `exe` when `name` is blank) — the caller needs this to cache the
-    /// icon under the same key `get_app_icon` will later look it up by.
+    /// Returns the stored display name (`exe` when `name` is blank), which is also the
+    /// icon cache key.
     pub fn add_custom(&self, exe: &str, name: &str) -> String {
         let stem = exe_stem(exe);
         if stem.is_empty() {
@@ -460,9 +432,8 @@ impl GamesDb {
         effective_name
     }
 
-    /// Whether an exe stem already has a games-db entry, catalog or custom —
-    /// used to decide whether a recorded window needs auto-registering as a
-    /// new custom game (see `recording::finish_starting`).
+    /// Whether an exe stem already has an entry, catalog or custom. Decides whether a
+    /// recorded window gets auto-registered as a custom game.
     pub fn is_known_exe(&self, exe_stem: &str) -> bool {
         let key = exe_stem.to_ascii_lowercase();
         self.catalog.read().unwrap().by_exe.contains_key(key.as_str())
@@ -477,8 +448,8 @@ impl GamesDb {
         }
     }
 
-    /// Removes every exe registered under a custom game's display name (case-insensitive),
-    /// deleting the whole game, unlike `remove_custom` which drops just one exe.
+    /// Removes every exe under a custom game's display name (case-insensitive), deleting
+    /// the whole game.
     pub fn remove_custom_group(&self, name: &str) {
         {
             let mut prefs = self.prefs.lock_mut();
@@ -494,8 +465,7 @@ impl GamesDb {
         self.current.read().unwrap().clone()
     }
 
-    /// Set alongside `set_current_game` (same caller, same tick) whenever a
-    /// window handle is available — cleared in lockstep too.
+    /// Set and cleared together with `set_current_game` when a window handle is available.
     pub fn set_current_target(&self, target: Option<CurrentGameTarget>) {
         *self.current_target.write().unwrap() = target;
     }
@@ -509,7 +479,7 @@ impl GamesDb {
         self.prefs.lock().overrides.get(&display_name.to_lowercase()).cloned()
     }
 
-    /// Stores (or clears, when everything is "default") a game's overrides.
+    /// Stores a game's overrides, or clears them when everything is default.
     pub fn set_overrides(&self, display_name: &str, ov: crate::config::GameOverrides) {
         {
             let mut prefs = self.prefs.lock_mut();
@@ -522,9 +492,8 @@ impl GamesDb {
         }
     }
 
-    /// Stamps "played now" — feeds the Games page's recently-played sort.
-    /// Records under the exe stem (how exe-detected rows read it) and the game
-    /// display name (how store-only rows, which have no catalog exe, read it).
+    /// Stamps "played now" for the recently-played sort, under both the exe stem and the
+    /// display name (store-only rows have no exe).
     pub fn touch_played(&self, exe: &str, name: &str) {
         {
             let now = chrono::Utc::now().timestamp();
@@ -534,16 +503,14 @@ impl GamesDb {
         }
     }
 
-    /// Catalog + custom games merged into settings-page rows — grouped by
-    /// display name (one game often maps several exes) — recently played
+    /// Catalog and custom games merged into rows grouped by display name, recently played
     /// first, then alphabetical.
     pub fn list_games(&self) -> Vec<GameRow> {
         let prefs = self.prefs.lock();
         let catalog = self.catalog.read().unwrap();
 
         let mut rows: Vec<GameRow> = Vec::with_capacity(prefs.custom.len() + 64);
-        // Grouped by display name (case-insensitive) so one custom game with several exes
-        // shows as a single row instead of one per exe.
+        // Grouped by display name (case-insensitive) so a multi-exe custom game is one row.
         let mut custom_groups: HashMap<String, GameRow> = HashMap::new();
         for c in &prefs.custom {
             let key = c.exe.to_ascii_lowercase();
@@ -589,14 +556,12 @@ impl GamesDb {
             }
             let enabled = !prefs.disabled.contains(&**exe);
             let played = prefs.last_played.get(&**exe).copied();
-            // One stem can belong to several games now (generic names like
-            // launcher.exe, disambiguated at detection time by path) — the
-            // stem gets listed under each of them.
+            // One stem can belong to several games (generic names disambiguated by path), so it
+            // is listed under each.
             for hit in hits {
                 let game = catalog.game(hit.game);
                 let row = groups.entry(game.name.to_string()).or_insert_with(|| new_row(game, &prefs));
-                // A game often lists the same binary both bare and
-                // path-qualified — identical stem, one UI row entry.
+                // The same binary often appears bare and path-qualified; list it once.
                 if !row.exes.iter().any(|e| *e.exe == **exe) {
                     row.exes.push(ExeStatus { exe: exe.to_string(), enabled });
                 }
@@ -608,9 +573,8 @@ impl GamesDb {
             }
         }
 
-        // Store SKUs attach to the matching game's row, or spin up a store-only
-        // row (a catalog entry with `third_party_skus` but no `executables` —
-        // e.g. an unreleased title, only detectable via its Steam/Epic id).
+        // Store SKUs attach to the matching game's row, or create a store-only row for a
+        // catalog entry with `third_party_skus` but no `executables`.
         for (key, &index) in catalog.by_sku.iter() {
             let game = catalog.game(index);
             if prefs.custom.iter().any(|c| c.name.eq_ignore_ascii_case(&game.name)) {
@@ -626,8 +590,7 @@ impl GamesDb {
             row.created = row.created.max(game.id.as_deref().and_then(snowflake_ms));
             row.has_icon_url |= game.has_icon();
             row.has_cover_url |= game.has_cover();
-            // Store-only rows have no catalog exe, so their "played" stamp is
-            // recorded under the display name (see `touch_played`).
+            // Store-only rows have no exe, so their played stamp is keyed by display name.
             row.last_played = row.last_played.max(prefs.last_played.get(&game.name.to_lowercase()).copied());
         }
         drop(catalog);
@@ -637,8 +600,7 @@ impl GamesDb {
             rows.push(row);
         }
 
-        // Recently played on top, then catalog newcomers (snowflake date)
-        // newest-first, alphabetical as the final tiebreak.
+        // Recently played first, then catalog newcomers newest first, then alphabetical.
         rows.sort_by(|a, b| {
             b.last_played.unwrap_or(0).cmp(&a.last_played.unwrap_or(0))
                 .then_with(|| b.created.unwrap_or(0).cmp(&a.created.unwrap_or(0)))
@@ -647,9 +609,7 @@ impl GamesDb {
         rows
     }
 
-    /// Snapshot of (display name, icon_url) pairs for every catalog game
-    /// with art — what the sync icon-mirror iterates. Deduped by name,
-    /// since one game's several executables share the same entry.
+    /// (display name, icon_url) for every catalog game with art, deduped by name.
     pub fn all_icon_urls(&self) -> Vec<(String, String)> {
         self.catalog
             .read()
@@ -661,15 +621,14 @@ impl GamesDb {
             .collect()
     }
 
-    /// Every catalog game's display name — used to tell a catalog icon apart
-    /// from a custom one sharing a cache key, when migrating stray files out
-    /// of the synced icon cache.
+    /// Every catalog game's display name, to tell catalog icons from custom ones sharing
+    /// a cache key.
     pub fn all_catalog_names(&self) -> HashSet<String> {
         self.catalog.read().unwrap().exe_games().map(|game| game.name.to_string()).collect()
     }
 
-    /// Parses the detectable-apps JSON into the lookup map. Returns how many
-    /// executables were indexed (0 = parse failure, map left untouched).
+    /// Parses the catalog JSON into the lookup map. Returns how many executables were
+    /// indexed (0 = parse failure, map untouched).
     fn ingest(&self, bytes: &[u8]) -> usize {
         let Ok(apps) = serde_json::from_slice::<Vec<DetectableApp>>(bytes) else { return 0 };
         let mut catalog = Catalog::default();
@@ -679,9 +638,7 @@ impl GamesDb {
             for sku in &app.third_party_skus {
                 if let (Some(dist), Some(id)) = (&sku.distributor, &sku.id) {
                     if !dist.is_empty() && !id.is_empty() {
-                        // Ids match case-insensitively (Epic namespaces come
-                        // uppercase here but lowercase from the launcher
-                        // manifest); Steam/other numeric ids are unaffected.
+                        // Case-insensitive: Epic namespaces differ in case between sources.
                         catalog.by_sku.insert(sku_key(dist, id).into(), index);
                         used = true;
                     }
@@ -700,8 +657,8 @@ impl GamesDb {
                 if stem.is_empty() {
                     continue;
                 }
-                // "dir/name.exe" entries keep their qualifier as a
-                // path-suffix requirement; bare names match by stem alone.
+                // "dir/name.exe" keeps its qualifier as a path-suffix requirement; bare names match
+                // by stem.
                 let normalized = exe.name.replace('\\', "/").to_ascii_lowercase();
                 let path_suffix = normalized.contains('/').then(|| normalized.into_boxed_str());
                 catalog.by_exe.entry(stem.into()).or_default().push(CatalogHit { path_suffix, game: index });
@@ -726,9 +683,8 @@ impl GamesDb {
         n
     }
 
-    /// Custom games take precedence over the catalog; disabled games are invisible to
-    /// detection. A stem whose entries are all path-qualified matches nothing without a
-    /// `exe_full_path` hit, so a generic name like "launcher.exe" can't light up the wrong game.
+    /// Custom games take precedence over the catalog; disabled games are invisible. A stem
+    /// whose entries are all path-qualified needs a matching `exe_full_path`.
     pub fn lookup(&self, exe_stem_query: &str, exe_full_path: Option<&str>) -> Option<GameEntry> {
         let key = exe_stem_query.to_ascii_lowercase();
         if self.is_disabled(&key) {
@@ -743,13 +699,13 @@ impl GamesDb {
             let path = path.replace('\\', "/").to_lowercase();
             for h in hits {
                 let Some(suffix) = &h.path_suffix else { continue };
-                // `ends_with` first guarantees the path is at least as long as
-                // the suffix, so the boundary subtraction below can't underflow.
+                // `ends_with` first guarantees the path is at least as long as the suffix, so the
+                // subtraction below can't underflow.
                 if !path.ends_with(&**suffix) {
                     continue;
                 }
-                // Component boundary required: "game/launcher.exe" must not
-                // match "othergame/launcher.exe" just by string tail.
+                // Component boundary required: "game/launcher.exe" must not match
+                // "othergame/launcher.exe".
                 let boundary_ok = path.len() == suffix.len()
                     || path.as_bytes().get(path.len() - suffix.len() - 1) == Some(&b'/');
                 if boundary_ok {
@@ -760,10 +716,8 @@ impl GamesDb {
         hits.iter().find(|h| h.path_suffix.is_none()).map(|h| catalog.game(h.game).entry())
     }
 
-    /// The catalog entry for a store SKU (see `crate::store_detect`) — the
-    /// fallback when the running exe's name isn't in the catalog but its
-    /// install folder resolves to a known Steam/Epic SKU. A SKU the user
-    /// disabled on the Games page matches nothing.
+    /// Catalog entry for a store SKU, the fallback when the exe name is unknown but its
+    /// install folder resolves to a Steam/Epic SKU. Disabled SKUs match nothing.
     pub fn lookup_by_sku(&self, distributor: &str, id: &str) -> Option<GameEntry> {
         if self.is_sku_disabled(distributor, id) {
             return None;
@@ -772,19 +726,15 @@ impl GamesDb {
         catalog.by_sku.get(sku_key(distributor, id).as_str()).map(|&index| catalog.game(index).entry())
     }
 
-    /// Whether `folder_segment` matches some known game's sanitized display name (catalog or
-    /// custom), so a game's own recording directory isn't misread as an arbitrary `RecordingFolder`.
-    /// Case-insensitive — Windows folder names are, so "grand theft auto v" is that game's folder
-    /// just as much as "Grand Theft Auto V" is.
+    /// Whether `folder_segment` matches a known game's sanitized display name, so a game's
+    /// own folder isn't treated as a `RecordingFolder`. Case-insensitive, like Windows paths.
     pub fn is_known_game_folder(&self, folder_segment: &str) -> bool {
         self.catalog_name_for_folder(folder_segment).is_some()
     }
 
-    /// The real display name whose sanitized form is `folder_segment` (reverse
-    /// of `drive::sanitize_filename`), so a tile keyed by the on-disk folder name
-    /// resolves the game's real-name-keyed art, e.g. "Uncharted_ Legacy…" ->
-    /// "Uncharted: Legacy…". Consults the SKU index too, so a store-only entry
-    /// (no `executables`) is recognized. Case-insensitive.
+    /// Display name whose sanitized form is `folder_segment` (reverse of
+    /// `drive::sanitize_filename`), e.g. "Uncharted_ Legacy" -> "Uncharted: Legacy".
+    /// Checks the SKU index too, for store-only entries. Case-insensitive.
     pub fn catalog_name_for_folder(&self, folder_segment: &str) -> Option<String> {
         let matches = |name: &str| crate::drive::sanitize_filename(name).eq_ignore_ascii_case(folder_segment);
         if let Some(c) = self.prefs.lock().custom.iter().find(|c| matches(&c.name)) {
@@ -798,8 +748,7 @@ impl GamesDb {
         self.catalog.read().unwrap().by_exe.is_empty()
     }
 
-    /// The entry for an exe stem; when several games share it, prefers one
-    /// that has the wanted art.
+    /// Entry for an exe stem; when several games share it, prefers one with the wanted art.
     fn catalog_entry(&self, exe: &str, wanted: fn(&CatalogGame) -> bool) -> Option<GameEntry> {
         let catalog = self.catalog.read().unwrap();
         let hits = catalog.by_exe.get(exe.to_ascii_lowercase().as_str())?;
@@ -812,8 +761,7 @@ impl GamesDb {
     }
 }
 
-/// Downloads and ingests the catalog unconditionally. Returns the number of
-/// indexed executables.
+/// Downloads and ingests the catalog. Returns the number of indexed executables.
 pub async fn refresh_catalog(db: &GamesDb) -> Result<usize, String> {
     let resp = match reqwest::get(URL).await {
         Ok(r) if r.status().is_success() => r,
@@ -835,9 +783,8 @@ pub async fn refresh_catalog(db: &GamesDb) -> Result<usize, String> {
     Ok(n)
 }
 
-/// Refreshes the catalog in the background when the cache is missing or
-/// stale. Failures are non-fatal — detection falls back to the fullscreen
-/// heuristic until the next app start retries this.
+/// Refreshes the catalog in the background when the cache is missing or stale.
+/// Failures are non-fatal; the next start retries.
 pub fn spawn_refresh(app: &AppHandle) {
     let app = app.clone();
     crate::host::async_runtime::spawn(async move {
@@ -852,8 +799,8 @@ pub fn spawn_refresh(app: &AppHandle) {
     });
 }
 
-/// Full sync (user-triggered): force-refresh the catalog, then mirror every missing game icon
-/// into the icon cache (8 at a time), emitting `games-sync-progress` progress along the way.
+/// Force-refreshes the catalog, then fetches every missing game icon (8 at a time),
+/// emitting `games-sync-progress`.
 pub async fn sync(app: &AppHandle) -> Result<(usize, usize), String> {
     use crate::host::Emitter;
 
@@ -864,8 +811,7 @@ pub async fn sync(app: &AppHandle) -> Result<(usize, usize), String> {
     let missing: Vec<(String, String)> = db
         .all_icon_urls()
         .into_iter()
-        // Only icons neither cached nor already in the bundled pack; goes to
-        // the catalog cache, which is never synced to Drive.
+        // Only icons not cached or bundled; stored in the catalog cache, never synced to Drive.
         .filter(|(name, _)| !icon_cache.has_catalog(name) && embedded_icon(app, name).is_none())
         .collect();
     let total = missing.len();
@@ -899,16 +845,14 @@ pub async fn sync(app: &AppHandle) -> Result<(usize, usize), String> {
     Ok((games, downloaded))
 }
 
-/// The lazy per-row icon fetch, returning a ready-to-render data URL.
-/// Resolution order: embedded pack -> catalog disk cache -> CDN (cached back
-/// to the catalog cache). Exclusively catalog art, never the synced cache.
+/// Per-row icon fetch as a data URL: embedded pack, catalog cache, then CDN (cached).
+/// Catalog art only, never the synced cache.
 pub async fn fetch_icon(app: &AppHandle, exe: String) -> Result<String, String> {
     use base64::Engine;
 
     let db = app.state::<Arc<GamesDb>>().inner().clone();
     let icon_cache = app.state::<Arc<crate::icon_cache::IconCache>>().inner().clone();
-    // Settings rows resolve by stem; when several games share it, prefer
-    // one that actually has art to serve.
+    // Several games may share the stem; prefer one with art.
     let entry = db.catalog_entry(&exe, CatalogGame::has_icon);
     let entry = entry.ok_or("unknown game")?;
 
@@ -928,8 +872,7 @@ pub async fn fetch_icon(app: &AppHandle, exe: String) -> Result<String, String> 
     Ok(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(&bytes)))
 }
 
-/// Like `fetch_icon`, but for the wide cover art, cached under `<name>__cover`
-/// so a cover downloaded here is reusable everywhere else that key is read.
+/// Like `fetch_icon`, for wide cover art cached under `<name>__cover`.
 pub async fn fetch_cover(app: &AppHandle, exe: String) -> Result<String, String> {
     use base64::Engine;
 
@@ -939,7 +882,7 @@ pub async fn fetch_cover(app: &AppHandle, exe: String) -> Result<String, String>
     let entry = entry.ok_or("unknown game")?;
     let cover_key = format!("{}__cover", entry.name);
 
-    // Bundled cover pack before the CDN — instant and offline-safe.
+    // Bundled cover pack first: instant and offline-safe.
     if let Some(data_url) = packed_cover_data_url(app, &entry.name) {
         return Ok(data_url);
     }
@@ -981,7 +924,7 @@ mod tests {
     #[test]
     fn bare_entry_matches_by_stem_alone() {
         let db = db_with(CATALOG);
-        // Mixed-case query, no path at all — the bare "gta5.exe" entry must hit.
+        // Mixed-case query without a path must hit the bare "gta5.exe" entry.
         assert_eq!(db.lookup("GTA5", None).unwrap().name, "Grand Theft Auto V");
     }
 
@@ -997,12 +940,12 @@ mod tests {
     #[test]
     fn qualified_only_entry_needs_the_path() {
         let db = db_with(CATALOG);
-        // Path matches the required suffix → hit.
+        // Path matches the required suffix: hit.
         assert_eq!(
             db.lookup("battles-win", Some(r"C:\Games\Bloons TD Battles\battles-win.exe")).unwrap().name,
             "Bloons TD Battles"
         );
-        // No path, or a path in the wrong folder → no match (NOT a fallback hit).
+        // No path, or a path in the wrong folder: no match.
         assert!(db.lookup("battles-win", None).is_none());
         assert!(db.lookup("battles-win", Some(r"C:\Other\battles-win.exe")).is_none());
     }
@@ -1019,8 +962,7 @@ mod tests {
     #[test]
     fn suffix_longer_than_path_does_not_panic() {
         let db = db_with(CATALOG);
-        // Regression: a catalog suffix longer than the process path used to
-        // underflow the boundary arithmetic and panic the detection thread.
+        // A suffix longer than the process path must not underflow the boundary math.
         assert!(db.lookup("battles-win", Some("battles-win.exe")).is_none());
         assert!(db.lookup("launcher", Some("l")).is_none());
     }
@@ -1028,8 +970,7 @@ mod tests {
     #[test]
     fn suffix_requires_component_boundary() {
         let db = db_with(CATALOG);
-        // "...notsome game/launcher.exe" ends with the suffix string but not
-        // at a path-component boundary — must not match.
+        // Ends with the suffix string but not at a component boundary: no match.
         assert!(db.lookup("launcher", Some(r"C:\notsome game\launcher.exe")).is_none());
     }
 

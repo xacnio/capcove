@@ -13,9 +13,8 @@ pub struct YouTubeChannelInfo {
     pub thumbnail: Option<String>,
 }
 
-/// Parses a YouTube `contentDetails.duration` value ("PT1H2M3S" etc, the
-/// subset of ISO 8601 durations YouTube actually emits — hours/minutes/
-/// seconds only, no date components) into whole seconds.
+/// Parses a YouTube `contentDetails.duration` ("PT1H2M3S") into whole seconds.
+/// YouTube only emits hours, minutes and seconds.
 fn parse_iso8601_duration(s: &str) -> Option<u64> {
     let s = s.strip_prefix("PT")?;
     let mut total = 0u64;
@@ -53,21 +52,19 @@ pub struct LiveBroadcast {
     pub broadcast_id: String,
     /// Full ingest URL (`rtmp://.../streamkey`) for ffmpeg's flv output.
     pub rtmp_url: String,
-    /// The (reusable) liveStream this broadcast is bound to — persisted so
-    /// later sessions bind to the same stream key instead of minting new ones.
+    /// Reusable liveStream this broadcast is bound to, persisted so later sessions
+    /// reuse the same stream key.
     pub stream_id: String,
-    /// The broadcast's YouTube title ("Game — date"), shown on the card.
+    /// Broadcast title ("Game - date"), shown on the card.
     pub title: String,
-    /// Zombie broadcasts (stuck "upcoming" from failed sessions) deleted to
-    /// make room — the caller drops their gallery entries. Left bound,
-    /// auto-start would put the new session's data live on the oldest one.
+    /// Broadcasts stuck in "upcoming" that were deleted; the caller drops their entries.
+    /// Left bound, auto-start would put the new session live on the oldest one.
     pub cleaned_up: Vec<String>,
 }
 
 impl DriveClient {
-    /// The YouTube channel this client's token is bound to (uploads land
-    /// there). Needs the `youtube.readonly` scope — tokens issued before it
-    /// was added to the connect flow will get a 403 until reconnect.
+    /// Channel this client's token is bound to. Needs the `youtube.readonly` scope;
+    /// older tokens get a 403 until reconnected.
     pub async fn youtube_channel(&self, client_id: &str, client_secret: &str) -> Result<YouTubeChannelInfo> {
         let token = self.yt_access_token(client_id, client_secret).await?;
         let resp = self
@@ -88,14 +85,13 @@ impl DriveClient {
         })
     }
 
-    /// The reusable "Capcove" liveStream (stream key): verifies the stored
-    /// one still exists, otherwise creates it. Returns (stream_id, rtmp_url).
+    /// Reusable liveStream (stream key): verifies the stored one still exists, otherwise
+    /// creates it. Returns (stream_id, rtmp_url).
     async fn get_or_create_live_stream(&self, token: &str, reuse_stream_id: Option<&str>) -> Result<(String, String)> {
         let ingest_url = |st: &serde_json::Value| -> Option<(String, String)> {
             let ingest = &st["cdn"]["ingestionInfo"];
-            // Prefers the encrypted `rtmps://` address (needed for Enhanced
-            // RTMP's HEVC/AV1 codec signaling), falling back to the plain
-            // address if a stream predates that field.
+            // Prefers `rtmps://`, needed for Enhanced RTMP HEVC/AV1 signaling; falls back to
+            // the plain address for older streams.
             let address = ingest["rtmpsIngestionAddress"].as_str().or_else(|| ingest["ingestionAddress"].as_str())?;
             let name = ingest["streamName"].as_str()?;
             Some((st["id"].as_str()?.to_string(), format!("{address}/{name}")))
@@ -134,9 +130,8 @@ impl DriveClient {
         ingest_url(&st).context("stream ingestion info missing")
     }
 
-    /// Deletes broadcasts still stuck in "upcoming" that are bound to our
-    /// stream — leftovers of sessions that never sent data. Returns the
-    /// deleted ids; failures are non-fatal (worst case they linger).
+    /// Deletes broadcasts on the app's stream stuck in "upcoming" (sessions that never
+    /// sent data). Returns the deleted ids; failures are non-fatal.
     async fn cleanup_zombie_broadcasts(&self, token: &str, stream_id: &str) -> Vec<String> {
         let mut deleted = Vec::new();
         let resp = self
@@ -149,7 +144,7 @@ impl DriveClient {
         let Ok(json) = resp.json::<serde_json::Value>().await else { return deleted };
         for item in json["items"].as_array().map(|a| a.as_slice()).unwrap_or_default() {
             if item["contentDetails"]["boundStreamId"].as_str() != Some(stream_id) {
-                continue; // not ours — never touch broadcasts on other streams
+                continue; // not ours, never touch broadcasts on other streams
             }
             let Some(id) = item["id"].as_str() else { continue };
             let del = self
@@ -166,9 +161,8 @@ impl DriveClient {
         deleted
     }
 
-    /// Creates a private YouTube live broadcast bound to the app's reusable
-    /// stream key. `enableAutoStart`/`enableAutoStop` make it go live when
-    /// data arrives and end when it stops, with no explicit transitions needed.
+    /// Creates a private live broadcast bound to the reusable stream key. Auto start and
+    /// stop make it go live when data arrives and end when it stops.
     pub async fn create_live_broadcast(
         &self,
         client_id: &str,
@@ -216,8 +210,7 @@ impl DriveClient {
                 "https://www.googleapis.com/youtube/v3/liveBroadcasts/bind?id={broadcast_id}&streamId={stream_id}&part=id"
             ))
             .bearer_auth(&token)
-            // Bodyless POST: Google rejects it with 411 unless
-            // Content-Length is present — set it explicitly.
+            // Bodyless POST is rejected with 411 without an explicit Content-Length.
             .header(reqwest::header::CONTENT_LENGTH, "0")
             .body("")
             .send()
@@ -229,9 +222,8 @@ impl DriveClient {
         Ok(LiveBroadcast { broadcast_id, rtmp_url, stream_id, title: title.to_string(), cleaned_up })
     }
 
-    /// Live status of a broadcast/video for the gallery card: title, live
-    /// state, running/final duration, viewers, and an authorized thumbnail
-    /// URL (private videos serve no public `i.ytimg.com` thumbnail).
+    /// Live status for the gallery card. The thumbnail URL is authorized since private
+    /// videos have no public `i.ytimg.com` thumbnail.
     pub async fn live_video_info(&self, client_id: &str, client_secret: &str, video_id: &str) -> Result<LiveVideoInfo> {
         let token = self.yt_access_token(client_id, client_secret).await?;
         let resp = self
@@ -258,8 +250,7 @@ impl DriveClient {
         let duration_secs = match (start, end) {
             (Some(s), Some(e)) => Some((e - s).max(0) as u64),
             (Some(s), None) => Some((chrono::Utc::now().timestamp() - s).max(0) as u64),
-            // Not a live broadcast (or one with no liveStreamingDetails at
-            // all) — fall back to the plain upload's encoded duration.
+            // Not a live broadcast: use the upload's encoded duration.
             _ => item["contentDetails"]["duration"].as_str().and_then(parse_iso8601_duration),
         };
 
@@ -278,9 +269,8 @@ impl DriveClient {
         })
     }
 
-    /// Ends a live broadcast now via an explicit `complete` transition instead
-    /// of waiting for `enableAutoStop`. Retries since the transition is
-    /// rejected until the broadcast reaches the `live` state.
+    /// Ends a live broadcast with an explicit `complete` transition. Retries, since the
+    /// transition is rejected until the broadcast is `live`.
     pub async fn end_live_broadcast(&self, client_id: &str, client_secret: &str, broadcast_id: &str) {
         let token = match self.yt_access_token(client_id, client_secret).await {
             Ok(t) => t,
@@ -296,7 +286,7 @@ impl DriveClient {
                     "https://www.googleapis.com/youtube/v3/liveBroadcasts/transition?broadcastStatus=complete&id={broadcast_id}&part=status"
                 ))
                 .bearer_auth(&token)
-                // Bodyless POST needs an explicit Content-Length (see bind).
+                // Bodyless POST needs an explicit Content-Length.
                 .header(reqwest::header::CONTENT_LENGTH, "0")
                 .body("")
                 .send()
@@ -309,7 +299,7 @@ impl DriveClient {
                 Ok(r) => {
                     let status = r.status();
                     let body = r.text().await.unwrap_or_default();
-                    // Already complete = mission accomplished.
+                    // Already complete counts as success.
                     if body.contains("redundantTransition") || body.contains("invalidTransition") && attempt == 4 {
                         log::info!("youtube live: broadcast {broadcast_id} already ending/ended ({status})");
                         return;
@@ -323,9 +313,8 @@ impl DriveClient {
         log::warn!("youtube live: gave up ending broadcast {broadcast_id}; enableAutoStop will close it when the stream drops");
     }
 
-    /// Uploads a video file via the resumable upload protocol, returning the
-    /// new video's id. Reuses this client's Drive OAuth tokens, since the
-    /// connect flow requests `youtube.upload` alongside the Drive scopes.
+    /// Uploads a video via the resumable protocol and returns its id. Uses the Drive
+    /// OAuth tokens, which also carry the `youtube.upload` scope.
     pub async fn upload_video_to_youtube<F>(
         &self,
         client_id: &str,
@@ -347,9 +336,7 @@ impl DriveClient {
             _ => "private",
         };
 
-        // Streamed straight off disk per attempt below, instead of reading the
-        // whole exported video into a `Vec<u8>` (and duplicating it again via
-        // `.chunks().map(.to_vec())`) — an exported video can be multiple GB.
+        // Streamed from disk per attempt; an exported video can be several GB.
         let total = tokio::fs::metadata(path).await.context("failed to stat exported video")?.len();
 
         let mut backoff = Duration::from_millis(1000);
@@ -394,9 +381,7 @@ impl DriveClient {
             let sent2 = sent_ctr.clone();
             let prog2 = on_prog.clone();
             const CHUNK: usize = 262_144;
-            // Reopened each attempt: a retry here starts an entirely new
-            // resumable session (see the `init_resp` call above), so the body
-            // needs to resend from byte 0 regardless.
+            // Reopened each attempt: a retry starts a new resumable session from byte 0.
             let file = tokio::fs::File::open(path).await.context("failed to open exported video")?;
             let file_stream = tokio_util::io::ReaderStream::with_capacity(file, CHUNK);
             let progress_stream = file_stream.map(move |chunk| {

@@ -1,8 +1,7 @@
-//! Convenience-only machine translation for the in-app Terms/Privacy viewer.
-//! Proxied through the backend — the frontend's CSP has no connect-src for external hosts.
+//! Machine translation for the in-app Terms/Privacy viewer.
 use anyhow::{anyhow, Result};
 
-/// Translates `text` via Google's public, keyless translate endpoint.
+/// Translates `text` with Google's public keyless translate endpoint.
 pub async fn translate_text(text: String, target: String) -> Result<String, String> {
     do_translate(&text, &target).await.map_err(|e| e.to_string())
 }

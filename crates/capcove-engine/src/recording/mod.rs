@@ -42,45 +42,38 @@ pub struct RecordingSession {
     pub output_path: PathBuf,
     pub started_at: i64,
     pub fps: u32,
-    /// Whether this session is also streamed to YouTube; refreshed from the
-    /// live atomics on every read, so mid-session toggles show immediately.
+    /// Whether the session is also streamed live; refreshed on every read so toggles show at once.
     #[serde(default)]
     pub live: bool,
     /// Whether the local file is currently being written.
     #[serde(default = "default_true")]
     pub local: bool,
-    /// Resolved (never `Auto`) encoder and effective bitrate/resolution the
-    /// session actually started with, after per-game overrides.
+    /// Resolved encoder and effective bitrate/resolution the session started with, after per-game overrides.
     pub encoder: crate::config::EncoderChoice,
     pub bitrate_kbps: u32,
     pub resolution: crate::config::RecordingResolution,
-    /// The live feed's own target bitrate/fps/resolution (post YouTube cap),
-    /// distinct from the local file's; `None` whenever `live` is false.
+    /// The live feed's own capped targets; `None` when `live` is false.
     #[serde(default)]
     pub live_bitrate_kbps: Option<u32>,
     #[serde(default)]
     pub live_fps: Option<u32>,
     #[serde(default)]
     pub live_resolution: Option<crate::config::RecordingResolution>,
-    /// Relative name of the local file currently being written; `None` when
-    /// `local` is false. Can differ from `output_path`: each local off/on
-    /// cycle starts a fresh file.
+    /// Relative name of the local file being written; `None` when `local` is false. Differs from
+    /// `output_path` after a local off/on cycle, which starts a new file.
     #[serde(default)]
     pub current_local_name: Option<String>,
-    /// Same file as an absolute path, for playing the growing file in the gallery.
+    /// Same file as an absolute path, for playing the growing file.
     #[serde(default)]
     pub current_local_path: Option<PathBuf>,
 }
 
-/// Runtime toggle messages for the writer thread — the local file and the
-/// live stream toggle independently while the underlying capture keeps running.
+/// Toggles for the writer thread; local file and live feed switch independently of the capture.
 enum WriterControl {
-    /// (Re)start the local file at a fresh path; each off/on cycle produces
-    /// a separate file rather than resuming the old one.
+    /// (Re)start the local file at a new path; each off/on cycle makes a separate file.
     EnableLocal(PathBuf),
     DisableLocal,
-    /// (Re)start the live feed; the broadcast must already exist (creating
-    /// one is an async call the sync writer thread can't make).
+    /// (Re)start the live feed. The broadcast must already exist: creating one is async.
     EnableLive(Box<encoder::LiveStreamParams>),
     DisableLive,
 }
@@ -91,23 +84,18 @@ pub struct ActiveRecording {
     mailbox: Arc<FrameMailbox>,
     writer_thread: Option<JoinHandle<()>>,
     audio_handles: Vec<RelayedAudioCapture>,
-    /// User-requested pause: while set, the writer skips video frames and
-    /// the audio callbacks drop their bytes (all tracks stay in lockstep).
+    /// User pause: the writer skips frames and audio callbacks drop bytes, keeping tracks in step.
     manual_paused: Arc<std::sync::atomic::AtomicBool>,
-    /// Current YouTube broadcast id while streaming is active; `None` once
-    /// toggled off. Closed out best-effort on stop/cancel.
+    /// Current live broadcast id; `None` once toggled off. Closed best-effort on stop/cancel.
     live_broadcast: Arc<Mutex<Option<String>>>,
-    /// Whether the local file / live feed are active right now, each
-    /// independently toggleable.
+    /// Whether the local file / live feed are active right now.
     local_active: Arc<std::sync::atomic::AtomicBool>,
     live_active: Arc<std::sync::atomic::AtomicBool>,
-    /// Every local file this session produced (one per local on/off cycle);
-    /// Discard deletes all of them.
+    /// Every local file this session produced; Discard deletes all of them.
     local_files: Arc<Mutex<Vec<PathBuf>>>,
     /// Tells the writer thread to (re)start/stop either output.
     control_tx: std::sync::mpsc::Sender<WriterControl>,
-    /// Context needed to rebuild a fresh local file path or live broadcast
-    /// mid-session.
+    /// Context for building a new local path or live broadcast mid-session.
     target: RecordTarget,
     video: crate::config::VideoSettings,
     output_dir: PathBuf,
@@ -116,28 +104,15 @@ pub struct ActiveRecording {
 #[derive(Default)]
 pub struct RecordingManager {
     pub active: Mutex<Option<ActiveRecording>>,
-    /// Set for the whole span between a start being accepted and `active`
-    /// actually being populated. `prepare()` through the point each entry
-    /// point (`start_window_recording_live` etc.) finally sets `active` does
-    /// a lot of `.await`ing — encoder resolution, audio device negotiation,
-    /// capture startup — so checking only `active.is_some()` at the top left
-    /// a wide race window where two concurrent start calls could both pass
-    /// that check and both fully start, the second silently overwriting the
-    /// first's still-running session (leaking its capture/writer/audio
-    /// resources forever, since nothing keeps a handle to stop them anymore).
+    /// Set from accepting a start until `active` is populated. The start path awaits a lot, so
+    /// checking `active` alone would let two concurrent starts both run and leak the first session.
     starting: std::sync::atomic::AtomicBool,
-    /// The detached teardown thread `teardown_active` spawns for the most
-    /// recent `stop_recording` — starting a new session while the previous
-    /// one's capture/encoder/audio threads are still shutting down risks
-    /// contending for the same capture device or GPU encoder session.
-    /// `prepare()` joins this (if present) before proceeding.
+    /// Detached teardown thread of the last stop. `prepare()` joins it so a new session doesn't
+    /// contend for the same capture device or encoder.
     pending_teardown: Mutex<Option<JoinHandle<()>>>,
 }
 
-/// Releases `RecordingManager::starting` on drop — including on an early `?`
-/// return from anywhere between `prepare()` acquiring it and the caller
-/// finally setting `active`, so a failed start never leaves new attempts
-/// permanently locked out.
+/// Releases `RecordingManager::starting` on drop, so a failed start never locks out new ones.
 struct StartGuard(Arc<RecordingManager>);
 
 impl Drop for StartGuard {
@@ -160,17 +135,14 @@ impl RecordingManager {
         })
     }
 
-    /// True if `path` is the local file an in-progress recording is writing
-    /// to (checked against both `output_path` and `current_local_path`) —
-    /// used to keep ffmpeg/ffprobe from touching a still-growing file.
+    /// True if `path` is the file an in-progress recording is writing, so tools leave it alone.
     pub fn is_recording_path(&self, path: &std::path::Path) -> bool {
         self.active.lock().unwrap().as_ref().is_some_and(|a| {
             a.session.output_path == path || a.session.current_local_path.as_deref() == Some(path)
         })
     }
 
-    /// Pauses/resumes the active recording. Returns false when nothing is
-    /// recording.
+    /// Pauses/resumes the active recording. Returns false when nothing is recording.
     pub fn set_paused(&self, paused: bool) -> bool {
         match self.active.lock().unwrap().as_ref() {
             Some(a) => {
@@ -191,24 +163,18 @@ impl RecordingManager {
     }
 }
 
-/// Smallest frame the encoders are asked to handle — hardware encoders
-/// reject tiny surfaces, so writers wait for a frame at least this big.
+/// Smallest frame writers wait for, since hardware encoders reject tiny surfaces.
 pub(crate) const MIN_CAPTURE_W: u32 = 240;
 pub(crate) const MIN_CAPTURE_H: u32 = 160;
 
-/// Hardware encoders' real minimum (NVENC rejects 64x64 outright) — below
-/// `MIN_CAPTURE_W/H` writers wait for a bigger frame, but only up to
-/// `TINY_FRAME_GRACE` before falling back to whatever size clears this floor,
-/// so a legitimately small window (e.g. a compact media player) isn't stuck
-/// waiting forever for a resize that will never happen.
+/// Hardware encoders' real minimum. Writers accept a frame above this after `TINY_FRAME_GRACE`,
+/// so a genuinely small window doesn't wait forever.
 pub(crate) const HARD_MIN_CAPTURE_W: u32 = 96;
 pub(crate) const HARD_MIN_CAPTURE_H: u32 = 96;
 pub(crate) const TINY_FRAME_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// Generates a collision-free destination path without writing any data.
-/// `prefix` (e.g. `"Clip_"` for replay-buffer saves, `""` for a full
-/// recording) goes before the timestamp — `video_thumb`'s
-/// `timestamp_from_filename` strips it back off before parsing the date.
+/// A collision-free destination path, nothing written. `prefix` goes before the timestamp;
+/// `timestamp_from_filename` strips it again.
 pub(crate) fn make_video_save_path(dir: &std::path::Path, ext: &str, prefix: &str) -> std::io::Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
     let now = Local::now();
@@ -222,8 +188,7 @@ pub(crate) fn make_video_save_path(dir: &std::path::Path, ext: &str, prefix: &st
     Ok(path)
 }
 
-/// `path` relative to the recordings root — the key every video-file lookup
-/// uses. Falls back to the bare filename when not under the root.
+/// `path` relative to the recordings root, the key for video lookups; bare filename if outside it.
 pub(crate) fn relative_video_name(app: &AppHandle, path: &std::path::Path) -> String {
     let recordings_dir = app.state::<Arc<ConfigStore>>().get().resolved_recordings_dir();
     path.strip_prefix(&recordings_dir)
@@ -241,8 +206,7 @@ pub(crate) async fn resolve_encoder(app: &AppHandle, choice: &EncoderChoice) -> 
     }
 }
 
-/// Substitutes `{game}`, `{date}`, `{time}`, `{datetime}` tokens in the live
-/// title template; `{game}` falls back to "Capcove" when no game is detected.
+/// Fills `{game}`, `{date}`, `{time}`, `{datetime}` in the live title; `{game}` defaults to "Capcove".
 fn render_title_template(template: &str, game: Option<&str>) -> String {
     let now = Local::now();
     template
@@ -252,8 +216,7 @@ fn render_title_template(template: &str, game: Option<&str>) -> String {
         .replace("{datetime}", &now.format("%Y-%m-%d %H:%M").to_string())
 }
 
-/// The more restrictive of two resolution caps — applies the YouTube ceiling
-/// without upscaling past the local recording's own cap.
+/// The tighter of two resolution caps, so the live cap never upscales past the local one.
 fn tighter_resolution(a: crate::config::RecordingResolution, b: crate::config::RecordingResolution) -> crate::config::RecordingResolution {
     match (a.height(), b.height()) {
         (None, None) => a,
@@ -263,9 +226,8 @@ fn tighter_resolution(a: crate::config::RecordingResolution, b: crate::config::R
     }
 }
 
-/// Creates a YouTube live broadcast for a recording about to start; needs a
-/// connected Google account. Returns `None` on any failure (after notifying
-/// the user) so the caller falls back to a normal local-only recording.
+/// Creates a live broadcast for a starting recording. Returns `None` on failure (after notifying),
+/// so the caller records locally only.
 pub(crate) async fn try_start_live_broadcast(app: &AppHandle, game: Option<&str>) -> Option<crate::drive::youtube::LiveBroadcast> {
     let drive = app.state::<Arc<crate::drive::DriveClient>>();
     if !drive.is_connected() {
@@ -281,7 +243,7 @@ pub(crate) async fn try_start_live_broadcast(app: &AppHandle, game: Option<&str>
     match drive.create_live_broadcast(&cid, &csec, &title, &privacy, settings.youtube_stream_id.as_deref()).await {
         Ok(live) => {
             log::info!("youtube live: broadcast {} created ('{title}', {privacy}, stream {})", live.broadcast_id, live.stream_id);
-            // Remember the stream key so every later session reuses it.
+            // Remember the stream key so later sessions reuse it.
             if settings.youtube_stream_id.as_deref() != Some(live.stream_id.as_str()) {
                 let store = app.state::<Arc<ConfigStore>>();
                 let mut fresh = store.get();
@@ -290,7 +252,7 @@ pub(crate) async fn try_start_live_broadcast(app: &AppHandle, game: Option<&str>
                     log::warn!("youtube live: failed to persist stream id: {e}");
                 }
             }
-            // Broadcasts deleted on YouTube leave dead links — drop their gallery entries.
+            // Broadcasts deleted remotely leave dead links; drop their gallery entries.
             if !live.cleaned_up.is_empty() {
                 let meta = app.state::<Arc<crate::meta::MetaStore>>();
                 for id in &live.cleaned_up {
@@ -310,18 +272,15 @@ pub(crate) async fn try_start_live_broadcast(app: &AppHandle, game: Option<&str>
     }
 }
 
-/// Starts one configured audio source: a local TCP relay ffmpeg connects to
-/// as a network input, fed by the matching WASAPI capture thread.
+/// Starts one audio source: a local TCP relay fed by its capture thread.
 fn start_audio_source(
     source: &AudioSource,
-    // While set, captured bytes are dropped, shortening the track in step
-    // with the video frames the writer skips.
+    // While set, captured bytes are dropped in step with skipped video frames.
     capture_paused: Arc<std::sync::atomic::AtomicBool>,
-    // Recorded game's pid when a dedicated Game track exists — default-endpoint
-    // system sources switch to exclude-mode loopback to avoid double capture.
+    // Game pid when a dedicated Game track exists; default-endpoint system sources then exclude it.
     exclude_game_pid: Option<u32>,
 ) -> Result<(AudioStreamSpec, RelayedAudioCapture), String> {
-    // Per-app sources capture via process loopback instead of a device.
+    // Per-app sources use process loopback instead of a device.
     if let AudioSource::Application { exe, label, .. } = source {
         let pid = audio_capture::find_session_pid(exe)
             .ok_or_else(|| format!("{exe} has no active audio session (not running?)"))?;
@@ -344,8 +303,7 @@ fn start_audio_source(
         AudioSource::Application { .. } => unreachable!("handled above"),
     };
 
-    // Exclude-mode loopback is pinned to the default endpoint by the API —
-    // only swap it in when this source is actually the default device.
+    // Exclude-mode loopback only works on the default endpoint.
     if let (Some(game_pid), AudioFlow::Render) = (exclude_game_pid, flow) {
         let is_default = audio_capture::default_render_device_id()
             .map(|d| d == device_id)
@@ -361,9 +319,8 @@ fn start_audio_source(
     start_relayed(label, source.in_main_mix(), capture_paused, move |on_data| audio_capture::start_capture(device_id, flow, on_data))
 }
 
-/// Starts every configured, un-muted audio source; failures are logged and
-/// skipped. `game_pid` adds a dedicated "Game" track and makes default-device
-/// System Audio exclude that process so game sound lands on exactly one track.
+/// Starts every un-muted audio source, logging and skipping failures. `game_pid` adds a Game
+/// track and excludes that process from default-device system audio.
 pub(crate) fn start_configured_audio_sources(
     audio: &crate::config::AudioConfig,
     capture_paused: Arc<std::sync::atomic::AtomicBool>,
@@ -372,24 +329,20 @@ pub(crate) fn start_configured_audio_sources(
 ) -> (Vec<AudioStreamSpec>, Vec<RelayedAudioCapture>) {
     let separate = audio.separate_tracks;
     let game_session = game_pid.is_some();
-    // "Game audio only": the dedicated Game track replaces System Audio in
-    // the mix. Separate-tracks mode only demotes System Audio out of the mix;
-    // single-track mode drops it entirely to avoid doubling the game.
+    // Game audio only: the Game track replaces System Audio in the mix. Separate tracks only demote
+    // System Audio; single-track mode drops it to avoid doubling the game.
     let game_only = audio.game_audio_only && game_session;
-    // The Game capture runs in separate mode and in game-only single-track
-    // mode; plain single-track mode keeps the game inside system loopback.
-    // `force_own_audio` (an explicitly user-picked recording target, not an
-    // auto-detected game) always wants it, ignoring both settings.
+    // Game track exists in separate mode and game-only single-track mode; `force_own_audio`
+    // (an explicitly picked target) always wants it.
     let want_game_track = game_session && (separate || game_only || force_own_audio);
     log::info!(
         "audio setup: game_pid={game_pid:?} separate={separate} game_audio_only={} force_own_audio={force_own_audio} want_game_track={want_game_track}",
         audio.game_audio_only
     );
-    // Harmless when it can't apply (non-default device) — see the fallback
-    // in `start_audio_source`.
+    // Harmless when it can't apply; see `start_audio_source`.
     let exclude_pid = if separate { game_pid } else { None };
 
-    // Input-vs-game mix weighting (single-track mode, game sessions only).
+    // Input-vs-game weighting (single-track mode, game sessions only).
     let weight_for = |is_game_side: bool| -> f32 {
         match (game_session && !separate, audio.mix_priority) {
             (true, crate::config::MixPriority::Input) => if is_game_side { 0.45 } else { 1.0 },
@@ -401,8 +354,7 @@ pub(crate) fn start_configured_audio_sources(
     let sources: Vec<AudioSource> = audio.sources.iter()
         .filter(|s| s.is_enabled())
         .filter(|s| match s {
-            // game_only drops System Audio in single-track mode; separate
-            // mode keeps it as its own track.
+            // Dropped only in game-only single-track mode.
             AudioSource::SystemOutput { .. } => !audio.system_muted && (separate || !game_only),
             AudioSource::Microphone { .. } => !audio.mic_muted,
             // Per-app tracks aren't covered by the quick mutes.
@@ -437,13 +389,11 @@ pub(crate) fn start_configured_audio_sources(
             Ok((mut spec, handle)) => {
                 if !separate {
                     spec.mix_only = true;
-                    // Without the game split, "game side" covers everything
-                    // that isn't the microphone.
+                    // Without the game split, everything except the microphone is game side.
                     let is_mic = matches!(source, AudioSource::Microphone { .. });
                     spec.weight = weight_for(!is_mic);
                 } else if game_only && matches!(source, AudioSource::SystemOutput { .. }) {
-                    // The Game track already fills System Audio's spot in the
-                    // mix — keep this one out to avoid doubling the game.
+                    // The Game track already takes System Audio's place in the mix.
                     spec.main_mix = false;
                 }
                 audio_specs.push(spec);
@@ -456,9 +406,8 @@ pub(crate) fn start_configured_audio_sources(
     (audio_specs, audio_handles)
 }
 
-/// One connected ffmpeg client's audio feeder — the relay counterpart of
-/// `JobFeeder`. Each connection gets its own thread and bounded queue so a
-/// slow or stalled connection never blocks audio delivery to the others.
+/// One ffmpeg client's audio feeder with its own thread and bounded queue, so a stalled
+/// connection never blocks the others.
 struct AudioRelayConn {
     tx: Option<std::sync::mpsc::SyncSender<Arc<[u8]>>>,
     thread: Option<JoinHandle<()>>,
@@ -466,8 +415,7 @@ struct AudioRelayConn {
 
 impl AudioRelayConn {
     fn spawn(mut stream: std::net::TcpStream) -> Self {
-        // Audio chunks are tiny and frequent — a deeper queue than the video
-        // feeder's absorbs hiccups without meaningful buffered latency.
+        // Audio chunks are small and frequent, so a deeper queue adds no real latency.
         let (tx, rx) = std::sync::mpsc::sync_channel::<Arc<[u8]>>(16);
         let thread = std::thread::spawn(move || {
             while let Ok(bytes) = rx.recv() {
@@ -475,13 +423,12 @@ impl AudioRelayConn {
                     break;
                 }
             }
-            // Dropping `stream` closes the socket so ffmpeg sees EOF on this input.
+            // Dropping `stream` closes the socket so ffmpeg sees EOF.
         });
         Self { tx: Some(tx), thread: Some(thread) }
     }
 
-    /// Hands a chunk to this connection's thread. Returns `false` once that
-    /// thread has exited so the caller can drop the connection.
+    /// Queues a chunk. Returns `false` once the connection thread has exited.
     fn send(&self, bytes: Arc<[u8]>) -> bool {
         match &self.tx {
             Some(tx) => !matches!(tx.try_send(bytes), Err(std::sync::mpsc::TrySendError::Disconnected(_))),
@@ -509,8 +456,7 @@ pub(crate) struct RelayedAudioCapture {
 impl RelayedAudioCapture {
     pub(crate) fn stop(self) {
         self.capture.stop();
-        // Disconnect every connection before joining any, so one connection's
-        // catch-up time doesn't serialize behind another's.
+        // Disconnect all before joining any so catch-up times don't serialize.
         let mut conns: Vec<AudioRelayConn> = std::mem::take(&mut *self.relay_streams.lock().unwrap());
         for conn in conns.iter_mut() {
             conn.disconnect();
@@ -521,8 +467,7 @@ impl RelayedAudioCapture {
     }
 }
 
-/// Opens the TCP relay ffmpeg reads this audio track from, then starts the
-/// capture. The relay fans chunks out to all connected clients independently.
+/// Opens the TCP relay for this track, then starts capture. Chunks fan out to every client.
 fn start_relayed(
     label: String,
     main_mix: bool,
@@ -544,8 +489,7 @@ fn start_relayed(
         if capture_paused.load(std::sync::atomic::Ordering::Relaxed) {
             return; // paused capture: video frames are skipped too
         }
-        // Bursts arriving before a connection exists (or has caught up) are
-        // dropped, not queued; `retain` doubles as dead-connection cleanup.
+        // Chunks before a connection exists are dropped, not queued; `retain` also prunes dead ones.
         let shared: Arc<[u8]> = Arc::from(bytes);
         let mut streams = relay_write.lock().unwrap();
         streams.retain(|s| s.send(shared.clone()));
@@ -559,9 +503,8 @@ fn start_relayed(
 
 use encoder::JobFeeder;
 
-/// Spawns the writer thread owning the local/live ffmpeg children: pulls
-/// frames from `mailbox`, lazily spawns outputs once dimensions are known,
-/// and finishes remaining jobs gracefully when the mailbox closes.
+/// Writer thread owning the local/live ffmpeg jobs: spawns them once frame size is known and
+/// finishes them gracefully when the mailbox closes.
 #[allow(clippy::too_many_arguments)]
 fn spawn_writer_thread(
     app: AppHandle,
@@ -577,16 +520,15 @@ fn spawn_writer_thread(
     container: crate::config::VideoContainer,
     initial_live: Option<encoder::LiveStreamParams>,
     initial_local_path: Option<PathBuf>,
-    // Recorded window, when the target is a window — distinguishes
-    // "minimized" from "content just isn't changing".
+    // Recorded window, to tell "minimized" from "content unchanged".
     window_hwnd: Option<u32>,
-    // Privacy toggle: write an "Alt-tabbed" card while the window isn't foreground.
+    // Write an "Alt-tabbed" card while the window isn't foreground.
     alt_tab_privacy: bool,
-    // What to write while the window is minimized (card / black / pause).
+    // What to write while the window is minimized.
     minimized_behavior: crate::config::MinimizedBehavior,
-    // Flipped while paused so the audio callbacks drop their bytes in step.
+    // Set while paused so audio callbacks drop bytes in step.
     capture_paused: Arc<std::sync::atomic::AtomicBool>,
-    // The user's explicit pause toggle.
+    // The user's pause toggle.
     manual_paused: Arc<std::sync::atomic::AtomicBool>,
     control_rx: std::sync::mpsc::Receiver<WriterControl>,
     session_id: String,
@@ -597,37 +539,31 @@ fn spawn_writer_thread(
         let frame_interval = std::time::Duration::from_millis(1000 / fps.max(1) as u64);
         let mut local_job: Option<JobFeeder> = None;
         let mut live_job: Option<JobFeeder> = None;
-        // Wanted but not yet spawned — taken the instant `dims` is known.
+        // Wanted but not spawned yet; taken once `dims` is known.
         let mut pending_local: Option<PathBuf> = initial_local_path;
         let mut pending_live: Option<encoder::LiveStreamParams> = initial_live;
         let mut dims: Option<(u32, u32)> = None;
         let mut last_frame: Option<Arc<[u8]>> = None; // most recent real frame
         let mut warned_tiny = false;
         let mut tiny_since: Option<std::time::Instant> = None;
-        // Freeze mode: swallows the black frames delivered right after a
-        // minimized window is restored (see the grace logic below).
+        // Freeze mode: swallow the black frames right after a minimized window is restored.
         let mut was_minimized = false;
         let mut restore_grace: Option<std::time::Instant> = None;
         let mut cards: std::collections::HashMap<&'static str, Arc<[u8]>> = std::collections::HashMap::new();
-        // Periodic snapshot for the gallery's in-progress card; `None`
-        // forces one on the first eligible frame.
+        // Periodic snapshot for the in-progress card; `None` forces one on the first frame.
         let mut last_snapshot: Option<std::time::Instant> = None;
         const SNAPSHOT_INTERVAL: std::time::Duration = std::time::Duration::from_secs(3);
-        // Fail a start that never yields a frame (e.g. a capture the OS accepted
-        // but that produces nothing) instead of waiting forever in silence.
+        // Fail a start that never yields a frame instead of waiting silently.
         let started = std::time::Instant::now();
         const FIRST_FRAME_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
         let mut aborted_no_frames = false;
         loop {
-            // Apply pending on/off toggles before this tick's frame handling;
-            // starting or stopping one job never touches the other or the capture.
+            // Apply on/off toggles before handling this tick's frame.
             while let Ok(msg) = control_rx.try_recv() {
                 match msg {
                     WriterControl::EnableLocal(path) => pending_local = Some(path),
                     WriterControl::DisableLocal => {
-                        // Off its own thread — `.stop()` can now block a
-                        // while (see `EncodeJob::finish`), and blocking this
-                        // loop would stall the other job too.
+                        // Off-thread: `.stop()` can block (see `EncodeJob::finish`) and would stall the other job.
                         if let Some(j) = local_job.take() {
                             std::thread::spawn(move || j.stop());
                         }
@@ -642,9 +578,7 @@ fn spawn_writer_thread(
                     }
                 }
             }
-            // No frame yet after the timeout, and the target isn't merely
-            // minimized (a legitimately blank source): the capture never
-            // delivered anything, so surface it instead of hanging.
+            // No frame after the timeout and not minimized: the capture never delivered, so report it.
             if dims.is_none() && started.elapsed() > FIRST_FRAME_TIMEOUT
                 && placeholder::window_occlusion(window_hwnd, false) != placeholder::Occlusion::Minimized
             {
@@ -681,20 +615,14 @@ fn spawn_writer_thread(
                 }
             }
 
-            // Capture only delivers frames when content changes, so a timeout
-            // is not proof of minimization — repeat the last real frame to
-            // keep timeline/audio in sync; cards key off the window's real state.
+            // Capture only delivers on change, so a timeout isn't minimization; repeat the last frame
+            // to keep A/V in sync.
             match mailbox.pop_timeout(frame_interval) {
                 PopResult::Closed => break,
                 PopResult::Frame(msg) => {
-                    // Encoder dimensions lock in with the first frame — skip
-                    // launcher-splash-sized frames hardware encoders would
-                    // reject, until a plausible one arrives.
+                    // Encoder size locks in on the first frame, so skip splash-sized frames encoders would reject.
                     if dims.is_none() && (msg.width < MIN_CAPTURE_W || msg.height < MIN_CAPTURE_H) {
-                        // Some real windows (e.g. a compact media player) never grow
-                        // past this "splash screen" threshold — after a grace period,
-                        // accept the size we have rather than waiting forever, as long
-                        // as it clears the hardware encoders' actual minimum.
+                        // Some windows never grow past this; after a grace period accept any size above the hard minimum.
                         let past_grace = tiny_since.is_some_and(|t| t.elapsed() >= TINY_FRAME_GRACE);
                         let above_hard_floor = msg.width >= HARD_MIN_CAPTURE_W && msg.height >= HARD_MIN_CAPTURE_H;
                         if !(past_grace && above_hard_floor) {
@@ -708,8 +636,7 @@ fn spawn_writer_thread(
                         log::info!("capture frames stayed {}x{} after the grace period — starting the encoder at that size", msg.width, msg.height);
                     }
                     if dims.is_none() {
-                        // The even size ffmpeg is told via `-s`; frames and
-                        // placeholder cards are cropped/rendered to match.
+                        // Even size passed via `-s`; frames and cards are fit to it.
                         dims = Some(encoder::even_dims(msg.width, msg.height));
                         let (w, h) = dims.unwrap();
                         mailbox.set_target((w, h));
@@ -740,19 +667,15 @@ fn spawn_writer_thread(
                             }
                         }
                     }
-                    // Freeze mode, right after restore: the first frames are
-                    // black until the desktop recomposites — keep the frozen
-                    // picture until a real frame arrives (bounded by the grace window).
+                    // Freeze mode after restore: frames stay black until the desktop recomposites, so keep the
+                    // frozen picture (bounded by the grace window).
                     let in_grace = minimized_behavior == crate::config::MinimizedBehavior::Freeze
                         && (was_minimized || restore_grace.map(|u| std::time::Instant::now() < u).unwrap_or(false));
                     if in_grace && encoder::frame_is_black(&msg) {
-                        // swallow it — last_frame stays frozen
+                        // Swallow it; last_frame stays frozen.
                     } else {
                         restore_grace = None;
-                        // Scaled/cropped to the size the encoder started
-                        // with — `msg.width/height` can differ from `dims`
-                        // if the recorded window's been resized since (see
-                        // `encoder::fit_frame_to_dims`).
+                        // Fit to the encoder's starting size; the window may have been resized since.
                         let (dw, dh) = dims.unwrap();
                         last_frame = Some(encoder::frame_to_nv12(msg, dw, dh));
                     }
@@ -769,8 +692,7 @@ fn spawn_writer_thread(
             }
             let occlusion_paused = occlusion == placeholder::Occlusion::Minimized
                 && minimized_behavior == crate::config::MinimizedBehavior::Pause;
-            // Paused: skip video and signal the audio callbacks to drop
-            // their bytes so all streams stay in lockstep.
+            // Paused: skip video and have audio drop bytes so streams stay in lockstep.
             let paused = occlusion_paused || manual_paused.load(Ordering::Relaxed);
             capture_paused.store(paused, Ordering::Relaxed);
             if paused {
@@ -785,9 +707,7 @@ fn spawn_writer_thread(
                 _ => last_frame.clone(),
             };
 
-            // Periodic snapshot for the gallery's in-progress card — only
-            // while a local file exists, and off-thread so the JPEG encode
-            // never delays frame feeding.
+            // In-progress card snapshot, only while a local file exists; off-thread so encoding never delays frames.
             if local_job.is_some() {
                 if let (Some(b), Some((w, h))) = (&bytes, dims) {
                     if last_snapshot.map(|t| t.elapsed() >= SNAPSHOT_INTERVAL).unwrap_or(true) {
@@ -797,8 +717,7 @@ fn spawn_writer_thread(
                 }
             }
 
-            // Each job has its own feeder — one falling behind or dying never
-            // blocks the other, or this loop's ability to notice a Stop.
+            // Separate feeders: one job falling behind never blocks the other or this loop.
             if let Some(bytes) = bytes {
                 if let Some(j) = local_job.as_ref() {
                     if !j.send(bytes.clone()) {
@@ -812,8 +731,7 @@ fn spawn_writer_thread(
                 }
             }
         }
-        // Disconnect both first, then stop both concurrently so neither's
-        // (now potentially slow) stop serializes behind the other's.
+        // Disconnect both first so their stops run concurrently.
         if let Some(j) = local_job.as_mut() {
             j.disconnect();
         }
@@ -828,8 +746,8 @@ fn spawn_writer_thread(
         if let Some(t) = live_stop {
             let _ = t.join();
         }
-        // Frameless abort: tear the (still "active") session down so the tray/
-        // HUD reset — off-thread, since stop_recording joins this very thread.
+        // Frameless abort: stop the session so the tray and HUD reset. Off-thread, since
+        // stop_recording joins this thread.
         if aborted_no_frames {
             let app2 = app.clone();
             let sid = session_id.clone();
@@ -842,8 +760,7 @@ fn spawn_writer_thread(
     })
 }
 
-/// Best-effort thumbnail for the gallery's in-progress card, encoded off-thread
-/// from the raw frame already in hand (the output file isn't safe to read mid-mux).
+/// Thumbnail for the in-progress card from the frame in hand; the file isn't readable mid-mux.
 fn spawn_live_thumbnail_snapshot(app: AppHandle, nv12: Arc<[u8]>, width: u32, height: u32) {
     std::thread::spawn(move || {
         let Some(jpeg) = nv12_to_jpeg(&nv12, width, height) else { return };
@@ -853,8 +770,7 @@ fn spawn_live_thumbnail_snapshot(app: AppHandle, nv12: Arc<[u8]>, width: u32, he
     });
 }
 
-/// An NV12 frame to a downscaled JPEG — same ~320px-wide convention as the
-/// gallery's cached thumbnails.
+/// NV12 to a ~320px-wide JPEG, matching the cached thumbnails.
 fn nv12_to_jpeg(nv12: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
     if width == 0 || height == 0 {
         return None;
@@ -872,9 +788,8 @@ fn nv12_to_jpeg(nv12: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Stops the session only if it's still the same one this job belonged to.
-/// Returns whether it was — callers use that to tell a genuine crash apart
-/// from ffmpeg exiting as part of a stop the app already initiated.
+/// Stops the session only if it's still the one this job belonged to. The result tells a crash
+/// from ffmpeg exiting during a stop the app started.
 async fn stop_if_still_current(app: &AppHandle, session_id: &str) -> bool {
     let current = app.state::<Arc<RecordingManager>>().current_session();
     let still_current = current.map(|s| s.id) == Some(session_id.to_string());
@@ -886,9 +801,7 @@ async fn stop_if_still_current(app: &AppHandle, session_id: &str) -> bool {
     still_current
 }
 
-/// Live-specific version of `stop_if_still_current`: the session can stay
-/// current (local recording keeps going) after `live` is intentionally
-/// turned off, so this checks `session.live` itself, not just the session id.
+/// Live variant: the session stays current after live is turned off, so this checks `session.live`.
 async fn stop_if_live_still_expected(app: &AppHandle, session_id: &str) -> bool {
     let current = app.state::<Arc<RecordingManager>>().current_session();
     let live_still_expected = current.as_ref().is_some_and(|s| s.id == session_id && s.live);
@@ -900,15 +813,13 @@ async fn stop_if_live_still_expected(app: &AppHandle, session_id: &str) -> bool 
     live_still_expected
 }
 
-/// One completed ffmpeg `-progress` report: the windowed bitrate (`None` for
-/// the very first report) and the file's cumulative size so far.
+/// One `-progress` report: windowed bitrate (`None` on the first) and cumulative file size.
 struct ProgressReport {
     kbps: Option<f64>,
     total_bytes: u64,
 }
 
-/// Parses ffmpeg `-progress` reports into a windowed bitrate, since ffmpeg's
-/// own `bitrate=` field is a cumulative average too slow to reflect current health.
+/// Windowed bitrate from `-progress`; ffmpeg's own `bitrate=` is a slow cumulative average.
 struct ProgressRateTracker {
     buf: String,
     cur_size: Option<u64>,
@@ -922,7 +833,7 @@ impl ProgressRateTracker {
         Self { buf: String::new(), cur_size: None, cur_time_us: None, prev_size: None, prev_time_us: None }
     }
 
-    /// Feeds a raw stdout chunk; returns every report completed by it.
+    /// Feeds a stdout chunk; returns the reports it completed.
     fn feed(&mut self, bytes: &[u8]) -> Vec<ProgressReport> {
         self.buf.push_str(&String::from_utf8_lossy(bytes));
         let mut out = Vec::new();
@@ -964,9 +875,8 @@ struct ActiveRecordingMarker {
     container: crate::config::VideoContainer,
 }
 
-/// Written when a local recording starts, removed once its encoder is seen
-/// stopping. A marker still present at the next startup means the app was
-/// killed or crashed mid-write — `check_crash_recovery` surfaces the leftover.
+/// Written when a local recording starts and removed when its encoder stops. One left at
+/// startup means a crash mid-write; see `check_crash_recovery`.
 fn write_active_recording_marker(app: &AppHandle, path: &std::path::Path, container: &crate::config::VideoContainer) {
     let Some(marker_path) = active_recording_marker_path(app) else { return };
     let marker = ActiveRecordingMarker { path: path.to_path_buf(), container: container.clone() };
@@ -977,8 +887,7 @@ fn write_active_recording_marker(app: &AppHandle, path: &std::path::Path, contai
     let _ = std::fs::write(&marker_path, json);
 }
 
-/// Only clears the marker if it still points at `path` — an old job's finish
-/// watcher must never remove the marker a newer job wrote for its own file.
+/// Clears the marker only if it still points at `path`, so an old job can't remove a newer one's.
 fn clear_active_recording_marker_if_matches(app: &AppHandle, path: &std::path::Path) {
     let Some(marker_path) = active_recording_marker_path(app) else { return };
     let Ok(bytes) = std::fs::read(&marker_path) else { return };
@@ -988,9 +897,8 @@ fn clear_active_recording_marker_if_matches(app: &AppHandle, path: &std::path::P
     }
 }
 
-/// Checked once at startup. A leftover marker means the previous run crashed
-/// mid-write. Crash-safe containers are surfaced as-is; a plain MP4/MOV has
-/// no index yet, so a best-effort ffmpeg repair is attempted instead.
+/// Runs once at startup. Crash-safe containers are surfaced as-is; MP4/MOV have no index yet,
+/// so an ffmpeg repair is attempted.
 pub fn check_crash_recovery(app: &AppHandle) {
     let Some(marker_path) = active_recording_marker_path(app) else { return };
     let Ok(bytes) = std::fs::read(&marker_path) else { return }; // no marker = last shutdown was clean
@@ -1005,8 +913,7 @@ pub fn check_crash_recovery(app: &AppHandle) {
     });
 }
 
-/// Holds the most recent `check_crash_recovery` outcome so the gallery can
-/// still pull it if it wasn't mounted (listening) when the event fired.
+/// Last crash-recovery outcome, so the UI can fetch it if it missed the event.
 #[derive(Default)]
 pub struct CrashRecoveryState(Mutex<Option<serde_json::Value>>);
 
@@ -1016,8 +923,7 @@ impl CrashRecoveryState {
     }
 }
 
-/// `outcome`: "durable", "repaired", or "failed". `path` is absolute so the
-/// gallery can show the recovered video directly in its modal.
+/// `outcome`: "durable", "repaired" or "failed". `path` is absolute so the UI can open it.
 fn report_crash_recovery(app: &AppHandle, name: &str, path: &std::path::Path, outcome: &str) {
     let payload = serde_json::json!({ "name": name, "path": path.to_string_lossy(), "outcome": outcome });
     if let Some(state) = app.try_state::<Arc<CrashRecoveryState>>() {
@@ -1067,15 +973,14 @@ async fn recover_interrupted_recording(app: &AppHandle, marker: ActiveRecordingM
     report_crash_recovery(app, &name, &marker.path, "failed");
 }
 
-/// `EncodeJob::finish()` only closes ffmpeg's stdin; draining the event
-/// channel to closed is the real "output file is complete" signal, so this
-/// watcher — not the writer thread's join — decides when to show the file.
+/// `finish()` only closes stdin; the event channel closing is the real "file complete" signal,
+/// so this watcher decides when to show the file.
 fn spawn_local_finish_watcher(app: AppHandle, mut rx: crate::host::async_runtime::Receiver<crate::host::process::CommandEvent>, output_path: PathBuf, session_id: String) {
     use crate::host::process::CommandEvent;
     crate::host::async_runtime::spawn(async move {
         log::info!("ffmpeg finish watcher started for {}", output_path.display());
         let mut exit_code = None;
-        // Derives the recent measured output rate for the UI's live bitrate.
+        // Measured output rate for the live bitrate display.
         let mut tracker = ProgressRateTracker::new();
         while let Some(event) = rx.recv().await {
             match event {
@@ -1096,18 +1001,16 @@ fn spawn_local_finish_watcher(app: AppHandle, mut rx: crate::host::async_runtime
             }
         }
         log::info!("ffmpeg finish watcher: channel closed for {} (exit code {:?})", output_path.display(), exit_code);
-        // The encoder was seen stopping — clean or not, crash recovery has
-        // nothing left to do for this file.
+        // The encoder stopped, so crash recovery has nothing left to do for this file.
         clear_active_recording_marker_if_matches(&app, &output_path);
         let file_name = relative_video_name(&app, &output_path);
 
         if exit_code != Some(0) {
-            // Non-zero can also mean an intentional force-killed stop, not a
-            // crash — only report it if the session was genuinely still active.
+            // Non-zero can also be a force-killed stop; only report it if the session is still active.
             if stop_if_still_current(&app, &session_id).await {
                 crate::notify_error(&app, "Recording failed — the encoder exited with an error");
             }
-            // Drop a zero-byte leftover and its orphaned metadata entry.
+            // Drop a zero-byte leftover and its metadata entry.
             if std::fs::metadata(&output_path).map(|m| m.len() == 0).unwrap_or(false) {
                 let _ = std::fs::remove_file(&output_path);
             }
@@ -1125,9 +1028,8 @@ fn spawn_local_finish_watcher(app: AppHandle, mut rx: crate::host::async_runtime
     });
 }
 
-/// Live-feed counterpart of `spawn_local_finish_watcher` — no output file to
-/// clean up, just unexpected exits to surface. Also emits `live-stats`, the
-/// measured bitrate the stream-health UI compares against the target.
+/// Live counterpart of `spawn_local_finish_watcher`: surfaces unexpected exits and emits
+/// `live-stats` (measured bitrate).
 fn spawn_live_finish_watcher(app: AppHandle, mut rx: crate::host::async_runtime::Receiver<crate::host::process::CommandEvent>, session_id: String) {
     use crate::host::process::CommandEvent;
     crate::host::async_runtime::spawn(async move {
@@ -1152,9 +1054,7 @@ fn spawn_live_finish_watcher(app: AppHandle, mut rx: crate::host::async_runtime:
             }
         }
         if exit_code != Some(0) {
-            // Same reasoning — plus a plain "stop stream, keep recording"
-            // toggle leaves the session current too. Only alarm if `live`
-            // was still expected to be running.
+            // Stopping only the stream keeps the session current too, so alarm only if live was expected.
             if stop_if_live_still_expected(&app, &session_id).await {
                 crate::notify_error(&app, "Streaming stopped unexpectedly");
             }
@@ -1162,15 +1062,9 @@ fn spawn_live_finish_watcher(app: AppHandle, mut rx: crate::host::async_runtime:
     });
 }
 
-/// Shared setup for every recording entry point: mutual-exclusion checks,
-/// settings, encoder resolution, output path, and audio-source startup.
-/// `folder_override` wins over the game's default folder if set. `force_own_audio`
-/// makes `game_pid`'s dedicated track unconditional, ignoring the "Game audio
-/// only" / separate-tracks settings that otherwise gate it — for an
-/// explicitly user-picked recording target (recorder's Window mode), where
-/// capturing that process's own audio is the whole point regardless of
-/// general audio preferences, rather than the auto-detected-game case those
-/// settings were designed around.
+/// Shared setup for every recording start: exclusion checks, settings, encoder, output path and
+/// audio. `folder_override` beats the game's default folder. `force_own_audio` makes the
+/// `game_pid` track unconditional, for an explicitly picked window.
 #[allow(clippy::type_complexity)]
 async fn prepare(app: &AppHandle, game_name: Option<&str>, game_pid: Option<u32>, folder_override: Option<&str>, force_own_audio: bool) -> Result<(
     crate::config::VideoSettings,
@@ -1184,44 +1078,31 @@ async fn prepare(app: &AppHandle, game_name: Option<&str>, game_pid: Option<u32>
     if manager.is_recording() {
         return Err("A recording is already in progress".into());
     }
-    // Fail fast if ffmpeg can't be run at all (e.g. a packaged build whose
-    // bundled ffmpeg is missing or failed its integrity check) — otherwise the
-    // capture starts but can never write a file, looking like a silent hang.
+    // Fail fast if ffmpeg can't run; otherwise capture starts but never writes, like a silent hang.
     if let Err(e) = crate::integrity::ffmpeg_sidecar(app) {
         log::error!("cannot start recording — ffmpeg unavailable: {e}");
         return Err(format!("ffmpeg is unavailable — {e}"));
     }
-    // Safety net in case startup's status check (see `lib.rs`) hasn't resolved
-    // yet — just re-checks the cached OS decision, never prompts (a live OS
-    // consent dialog popping up mid-recording-start would be jarring; the
-    // explainer modal/titlebar warning icon own that flow instead).
+    // Fallback if the startup check hasn't resolved; only reads the cached OS decision, never prompts.
     static BORDERLESS_REQUESTED: std::sync::Once = std::sync::Once::new();
     BORDERLESS_REQUESTED.call_once(|| {
         let _ = crate::host::async_runtime::spawn_blocking(|| crate::win_util::capability_status(crate::win_util::CapabilityKind::BorderlessCapture));
     });
-    // Atomically reserves the start slot — see `RecordingManager::starting`'s
-    // doc comment for why the `is_recording()` check above isn't enough on
-    // its own. Released automatically (even on an early `?` return below or
-    // in a caller) once `StartGuard` drops.
+    // Reserves the start slot atomically (see `RecordingManager::starting`); released when
+    // `StartGuard` drops.
     if manager.starting.compare_exchange(
         false, true, std::sync::atomic::Ordering::AcqRel, std::sync::atomic::Ordering::Acquire,
     ).is_err() {
         return Err("A recording is already starting".into());
     }
     let start_guard = StartGuard(manager.clone());
-    // A stop's teardown (closing capture, joining the writer thread, stopping
-    // audio) runs detached so Stop itself returns instantly — but starting a
-    // new session while that's still shutting down risks contending for the
-    // same capture device or GPU encoder session. Wait it out first.
-    // (The lock is taken in its own statement, not the `if let`'s scrutinee —
-    // a temporary `MutexGuard` there would otherwise live until the end of
-    // the block, across the `.await`, and `MutexGuard` isn't `Send`.)
+    // Wait for a previous stop's detached teardown so the new session doesn't contend for the
+    // capture device or encoder. The lock is its own statement so the guard isn't held across `.await`.
     let pending_teardown = manager.pending_teardown.lock().unwrap().take();
     if let Some(handle) = pending_teardown {
         let _ = crate::host::async_runtime::spawn_blocking(move || handle.join()).await;
     }
-    // A running replay buffer stays running — each pipeline has its own
-    // capture session, encoder process, and audio captures.
+    // A running replay buffer keeps running; it has its own capture, encoder and audio.
 
     let store = app.state::<Arc<ConfigStore>>();
     let settings = store.get();
@@ -1235,14 +1116,12 @@ async fn prepare(app: &AppHandle, game_name: Option<&str>, game_pid: Option<u32>
         }
     }
     let encoder = resolve_encoder(app, &video.encoder).await;
-    // A detected game gets its own subdirectory; a chosen folder nests one
-    // level inside it (`<Game>/<Folder>/...`), or directly under the root
-    // when no game is detected.
+    // A detected game gets its own subdirectory; a chosen folder nests inside it, or under the root
+    // when there's no game.
     let mut dir = settings.resolved_recordings_dir();
     if let Some(name) = game_name {
         dir = dir.join(crate::drive::sanitize_filename(name));
-        // Best-effort custom Explorer icon for the game's recordings folder;
-        // cheap after the first time, so it just runs on every session start.
+        // Custom folder icon for the game; cheap after the first time.
         let icons = app.state::<Arc<crate::icon_cache::IconCache>>();
         match crate::games_db::best_icon_bytes(app, &icons, name) {
             Some(bytes) => {
@@ -1257,14 +1136,12 @@ async fn prepare(app: &AppHandle, game_name: Option<&str>, game_pid: Option<u32>
     }
     let output_path = make_video_save_path(&dir, video.container.extension(), "").map_err(|e| e.to_string())?;
 
-    // Shared pause flag: set by the writer loop while paused; audio
-    // callbacks drop their bytes while it's set.
+    // Set by the writer while paused; audio callbacks drop bytes while set.
     let capture_paused = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let paused_for_audio = capture_paused.clone();
     let audio_config = video.audio.clone();
-    // Spawned now but joined later, alongside the video capture start —
-    // audio device negotiation and capture setup are independent costs, and
-    // running them side by side roughly halves start-to-first-frame latency.
+    // Joined later with the video capture start; running both in parallel roughly halves
+    // start-to-first-frame latency.
     let audio_task = crate::host::async_runtime::spawn_blocking(move || {
         start_configured_audio_sources(&audio_config, paused_for_audio, game_pid, force_own_audio)
     });
@@ -1276,8 +1153,7 @@ async fn prepare(app: &AppHandle, game_name: Option<&str>, game_pid: Option<u32>
 fn finish_starting(
     app: &AppHandle,
     target: RecordTarget,
-    // Effective video settings (post per-game overrides) from `prepare` —
-    // not re-read from config, which would lose the overrides.
+    // Effective settings from `prepare`, including per-game overrides.
     video: crate::config::VideoSettings,
     encoder: EncoderChoice,
     output_path: PathBuf,
@@ -1287,9 +1163,7 @@ fn finish_starting(
     capture_handle: CaptureHandle,
     capture_paused: Arc<std::sync::atomic::AtomicBool>,
     live: Option<crate::drive::youtube::LiveBroadcast>,
-    // False for stream-only mode. `output_path` is still reserved by
-    // `prepare` (cheap, no file created) so nothing below needs an
-    // `Option<PathBuf>` — it just never becomes a real local job.
+    // False for stream-only mode. `output_path` is still reserved (no file created) but never written.
     local_enabled: bool,
 ) -> RecordingSession {
     let window_hwnd = match &target {
@@ -1302,9 +1176,8 @@ fn finish_starting(
     let manual_paused = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let is_live = live.is_some();
     let (live_bid, live_title) = live.as_ref().map(|l| (l.broadcast_id.clone(), l.title.clone())).unzip();
-    // Streaming is an additional output; the local file keeps its configured
-    // quality. Only the live feed is capped against `YoutubeLiveSettings` —
-    // exceeding YouTube's ingest limits makes a stream stutter or freeze.
+    // Only the live feed is capped; exceeding ingest limits makes a stream stutter. The local file
+    // keeps its configured quality.
     let live_params = live.map(|l| {
         let cap = app.state::<Arc<ConfigStore>>().get().video.youtube_live.clone();
         encoder::LiveStreamParams {
@@ -1364,8 +1237,7 @@ fn finish_starting(
         output_dir: output_path.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| output_path.clone()),
     });
 
-    // Per-file metadata for a Window-target session — skipped in stream-only
-    // mode, where `output_path` was only reserved, never written to.
+    // Skipped in stream-only mode, where `output_path` is never written.
     if local_enabled {
         if let RecordTarget::Window { app: app_name, .. } = &session.target {
             let file_name = relative_video_name(app, &session.output_path);
@@ -1373,11 +1245,8 @@ fn finish_starting(
                 app.state::<Arc<crate::meta::MetaStore>>().set(
                     file_name,
                     crate::meta::VideoMeta {
-                        // Not the window's raw title-bar text (e.g. "RAGE
-                        // Multiplayer") — that's static per app, identical
-                        // across every recording of it, and less useful
-                        // than the gallery's own filename/timestamp fallback
-                        // (see `displayTitle` in VideoGrid.jsx).
+                        // The window title is the same for every recording of an app; the filename/timestamp fallback
+                        // is more useful.
                         title: None,
                         app: Some(app_name.clone()),
                         created: Some(session.started_at),
@@ -1393,8 +1262,7 @@ fn finish_starting(
         }
     }
 
-    // When live-streaming: a virtual "YouTube Stream" entry tracks the
-    // broadcast itself, alongside the local-file entry above.
+    // When streaming, a virtual live entry tracks the broadcast alongside the local file.
     if let Some(bid) = &live_bid {
         let entry_name = format!("yt_{bid}");
         let mut stats: Vec<String> = Vec::new();
@@ -1419,8 +1287,7 @@ fn finish_starting(
                 kind: Some("youtube_live".to_string()),
                 stream_info: Some(stats.join(" · ")),
                 duration_secs: None,
-                // A broadcast id doubles as the video id once live, so the
-                // gallery reads `youtube_video_id` uniformly for every kind.
+                // A broadcast id doubles as the video id once live.
                 youtube_video_id: Some(bid.clone()),
                 tags: Vec::new(),
                 favorite: false,
@@ -1429,7 +1296,7 @@ fn finish_starting(
         let _ = app.emit("video-saved", serde_json::json!({ "name": entry_name }));
     }
 
-    // Icon caching only applies to an actually-captured window.
+    // Icon caching only applies to a captured window.
     if let RecordTarget::Window { hwnd, app: app_name, .. } = &session.target {
         let icon_cache = app.state::<Arc<crate::icon_cache::IconCache>>().inner().clone();
         #[cfg(windows)]
@@ -1437,11 +1304,7 @@ fn finish_starting(
         let (app_name, hwnd) = (app_name.clone(), *hwnd);
         std::thread::spawn(move || {
             icon_cache.cache_from_hwnd(&app_name, hwnd);
-            // A plain window pick (not an auto-detected catalog game) has no
-            // games-db entry at all, so it never gets its own overrides/toggle
-            // and won't show a "Playing now" badge next time — auto-register
-            // it as a custom game the first time it's recorded, same as if
-            // the user had added it by hand via Settings > Games.
+            // A plain window pick has no games-db entry, so register it as a custom game on first record.
             #[cfg(windows)]
             if let Some(exe) = crate::capture::pid_for_hwnd(hwnd).and_then(crate::capture::exe_for_pid) {
                 if !games.is_known_exe(&exe) {
@@ -1461,9 +1324,7 @@ fn finish_starting(
     session
 }
 
-/// A window target counts as a "session" recording of that app/game (its own
-/// toast category and icon); monitor/area captures fall under the plain
-/// "recording" category. Shared by started/stopped/discarded notifications.
+/// Window targets notify as a session of that app; monitor/area captures as plain recording.
 fn notify_recording_toast(app: &AppHandle, title: &str, target: &RecordTarget) {
     match target {
         RecordTarget::Window { app: name, .. } => {
@@ -1475,8 +1336,7 @@ fn notify_recording_toast(app: &AppHandle, title: &str, target: &RecordTarget) {
     }
 }
 
-/// Swaps in the recording tray icon and keeps the tray menu's elapsed-time
-/// row ticking once a second while this recording is still the active one.
+/// Sets the recording tray icon and ticks the elapsed-time row while this session is active.
 fn start_tray_status_loop(app: &AppHandle, session_id: String) {
     crate::tray::set_tray_recording(app, true);
     crate::tray::refresh_tray_menu(app);
@@ -1496,9 +1356,8 @@ fn start_tray_status_loop(app: &AppHandle, session_id: String) {
     });
 }
 
-/// Cleans up what `prepare()` already started when the capture step after it
-/// fails — audio captures need an explicit `.stop()` (no `Drop` impl), and a
-/// pre-created live broadcast would otherwise sit stuck as "upcoming" forever.
+/// Undoes `prepare()` after a failed capture start: audio needs an explicit `.stop()`, and a
+/// pre-created broadcast would stay "upcoming" forever.
 fn cleanup_failed_start(app: &AppHandle, audio_handles: Vec<RelayedAudioCapture>, live: Option<crate::drive::youtube::LiveBroadcast>) {
     for handle in audio_handles {
         handle.stop();
@@ -1517,12 +1376,8 @@ pub async fn start_window_recording(
     start_window_recording_live(app, hwnd, title, app_name, None, None, true, false).await
 }
 
-/// Like `start_window_recording`, with an optional pre-created live
-/// broadcast and recording-folder override. `local_enabled` is false only
-/// for stream-only mode. `force_own_audio` — see `prepare`'s doc comment —
-/// is true only for the recorder's explicit Window-mode pick, not the
-/// auto-detected-game callers, which keep respecting the audio settings as
-/// before.
+/// `start_window_recording` with an optional broadcast and folder override. `local_enabled` is false
+/// only in stream-only mode; `force_own_audio` is set only for an explicit window pick.
 pub async fn start_window_recording_live(
     app: &AppHandle,
     hwnd: u32,
@@ -1533,10 +1388,7 @@ pub async fn start_window_recording_live(
     local_enabled: bool,
     force_own_audio: bool,
 ) -> Result<RecordingSession, String> {
-    // `audio_pid_for_hwnd` (not the plain `pid_for_hwnd`): for a UWP/MSIX app
-    // hosted by ApplicationFrameHost.exe, the window's owning process isn't
-    // the one that actually renders audio — it resolves the real app's pid
-    // instead so the "Game"/window audio track isn't silent for those apps.
+    // For UWP apps the window's owner isn't the audio process; this resolves the real one.
     let window_pid = crate::capture::audio_pid_for_hwnd(hwnd);
     log::info!("start_window_recording_live: hwnd={hwnd} app_name={app_name:?} resolved_pid={window_pid:?} force_own_audio={force_own_audio}");
     let (video, encoder, output_path, capture_paused, audio_task, _start_guard) =
@@ -1582,14 +1434,13 @@ pub async fn start_window_recording_live(
     ))
 }
 
-/// Records the primary monitor (whole screen).
+/// Records the primary monitor.
 pub async fn start_monitor_recording(app: &AppHandle) -> Result<RecordingSession, String> {
     start_monitor_recording_live(app, None, None, true).await
 }
 
-/// Like `start_monitor_recording`, with an optional pre-created live
-/// broadcast and recording-folder override. `local_enabled` false is
-/// stream-only mode.
+/// `start_monitor_recording` with an optional broadcast and folder override; `local_enabled`
+/// false is stream-only mode.
 pub async fn start_monitor_recording_live(app: &AppHandle, live: Option<crate::drive::youtube::LiveBroadcast>, folder_override: Option<String>, local_enabled: bool) -> Result<RecordingSession, String> {
     let (video, encoder, output_path, capture_paused, audio_task, _start_guard) = prepare(app, None, None, folder_override.as_deref(), false).await?;
     let mailbox = FrameMailbox::new();
@@ -1631,14 +1482,12 @@ pub async fn start_monitor_recording_live(app: &AppHandle, live: Option<crate::d
     ))
 }
 
-/// Records an arbitrary rectangle (absolute virtual-screen coordinates) by
-/// capturing the monitor containing it and cropping every frame down to it.
+/// Records a virtual-screen rectangle by capturing its monitor and cropping every frame.
 pub async fn start_area_recording(app: &AppHandle, x: i32, y: i32, w: u32, h: u32) -> Result<RecordingSession, String> {
     start_area_recording_live(app, x, y, w, h, None).await
 }
 
-/// Like `start_area_recording`, with an optional pre-created live broadcast
-/// (see `start_monitor_recording_live`'s doc comment).
+/// `start_area_recording` with an optional broadcast (see `start_monitor_recording_live`).
 pub async fn start_area_recording_live(app: &AppHandle, x: i32, y: i32, w: u32, h: u32, live: Option<crate::drive::youtube::LiveBroadcast>) -> Result<RecordingSession, String> {
     let (video, encoder, output_path, capture_paused, audio_task, _start_guard) = prepare(app, None, None, None, false).await?;
     let mailbox = FrameMailbox::new();
@@ -1682,18 +1531,14 @@ pub async fn start_area_recording_live(app: &AppHandle, x: i32, y: i32, w: u32, 
     ))
 }
 
-/// Tears down a stopped recording's capture/writer/audio threads on a
-/// detached thread, so a slow native teardown never blocks Stop's response.
-/// The `JoinHandle` is stashed on the manager (not just fired-and-forgotten)
-/// so a start request right on Stop's heels can wait for this to actually
-/// finish instead of racing it for the same capture device/encoder session.
+/// Tears down capture, writer and audio on a detached thread so Stop returns at once. The handle
+/// is kept so a following start can wait for it.
 fn teardown_active(app: &AppHandle, active: ActiveRecording) {
     let manager = app.state::<Arc<RecordingManager>>().inner().clone();
     let session_id = active.session.id.clone();
     let handle = std::thread::spawn(move || {
         log::info!("teardown[{session_id}]: stopping capture");
-        // `on_closed` doesn't fire on a manual stop, so the mailbox must be
-        // closed explicitly or the writer thread parks in `pop()` forever.
+        // `on_closed` doesn't fire on a manual stop; close the mailbox or the writer parks in `pop()`.
         if let Some(handle) = active.capture_handle {
             match handle.stop() {
                 Ok(()) => log::info!("teardown[{session_id}]: capture stopped"),
@@ -1722,8 +1567,7 @@ pub fn stop_recording(app: &AppHandle) -> Result<PathBuf, String> {
     crate::tray::refresh_tray_menu(app);
 
     let output_path = active.session.output_path.clone();
-    // Report "stopped" the instant the slot is freed, not after teardown.
-    // The file isn't done yet; the finish watcher emits `video-saved` later.
+    // Report "stopped" as soon as the slot is free; `video-saved` comes later from the finish watcher.
     let _ = app.emit("recording-stopped", &active.session);
     notify_recording_toast(app, "Recording stopped", &active.session.target);
     crate::sound::play(&app.state::<Arc<ConfigStore>>().get().sound_effects.recording_stopped);
@@ -1735,8 +1579,7 @@ pub fn stop_recording(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(output_path)
 }
 
-/// Stamps the session length onto the gallery's virtual YouTube-live entry
-/// so the card can show a duration without a YouTube API round-trip.
+/// Stamps the session length onto the virtual live entry so it shows a duration without an API call.
 fn finalize_live_entry(app: &AppHandle, broadcast_id: &str, started_at: i64) {
     let meta = app.state::<Arc<crate::meta::MetaStore>>();
     let key = format!("yt_{broadcast_id}");
@@ -1747,8 +1590,7 @@ fn finalize_live_entry(app: &AppHandle, broadcast_id: &str, started_at: i64) {
     let _ = app.emit("video-saved", serde_json::json!({ "name": key }));
 }
 
-/// Best-effort close of the session's YouTube broadcast (the RTMP feed
-/// dropping triggers auto-stop anyway; this just makes it immediate).
+/// Best-effort close of the live broadcast; the feed dropping ends it anyway, this is faster.
 fn end_live_broadcast_detached(app: &AppHandle, broadcast_id: String, notify_link: bool) {
     let app = app.clone();
     crate::host::async_runtime::spawn(async move {
@@ -1764,8 +1606,8 @@ fn end_live_broadcast_detached(app: &AppHandle, broadcast_id: String, notify_lin
     });
 }
 
-/// Like `stop_recording`, but discards: waits for teardown to finish so the
-/// files it deletes are fully written. Callers wrap this in `spawn_blocking`.
+/// Like `stop_recording` but discards; waits for teardown so the deleted files are complete.
+/// Blocking, so call it from `spawn_blocking`.
 pub fn cancel_recording(app: &AppHandle) -> Result<(), String> {
     let manager = app.state::<Arc<RecordingManager>>();
     let active = manager.active.lock().unwrap().take().ok_or("No recording in progress")?;
@@ -1781,7 +1623,7 @@ pub fn cancel_recording(app: &AppHandle) -> Result<(), String> {
         end_live_broadcast_detached(app, bid, false);
     }
 
-    // As in `teardown_active`: the mailbox must be closed explicitly.
+    // As in `teardown_active`, close the mailbox explicitly.
     if let Some(handle) = active.capture_handle {
         let _ = handle.stop();
     }
@@ -1792,7 +1634,7 @@ pub fn cancel_recording(app: &AppHandle) -> Result<(), String> {
     for handle in active.audio_handles {
         handle.stop();
     }
-    // Each local off/on cycle produced a fresh file — discard all of them.
+    // Discard every file the local off/on cycles produced.
     let mut errors = Vec::new();
     for path in &local_files {
         if let Err(e) = std::fs::remove_file(path) {
@@ -1802,9 +1644,8 @@ pub fn cancel_recording(app: &AppHandle) -> Result<(), String> {
     if errors.is_empty() { Ok(()) } else { Err(errors.join("; ")) }
 }
 
-/// Turns the local file on/off independently of any live stream. Off
-/// finishes the current file; back on starts a brand new one. If this was
-/// the only active output, turning it off is just Stop. Returns the new state.
+/// Toggles the local file independently of the live feed; on starts a new file, and turning off
+/// the only output is a Stop. Returns the new state.
 pub async fn toggle_local_recording(app: &AppHandle) -> Result<bool, String> {
     let manager = app.state::<Arc<RecordingManager>>();
 
@@ -1874,8 +1715,7 @@ pub async fn toggle_local_recording(app: &AppHandle) -> Result<bool, String> {
     Ok(!local_on)
 }
 
-/// Turns the live feed on/off independently of the local file. Turning it
-/// back on starts a brand new broadcast. Returns the new state.
+/// Toggles the live feed independently of the local file; on starts a new broadcast. Returns the new state.
 pub async fn toggle_live_streaming(app: &AppHandle) -> Result<bool, String> {
     let manager = app.state::<Arc<RecordingManager>>();
 

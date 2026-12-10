@@ -1,11 +1,6 @@
-//! Integrity checks for ffmpeg/ffprobe and the game-art resource packs,
-//! which ship as loose files next to `capcove.exe` rather than compiled
-//! into it. Hashes are pinned from this build's exact bytes and checked
-//! once at startup. `ffmpeg_sidecar`/`ffprobe_sidecar` are the only
-//! sanctioned way to get a sidecar `Command` elsewhere in the codebase.
-//!
-//! `capcove.exe` itself ships unsigned, so these pins only guard against a
-//! loose file being swapped independently of the exe.
+//! Integrity checks for the ffmpeg/ffprobe sidecars and game-art resource packs, which ship
+//! as loose files next to the exe. Hashes are pinned per build and checked once at startup.
+//! `ffmpeg_sidecar`/`ffprobe_sidecar` are the only way to get a sidecar `Command`.
 
 #[cfg(windows)]
 mod win {
@@ -14,8 +9,7 @@ mod win {
     use std::sync::OnceLock;
     use crate::host::{AppHandle, Manager};
 
-    // Pinned to BtbN/FFmpeg-Builds' autobuild-2026-07-12-13-16 (N-125551-ga09be9b91e).
-    // Update alongside release.yml/build-artifacts.yml's download step when upgrading.
+    // Pinned to the ffmpeg build the release workflow downloads; update both together.
     #[cfg(target_arch = "x86_64")]
     const FFMPEG_SHA256: &str = "b6e37c0e4bf1c18bd019e8926c5809ecf734249bd48c227efacf019bd6528b92";
     #[cfg(target_arch = "x86_64")]
@@ -47,16 +41,13 @@ mod win {
         }
     }
 
-    /// Sidecars are resolved by `tauri-plugin-shell` as `<current_exe's dir>/<name>.exe` —
-    /// see `relative_command_path` in that crate — so this mirrors that exactly.
+    /// Sidecars live next to the current executable.
     fn sidecar_path(filename: &str) -> Option<PathBuf> {
         let exe = std::env::current_exe().ok()?;
         Some(exe.parent()?.join(filename))
     }
 
-    /// Verifies both sidecars once and caches the result — hashing two ~140MB
-    /// binaries isn't something to redo before every one of the many places
-    /// that spawn ffmpeg/ffprobe.
+    /// Verified once and cached; hashing two ~140MB binaries per spawn is too costly.
     fn sidecars_trusted() -> bool {
         static RESULT: OnceLock<bool> = OnceLock::new();
         *RESULT.get_or_init(|| {
@@ -79,15 +70,13 @@ mod win {
         Ok(crate::host::process::Command::new(path))
     }
 
-    // Loose resource-pack files; a mismatch degrades to "pack unavailable".
+    // Loose resource-pack files; a mismatch marks the pack unavailable.
     const RESOURCE_HASHES: &[(&str, &str)] = &[
         ("resources/game_icons.pack", "2a89913b3b59c2144f99aac5b12b147ddb303284304168c2acb5e474608c4e9d"),
         ("resources/game_covers.pack", "137f5252d68d888700daf84607f22e3ff15a24cfe82a6cdbb4b3d54d8adf9cfa"),
     ];
 
-    /// `true` only when `resource_rel_path` resolves and matches its pinned
-    /// hash. Cached per path so repeated pack lookups don't re-hash tens of
-    /// MB each time.
+    /// True only when the file resolves and matches its pinned hash. Cached per path.
     pub fn resource_trusted(app: &AppHandle, resource_rel_path: &str) -> bool {
         static CACHE: OnceLock<std::sync::Mutex<std::collections::HashMap<String, bool>>> = OnceLock::new();
         let cache = CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));

@@ -1,11 +1,9 @@
-//! Sets a custom Windows Explorer icon (via `desktop.ini`'s `[.ShellClassInfo]`)
-//! on a game's top-level recordings folder: a folder glyph with the game's own
-//! icon badged on top. Best-effort — any failure just leaves the default icon.
+//! Sets a custom Explorer icon (via `desktop.ini`) on a game's recordings folder: a folder glyph
+//! badged with the game icon. Best-effort; failures leave the default icon.
 
 use std::path::Path;
 
-/// Flat-fills an axis-aligned rounded rectangle (`[x0,y0]`–`[x1,y1]`, corner
-/// radius `r`, in pixels) directly into `canvas`, pixel by pixel.
+/// Fills an axis-aligned rounded rectangle into `canvas`.
 #[cfg(windows)]
 fn fill_rounded_rect(canvas: &mut image::RgbaImage, x0: f32, y0: f32, x1: f32, y1: f32, r: f32, color: [u8; 4]) {
     let (w, h) = (canvas.width(), canvas.height());
@@ -28,9 +26,8 @@ fn fill_rounded_rect(canvas: &mut image::RgbaImage, x0: f32, y0: f32, x1: f32, y
     }
 }
 
-/// The system's generic folder icon at `size`×`size`, via `SHGetStockIconInfo`
-/// + `PrivateExtractIconsW`. Not `SHGetFileInfoW` on `folder` itself, since
-/// once it has our custom icon that would just return it recursively.
+/// The system folder icon at `size`x`size`. Not `SHGetFileInfoW` on the folder itself,
+/// which would return the custom icon once set.
 #[cfg(windows)]
 fn stock_folder_icon_png(size: i32) -> Option<Vec<u8>> {
     use windows::Win32::UI::Shell::{SHGetStockIconInfo, SHGSI_ICONLOCATION, SHSTOCKICONINFO, SIID_FOLDER};
@@ -57,8 +54,7 @@ fn stock_folder_icon_png(size: i32) -> Option<Vec<u8>> {
     png
 }
 
-/// Flat folder glyph drawn by hand, used only if `stock_folder_icon_png`
-/// fails, so the feature still degrades to something folder-shaped.
+/// Hand-drawn folder glyph, used only if `stock_folder_icon_png` fails.
 #[cfg(windows)]
 fn fallback_folder_canvas(size: u32) -> image::RgbaImage {
     let s = size as f32;
@@ -71,8 +67,7 @@ fn fallback_folder_canvas(size: u32) -> image::RgbaImage {
     canvas
 }
 
-/// The system folder icon (or `fallback_folder_canvas`) at `size`×`size`,
-/// with the game's icon centered on top as a badge.
+/// Folder icon at `size`x`size` with the game icon centered on top.
 #[cfg(windows)]
 fn folder_with_badge(app_icon_bytes: &[u8], size: u32) -> Option<image::RgbaImage> {
     let stock = stock_folder_icon_png(size as i32).and_then(|png| image::load_from_memory(&png).ok());
@@ -97,8 +92,7 @@ fn folder_with_badge(app_icon_bytes: &[u8], size: u32) -> Option<image::RgbaImag
     Some(canvas)
 }
 
-/// Builds the multi-resolution `.ico` that `desktop.ini`'s `IconResource`
-/// needs, drawing each frame fresh so corner radii stay crisp at every size.
+/// Builds the multi-resolution `.ico`, drawing each frame at its own size to stay crisp.
 #[cfg(windows)]
 fn to_ico(app_icon_bytes: &[u8]) -> Option<Vec<u8>> {
     use image::codecs::ico::{IcoEncoder, IcoFrame};
@@ -114,9 +108,8 @@ fn to_ico(app_icon_bytes: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Writes `.icon.ico` + `desktop.ini` into `folder` and flags both (plus the
-/// folder itself) so Explorer picks it up. Skips all of it if `desktop.ini`
-/// already exists, so it's cheap to call on every recording start.
+/// Writes `.icon.ico` and `desktop.ini` and sets the attributes Explorer needs.
+/// Skipped when `desktop.ini` exists, so it is cheap to call on every recording start.
 #[cfg(windows)]
 pub fn ensure_folder_icon(folder: &Path, icon_bytes: &[u8]) {
     let ini_path = folder.join("desktop.ini");
@@ -151,14 +144,12 @@ pub fn ensure_folder_icon(folder: &Path, icon_bytes: &[u8]) {
         let _ = SetFileAttributesW(PCWSTR(ico_w.as_ptr()), FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM);
         let ini_w = wide(&ini_path);
         let _ = SetFileAttributesW(PCWSTR(ini_w.as_ptr()), FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM);
-        // Explorer keys off Read-Only as the "customized" marker for folders
-        // (harmless — it doesn't actually make the directory read-only).
+        // Explorer treats Read-Only as the customized-folder marker; it doesn't block writes.
         let folder_w = wide(folder);
         let _ = SetFileAttributesW(PCWSTR(folder_w.as_ptr()), FILE_ATTRIBUTE_READONLY);
     }
 
-    // Without this, Explorer can keep showing the old/default icon for a
-    // folder that's already open or cached until it's reopened.
+    // Otherwise Explorer may keep showing a cached icon until the folder is reopened.
     use windows::Win32::UI::Shell::{SHChangeNotify, SHCNE_UPDATEITEM, SHCNF_PATHW};
     unsafe {
         let folder_w = wide(folder);

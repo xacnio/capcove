@@ -14,9 +14,7 @@ use std::time::Duration;
 use crate::host::{AppHandle, Emitter, Listener, Manager};
 use tokio::sync::mpsc;
 
-// ---------------------------------------------------------------------------
-// Persistent upload queue — survives restarts and offline sessions
-// ---------------------------------------------------------------------------
+// Persistent upload queue, survives restarts and offline sessions
 
 fn pending_queue_path(app: &AppHandle) -> Option<PathBuf> {
     app.path().app_config_dir().ok()
@@ -38,13 +36,12 @@ fn load_pending_queue(app: &AppHandle) -> Vec<String> {
     serde_json::from_slice::<Vec<String>>(&bytes).unwrap_or_default()
 }
 
-/// Record of uploaded files: file name -> Drive file id, shared with the desktop UI.
-/// This prevents the same file from being uploaded twice even after a restart.
+/// Uploaded files: file name -> Drive file id. Prevents duplicate uploads across restarts.
 pub struct SyncState {
     store: crate::shared_json::SharedJson<HashMap<String, String>>,
-    /// File names currently being actively uploaded — prevents double-uploading the same file.
+    /// Files currently uploading, to prevent double uploads.
     uploading: Mutex<HashSet<String>>,
-    /// Last upload time: protects files not yet indexed in Drive during pruning.
+    /// Last upload time per file, so pruning spares files Drive hasn't indexed yet.
     recently_recorded: Mutex<HashMap<String, std::time::Instant>>,
 }
 
@@ -61,21 +58,20 @@ impl SyncState {
         self.store.read(|map| map.get(file_name).cloned())
     }
 
-    /// Looks up a Drive record by local relative name (records are stored under the
-    /// sanitized/flattened key); falls back to the raw name for records that predate sanitization.
+    /// Looks up a Drive record by relative name (stored under the sanitized key), falling
+    /// back to the raw name for older records.
     pub fn get_by_relative_name(&self, name: &str) -> Option<String> {
         self.get(&crate::drive::sanitize_filename(name)).or_else(|| self.get(name))
     }
 
     pub fn record(&self, file_name: String, drive_id: String) {
         self.store.edit(|map| map.insert(file_name.clone(), drive_id));
-        // Against Drive indexing delay: let prune skip this file for 90 seconds.
+        // Drive indexing delay: let prune skip this file for 90 seconds.
         self.recently_recorded.lock().unwrap().insert(file_name, std::time::Instant::now());
     }
 
-    /// Same rekeying as `MetaStore::rekey_prefix`, for the upload-tracking
-    /// map — without it, a renamed folder's already-uploaded videos get
-    /// silently queued for a duplicate re-upload.
+    /// Same rekeying as `MetaStore::rekey_prefix`; without it a renamed folder's uploaded
+    /// videos get queued for re-upload.
     pub fn rekey_prefix(&self, old_prefix: &str, new_prefix: &str) {
         let old_lead = format!("{old_prefix}/");
         self.store.edit(|map| {
@@ -92,8 +88,7 @@ impl SyncState {
         self.store.edit(|map| map.remove(file_name));
     }
 
-    /// Pairs with `get_by_relative_name` — removes whichever of the
-    /// sanitized or raw key actually holds the record.
+    /// Pairs with `get_by_relative_name`: removes whichever key holds the record.
     pub fn remove_by_relative_name(&self, name: &str) {
         self.remove(&crate::drive::sanitize_filename(name));
         self.remove(name);
@@ -109,8 +104,7 @@ impl SyncState {
         let _ = std::fs::write(path, hash.to_string());
     }
 
-    /// Removes files no longer present in Drive from uploaded.json.
-    /// Returns the number of deleted records.
+    /// Removes records of files no longer in Drive. Returns the number removed.
     pub fn prune(&self, valid_names: &HashSet<String>) -> usize {
         let now = std::time::Instant::now();
         let grace = std::time::Duration::from_secs(90);
@@ -119,7 +113,7 @@ impl SyncState {
             map.keys()
                 .filter(|k| !valid_names.contains(*k))
                 .filter(|k| {
-                    // Drive indexing delay: skip files uploaded within the last 90 seconds.
+                    // Skip files uploaded within the last 90 seconds.
                     recent.get(*k).map(|t| now.duration_since(*t) > grace).unwrap_or(true)
                 })
                 .cloned()
@@ -152,9 +146,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub struct TransferInfo {
     pub file: String,
     pub status: String, // "queued" | "uploading" | "downloading" | "done" | "error"
-    /// "upload" | "download" — kept through completion (status flips to
-    /// "done"/"error" and loses that info), so history rows can still show
-    /// which way the transfer went.
+    /// "upload" | "download"; kept after completion, when status no longer tells it.
     pub direction: String,
     pub message: Option<String>,
     pub time: u64,
@@ -163,9 +155,7 @@ pub struct TransferInfo {
     pub bps: u64,
 }
 
-/// Which way a transfer goes, inferred from the status it's reported with;
-/// `None` for terminal statuses (done/error), which carry no direction of
-/// their own — the existing row's direction is kept instead.
+/// Direction implied by a status; `None` for done/error, which keep the existing one.
 fn direction_of(status: &str) -> Option<&'static str> {
     match status {
         "downloading" => Some("download"),
@@ -189,10 +179,10 @@ pub struct TransfersManager {
     pub transfers: Mutex<Vec<TransferInfo>>,
     last_emit: Mutex<u64>,
     pending_emit: Mutex<bool>,
-    /// Real total completion/error count — so it isn't lost when the history list is capped at 50.
+    /// Total done/error count, kept even though the history list is capped.
     total_done: std::sync::atomic::AtomicUsize,
     total_error: std::sync::atomic::AtomicUsize,
-    /// Upload queue pause flag; shares the same Arc as SyncEngine.is_paused.
+    /// Upload queue pause flag; same Arc as SyncEngine.is_paused.
     pub is_paused: Arc<std::sync::atomic::AtomicBool>,
 }
 
@@ -257,8 +247,7 @@ impl TransfersManager {
             });
         }
 
-        // Cap the history list — the panel shows all via virtual scroll,
-        // a reasonable upper bound is sufficient for memory.
+        // Cap the history list to bound memory.
         let mut history_count = 0;
         transfers.retain(|t| {
             if t.status == "done" || t.status == "error" {
@@ -378,7 +367,7 @@ pub fn toggle_sync_pause(
     let was_paused = engine.is_paused.load(std::sync::atomic::Ordering::SeqCst);
     let new_paused = !was_paused;
     engine.is_paused.store(new_paused, std::sync::atomic::Ordering::SeqCst);
-    // Save pause state to settings (so it persists across restarts)
+    // Persist the pause state across restarts.
     let mut settings = config.get();
     settings.sync_paused = new_paused;
     let _ = config.save(settings);
@@ -386,8 +375,7 @@ pub fn toggle_sync_pause(
     new_paused
 }
 
-/// Removes all queued (not yet uploading) transfers from the queue.
-/// Active (currently uploading) transfers finish on their own.
+/// Removes queued (not yet uploading) transfers. Active ones finish on their own.
 pub fn clear_sync_queue(engine: crate::host::State<Arc<SyncEngine>>, app: AppHandle) {
     engine.pending.lock().unwrap().clear();
     save_pending_queue(&app, &[]);
@@ -410,7 +398,7 @@ impl Drop for InspectorGuard {
 
 pub struct SyncEngine {
     pub tx: mpsc::UnboundedSender<PathBuf>,
-    /// File names waiting in the channel (not yet processed).
+    /// File names waiting in the channel, not yet processed.
     pub pending: Mutex<Vec<String>>,
     watcher: Mutex<Option<notify_debouncer_full::Debouncer<notify::RecommendedWatcher, notify_debouncer_full::RecommendedCache>>>,
     pub transfers_manager: Arc<TransfersManager>,
@@ -421,13 +409,10 @@ pub struct SyncEngine {
     /// pass, independent of `metadata_sync_lock`.
     pub local_meta_lock: tokio::sync::Mutex<()>,
     pub active_inspectors: Arc<std::sync::atomic::AtomicUsize>,
-    /// Trailing-debounce generation for `schedule_metadata_sync`: each request
-    /// bumps it, and only the newest survives the debounce window — so a burst
-    /// of triggers (a long bulk upload, rapid recordings) coalesces into a
-    /// single metadata.json re-upload after activity settles, instead of one
-    /// every few seconds throughout.
+    /// Debounce generation for `schedule_metadata_sync`: only the newest request survives
+    /// the window, so a burst of triggers becomes one metadata.json upload.
     pub metadata_sync_seq: Arc<std::sync::atomic::AtomicU64>,
-    /// Pauses the upload queue; shares the same Arc as transfers_manager.is_paused.
+    /// Upload queue pause flag; same Arc as transfers_manager.is_paused.
     pub is_paused: Arc<std::sync::atomic::AtomicBool>,
 }
 
@@ -447,8 +432,8 @@ fn is_image(path: &Path) -> bool {
     )
 }
 
-/// Uploads a file to Drive (if not already uploaded).
-/// Ok(true) = actually uploaded, Ok(false) = already existed (no upload performed).
+/// Uploads a file to Drive if not already there.
+/// Ok(true) = uploaded, Ok(false) = already existed.
 pub async fn upload_and_record(app: &AppHandle, path: &Path) -> Result<bool> {
     let state = app.state::<Arc<SyncState>>();
     let config = app.state::<Arc<ConfigStore>>();
@@ -456,23 +441,23 @@ pub async fn upload_and_record(app: &AppHandle, path: &Path) -> Result<bool> {
 
     let file_name = crate::recording::relative_video_name(app, path);
 
-    // Sanitized name used for Drive/state; the UI still shows the original name.
+    // Sanitized name for Drive and state; the UI shows the original name.
     let drive_name = crate::drive::sanitize_filename(&file_name);
 
     let settings = config.get();
-    // Per-file duplicate guard: skip if the same file is already uploading/uploaded.
+    // Skip if the same file is already uploading or uploaded.
     {
         let mut set = state.uploading.lock().unwrap();
         if set.contains(&drive_name) { return Ok(false); }
         set.insert(drive_name.clone());
     }
-    // Search by sanitized name; if not found, search by old (original) name — migration.
+    // Look up by sanitized name, then by the original name used by older records.
     let existing_id = state.get(&drive_name).or_else(|| state.get(&file_name));
     if let Some(id) = existing_id {
         if drive.is_connected() {
             match drive.file_exists(settings.effective_google_client_id(), settings.effective_google_client_secret(), &id).await {
                 Ok(true) => {
-                    // If recorded under original name, migrate to sanitized name (once).
+                    // Migrate a record under the original name to the sanitized name.
                     if state.get(&drive_name).is_none() {
                         state.record(drive_name.clone(), id);
                         state.remove(&file_name);
@@ -514,8 +499,7 @@ pub async fn upload_and_record(app: &AppHandle, path: &Path) -> Result<bool> {
     let cid = settings.effective_google_client_id();
     let csec = settings.effective_google_client_secret();
 
-    // Mirror the local subfolder structure on Drive instead of a flat upload;
-    // `drive_name` stays the flattened bookkeeping key regardless.
+    // Mirror the local subfolder layout on Drive; `drive_name` stays the flat key.
     let mut path_segments: Vec<String> = file_name.split('/').map(str::to_string).collect();
     let upload_file_name = crate::drive::sanitize_filename(&path_segments.pop().unwrap_or_else(|| file_name.clone()));
     let folder_segments: Vec<String> = path_segments.iter().map(|s| crate::drive::sanitize_filename(s)).collect();
@@ -546,8 +530,8 @@ pub async fn upload_and_record(app: &AppHandle, path: &Path) -> Result<bool> {
         )
         .await;
 
-    // If the response was lost (timeout, 5xx) Drive may have created the file anyway.
-    // A blind retry would create a second copy with the same name — verify by name first.
+    // A lost response (timeout, 5xx) may still have created the file, so check by name
+    // before retrying to avoid a second copy.
     if result.is_err() {
         if let Ok(Some(existing_id)) = drive
             .find_item_in_folder(cid, csec, &parent_folder_id, &upload_file_name)
@@ -558,8 +542,8 @@ pub async fn upload_and_record(app: &AppHandle, path: &Path) -> Result<bool> {
         }
     }
 
-    // IMPORTANT: stay in `uploading` set until record is written —
-    // early exit would allow a second task to pass the guards and upload a duplicate.
+    // Stay in the `uploading` set until the record is written, or a second task could
+    // pass the guards and upload a duplicate.
     match result {
         Ok(id) => {
             let state_clone = Arc::clone(&*state);
@@ -568,9 +552,9 @@ pub async fn upload_and_record(app: &AppHandle, path: &Path) -> Result<bool> {
             tokio::task::spawn_blocking(move || state_clone.record(dn_clone, id)).await
                 .unwrap_or_else(|e| log::warn!("record spawn_blocking error: {e}"));
             state.uploading.lock().unwrap().remove(&drive_name);
-            // Clear library cache so any subsequent list_library reflects the new drive_id.
+            // Clear the library cache so the next listing shows the new drive_id.
             app.state::<LibraryCache>().clear();
-            // Emit targeted event so the gallery card updates without a full reload.
+            // Targeted event so the gallery card updates without a full reload.
             let _ = app.emit("item-synced", serde_json::json!({
                 "name": file_name,
                 "drive_id": id_for_event,
@@ -599,9 +583,8 @@ pub async fn upload_and_record(app: &AppHandle, path: &Path) -> Result<bool> {
 }
 
 
-/// Enqueues files in bulk under a single lock. `force` bypasses the
-/// `sync_enabled`/`Manual`-mode gate for an explicit user-triggered upload;
-/// automatic discovery always passes `false`.
+/// Enqueues files under a single lock. `force` bypasses the `sync_enabled`/Manual
+/// gate for an explicit upload; automatic discovery passes `false`.
 pub fn enqueue_files_batch(app: &AppHandle, paths: Vec<PathBuf>, force: bool) {
     let config = app.state::<Arc<ConfigStore>>();
     let state  = app.state::<Arc<SyncState>>();
@@ -617,14 +600,12 @@ pub fn enqueue_files_batch(app: &AppHandle, paths: Vec<PathBuf>, force: bool) {
     let mut transfers = engine.transfers_manager.transfers.lock().unwrap();
 
     for path in paths {
-        // Must match `upload_and_record`'s key exactly (folder-relative), or
-        // this leaves a ghost "queued" entry that never clears.
+        // Must match `upload_and_record`'s key exactly, or a ghost "queued" entry remains.
         let name = crate::recording::relative_video_name(app, &path);
         if name.is_empty() { continue; }
         let drive_name = crate::drive::sanitize_filename(&name);
 
-        // Files uploaded before sanitization may be recorded under the
-        // original name — check both. Skipped under `force`.
+        // Older records may use the original name, so check both. Skipped under `force`.
         if !force {
             if state.get(&drive_name).is_some() || state.get(&name).is_some() { continue; }
             if pending.contains(&drive_name) { continue; }
@@ -645,7 +626,7 @@ pub fn enqueue_files_batch(app: &AppHandle, paths: Vec<PathBuf>, force: bool) {
             }
         }
         if !found {
-            // Append to end: queue panel should show real upload order (FIFO)
+            // Append, so the queue shows real FIFO order.
             transfers.push(TransferInfo {
                 file: drive_name,
                 status: "queued".into(),
@@ -671,7 +652,7 @@ pub fn enqueue_files_batch(app: &AppHandle, paths: Vec<PathBuf>, force: bool) {
         }
     });
 
-    // Persist the updated queue so items survive a restart.
+    // Persist the queue so items survive a restart.
     save_pending_queue(app, &pending);
     drop(transfers);
     drop(pending);
@@ -690,15 +671,14 @@ fn is_file_ready(path: &Path) -> bool {
     false
 }
 
-/// `is_file_ready` alone isn't enough — ffmpeg doesn't lock its output file
-/// on Windows, so a still-recording file opens for write just fine too.
+/// `is_file_ready` isn't enough: ffmpeg doesn't lock its output on Windows, so a
+/// file still being recorded opens for write too.
 fn is_active_recording_output(app: &AppHandle, path: &Path) -> bool {
     app.state::<Arc<crate::recording::RecordingManager>>().is_recording_path(path)
 }
 
-/// Inspects files in the background, calculates their dates, saves to metadata.json, then enqueues for upload.
-/// `force` (propagated to `enqueue_files_batch`) also skips this function's own early-return so
-/// an explicit upload isn't silently dropped when Manual sync mode is on.
+/// Computes dates in the background, saves them to metadata.json, then enqueues.
+/// `force` also skips the Manual-mode early return here.
 pub fn inspect_and_enqueue_background(app: AppHandle, paths: Vec<PathBuf>, force: bool) {
     crate::host::async_runtime::spawn(async move {
         let config = app.state::<Arc<ConfigStore>>();
@@ -716,8 +696,8 @@ pub fn inspect_and_enqueue_background(app: AppHandle, paths: Vec<PathBuf>, force
             counter: engine.active_inspectors.clone(),
         };
 
-        // Only trigger early if there are genuinely new (metadata-less) files.
-        // Prevents unnecessary refreshes e.g. when the watcher fires again during upload.
+        // Trigger early only for files with no metadata yet, e.g. not when the watcher
+        // fires again during upload.
         let has_new = paths.iter().any(|p| {
             if !is_image(p) { return false; }
             let name = crate::recording::relative_video_name(&app, p);
@@ -727,9 +707,8 @@ pub fn inspect_and_enqueue_background(app: AppHandle, paths: Vec<PathBuf>, force
             let _ = app.emit("library-changed", ());
         }
 
-        // Local-only work (no network) — its own lock so a concurrent Drive
-        // metadata/icon sync (which can legitimately take a while) never
-        // blocks an explicit upload from even starting.
+        // Local-only work with its own lock, so a slow Drive metadata sync never blocks an
+        // explicit upload.
         let _guard = engine.local_meta_lock.lock().await;
 
         let mut missing_meta_paths = Vec::new();
@@ -796,14 +775,13 @@ pub fn inspect_and_enqueue_background(app: AppHandle, paths: Vec<PathBuf>, force
                 let name = crate::recording::relative_video_name(&app, &path);
                 if name.is_empty() { continue; }
                 let drive_name = crate::drive::sanitize_filename(&name);
-                // Files uploaded before sanitization may be recorded under the original name —
-                // check both. Skipped under `force`, since `upload_and_record` re-verifies against Drive.
+                // Older records may use the original name, so check both. Skipped under `force`,
+                // since `upload_and_record` re-checks Drive.
                 if !force {
                     if state.get(&drive_name).is_some() || state.get(&name).is_some() { continue; }
                     if pending.contains(&drive_name) { continue; }
-                    // "Don't auto-upload" folders are skipped only on the
-                    // automatic path (watcher/scan). An explicit upload is
-                    // `force`, so this never blocks a manual "Upload to Drive".
+                    // "Don't auto-upload" folders are skipped only on the automatic path; an explicit
+                    // upload is `force`.
                     let game_hint = meta_store.get(&name).and_then(|m| m.app)
                         .or_else(|| crate::video_thumb::game_name_of(&name).map(str::to_string));
                     let blocked = crate::video_thumb::folder_name_of(&name, game_hint.as_deref())
@@ -811,10 +789,10 @@ pub fn inspect_and_enqueue_background(app: AppHandle, paths: Vec<PathBuf>, force
                         .is_some_and(|folder| folder.never_upload_to_drive);
                     if blocked { continue; }
                 } else if pending.contains(&drive_name) {
-                    continue; // still avoid double-queueing something already in flight
+                    continue; // avoid double-queueing a file already in flight
                 }
 
-                // Sort key: capture date (metadata) → file mtime → now
+                // Sort key: capture date (metadata), then file mtime, then now
                 let ts = meta_store.get(&name).and_then(|m| m.created)
                     .or_else(|| std::fs::metadata(&path).ok()
                         .and_then(|m| m.modified().ok())
@@ -825,7 +803,7 @@ pub fn inspect_and_enqueue_background(app: AppHandle, paths: Vec<PathBuf>, force
             }
         }
 
-        // Upload from oldest to newest
+        // Oldest first
         candidates.sort_by_key(|(ts, _)| *ts);
         let sorted_paths: Vec<PathBuf> = candidates.into_iter().map(|(_, p)| p).collect();
 
@@ -833,9 +811,8 @@ pub fn inspect_and_enqueue_background(app: AppHandle, paths: Vec<PathBuf>, force
     });
 }
 
-/// Background loop that keeps the Drive "nearly full" flag current (gating the
-/// upload worker) and emits `drive-capacity` so the UI can warn and reflect the
-/// auto-pause. Runs once immediately, then every few minutes.
+/// Keeps the Drive "nearly full" flag current (gating the upload worker) and emits
+/// `drive-capacity`. Runs once now, then every few minutes.
 fn spawn_drive_capacity_watch(app: &AppHandle) {
     let app = app.clone();
     crate::host::async_runtime::spawn(async move {
@@ -857,8 +834,8 @@ fn spawn_drive_capacity_watch(app: &AppHandle) {
     });
 }
 
-/// Scans all recordings and enqueues them for inspection in the background.
-/// Skips anything inside a folder marked `never_upload_to_drive` entirely.
+/// Scans all recordings and queues them for inspection in the background. Skips
+/// folders marked `never_upload_to_drive`.
 pub fn scan_and_enqueue(app: &AppHandle) {
     crate::video_thumb::discover_recording_folders(app);
     let config = app.state::<Arc<ConfigStore>>();
@@ -906,18 +883,14 @@ async fn auto_download_drive_files(app: AppHandle) {
 
     let _ = std::fs::create_dir_all(&dir);
 
-    // `rel` mirrors the local subfolder structure, so joining it here puts
-    // a downloaded recording back in the same subfolder.
+    // `rel` mirrors the local subfolder layout, so the download lands in the same folder.
     for (f, rel) in files {
         let local_path = dir.join(&rel);
         if local_path.exists() { continue; }
         if let Some(parent) = local_path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        // Streamed straight to `local_path` — these are full recordings
-        // (can be multiple GB), so buffering the whole body in memory first
-        // (the old `download_file` + `std::fs::write` pairing) is worth
-        // avoiding here in particular.
+        // Streamed to `local_path`, since full recordings can be several GB.
         match drive.download_file_to_path_with_progress(&cid, &csec, &f.id, &local_path, |_, _, _| {}).await {
             Ok(()) => {
                 log::info!("Full sync downloaded: {}", rel);
@@ -928,7 +901,7 @@ async fn auto_download_drive_files(app: AppHandle) {
     }
 }
 
-/// Starts the background task that processes the upload queue + the folder watcher.
+/// Starts the upload queue worker and the folder watcher.
 pub fn start(app: &AppHandle) {
     let (tx, mut rx) = mpsc::unbounded_channel::<PathBuf>();
     let transfers_manager = Arc::new(TransfersManager::new());
@@ -951,13 +924,13 @@ pub fn start(app: &AppHandle) {
     app.manage(engine.clone());
 
     let worker_app = app.clone();
-    let semaphore = Arc::new(tokio::sync::Semaphore::new(10)); // 10 concurrent, auto-throttled with 429 retry
+    let semaphore = Arc::new(tokio::sync::Semaphore::new(10)); // 10 concurrent, throttled by 429 retry
     crate::host::async_runtime::spawn(async move {
         while let Some(path) = rx.recv().await {
             let worker_app = worker_app.clone();
             let sem_clone = semaphore.clone();
             crate::host::async_runtime::spawn(async move {
-                // Wait if date calculation is running or queue is paused
+                // Wait while dates are being computed or the queue is paused
                 if let Some(engine) = worker_app.try_state::<Arc<SyncEngine>>() {
                     while engine.active_inspectors.load(std::sync::atomic::Ordering::SeqCst) > 0 {
                         tokio::time::sleep(Duration::from_millis(150)).await;
@@ -966,10 +939,8 @@ pub fn start(app: &AppHandle) {
                         tokio::time::sleep(Duration::from_millis(500)).await;
                     }
                 }
-                // Hold uploads while Drive is ~full (see `DRIVE_FULL_RATIO`) —
-                // this task keeps its file and waits instead of failing, so it
-                // resumes automatically once space is freed. The periodic
-                // capacity refresh (below) clears the flag.
+                // Hold uploads while Drive is nearly full (see `DRIVE_FULL_RATIO`); the task waits
+                // and resumes once the periodic capacity refresh clears the flag.
                 if let Some(drive) = worker_app.try_state::<Arc<DriveClient>>() {
                     while drive.is_over_capacity() {
                         tokio::time::sleep(Duration::from_secs(10)).await;
@@ -978,8 +949,7 @@ pub fn start(app: &AppHandle) {
 
                 let _permit = sem_clone.acquire_owned().await.unwrap();
 
-                // Re-check pause after acquiring semaphore —
-                // pause may have started while waiting in the semaphore queue.
+                // Re-check pause: it may have started while waiting on the semaphore.
                 if let Some(engine) = worker_app.try_state::<Arc<SyncEngine>>() {
                     while engine.is_paused.load(std::sync::atomic::Ordering::SeqCst) {
                         tokio::time::sleep(Duration::from_millis(500)).await;
@@ -989,7 +959,7 @@ pub fn start(app: &AppHandle) {
                 let name = crate::recording::relative_video_name(&worker_app, &path);
                 let drive_name = crate::drive::sanitize_filename(&name);
 
-                // Remove from the pending waiting list (pending and transfers were recorded with drive_name)
+                // Remove from the pending list (keyed by drive_name)
                 if let Some(engine) = worker_app.try_state::<Arc<SyncEngine>>() {
                     let updated = {
                         let mut p = engine.pending.lock().unwrap();
@@ -1018,15 +988,12 @@ pub fn start(app: &AppHandle) {
                 for attempt in 0..3 {
                     match upload_and_record(&worker_app, &path).await {
                         Ok(true) => {
-                            // Trailing-debounced: during a long bulk upload each
-                            // file bumps the same timer, so metadata.json is
-                            // re-uploaded once ~8s after the last file settles,
-                            // not every few seconds throughout.
+                            // Debounced, so a bulk upload re-uploads metadata.json once after it settles.
                             schedule_metadata_sync(&worker_app);
                             break;
                         }
                         Ok(false) => {
-                            // Already uploaded — clear transfer from queue (don't leave "queued" in UI)
+                            // Already uploaded: drop the transfer so it doesn't stay "queued"
                             if let Some(engine) = worker_app.try_state::<Arc<SyncEngine>>() {
                                 engine.transfers_manager.remove_transfer(&worker_app, &drive_name);
                             }
@@ -1046,7 +1013,7 @@ pub fn start(app: &AppHandle) {
 
     restart_watcher(app);
 
-    // Restore items still queued from before the app last closed.
+    // Restore items still queued from the last session.
     {
         let saved = load_pending_queue(app);
         if !saved.is_empty() {
@@ -1057,7 +1024,7 @@ pub fn start(app: &AppHandle) {
                 .collect();
             if !paths.is_empty() {
                 log::info!("Restoring {} pending upload(s) from disk queue", paths.len());
-                // force=true: user-queued in a previous session, shouldn't be stranded by Manual mode.
+                // force=true: queued by the user earlier; Manual mode must not strand them.
                 inspect_and_enqueue_background(app.clone(), paths, true);
             }
         }
@@ -1065,7 +1032,7 @@ pub fn start(app: &AppHandle) {
 
     scan_and_enqueue(app);
 
-    // Drain any Drive ops that were queued while offline in a previous session.
+    // Drain Drive ops queued while offline in a previous session.
     let drain_app = app.clone();
     crate::host::async_runtime::spawn(async move {
         crate::library::drain_offline_ops(&drain_app).await;
@@ -1080,10 +1047,8 @@ pub fn start(app: &AppHandle) {
 
     spawn_drive_capacity_watch(app);
 
-    // Storage-limit auto-cleanup: check at startup, then after every
-    // "video-saved". No-ops in `enforce_storage_limit` if not enabled. The
-    // startup pass alone also feeds the deletion-summary/over-limit modal —
-    // a per-save summary popup would be far too chatty.
+    // Storage-limit cleanup at startup and after every "video-saved"; no-op unless
+    // enabled. Only the startup pass feeds the deletion summary.
     let cleanup_app = app.clone();
     crate::host::async_runtime::spawn(async move {
         let over_limit = crate::video_thumb::enforce_storage_limit(&cleanup_app).await;
@@ -1097,15 +1062,12 @@ pub fn start(app: &AppHandle) {
         });
     });
 
-    // Thumbnail pre-warm: same startup pattern as the storage-limit cleanup,
-    // so gallery/folder-cover thumbnails are cached before anything asks.
+    // Pre-warm thumbnails at startup so gallery and folder covers are cached early.
     let thumb_app = app.clone();
     crate::host::async_runtime::spawn(async move {
         crate::video_thumb::generate_missing_thumbnails(&thumb_app).await;
     });
-    // Thumbnails only the named file rather than rescanning the whole
-    // library per save. A named entry is always safe to thumbnail
-    // immediately — its file is guaranteed done by the time the event fires.
+    // Thumbnail only the saved file; its file is complete when the event fires.
     let thumb_listener_app = app.clone();
     app.listen("video-saved", move |event| {
         let thumb_app = thumb_listener_app.clone();
@@ -1126,7 +1088,7 @@ pub fn start(app: &AppHandle) {
     });
 }
 
-/// Restarts the folder watcher — called when the folder setting changes.
+/// Restarts the folder watcher when the folder setting changes.
 pub fn restart_watcher(app: &AppHandle) {
     let config = app.state::<Arc<ConfigStore>>();
     let engine = app.state::<Arc<SyncEngine>>();
@@ -1150,8 +1112,7 @@ pub fn restart_watcher(app: &AppHandle) {
                     }
                 }
                 if !paths.is_empty() {
-                    // Picks up a folder created by hand in Explorer as soon as
-                    // anything appears under it, not just on the next full scan.
+                    // Picks up a folder created by hand as soon as anything appears under it.
                     crate::video_thumb::discover_recording_folders(&watcher_app);
                     inspect_and_enqueue_background(watcher_app.clone(), paths, false);
                 }
@@ -1160,8 +1121,7 @@ pub fn restart_watcher(app: &AppHandle) {
     );
     match debouncer {
         Ok(mut d) => {
-            // Recursive: recordings can be nested up to two levels deep
-            // (`<Game>/<Folder>/...`), which a non-recursive watch would miss.
+            // Recursive: recordings can be nested two levels deep (`<Game>/<Folder>/...`).
             if let Err(e) = d.watch(&dir, RecursiveMode::Recursive) {
                 log::warn!("cannot watch folder ({}): {e}", dir.display());
             }
@@ -1171,12 +1131,8 @@ pub fn restart_watcher(app: &AppHandle) {
     }
 }
 
-/// Trailing-debounced metadata sync: coalesces bursts of triggers into a
-/// single run ~8s after the last one, so a long bulk upload (or rapid
-/// recordings) re-uploads metadata.json once at the end instead of every few
-/// seconds throughout. Use this for automatic/incidental triggers; explicit
-/// user actions ("Sync now", connect) still call `sync_metadata_and_icons`
-/// directly so they feel immediate.
+/// Debounced metadata sync: bursts of triggers become one run ~8s after the last.
+/// For automatic triggers; explicit actions call `sync_metadata_and_icons` directly.
 pub fn schedule_metadata_sync(app: &AppHandle) {
     let Some(engine) = app.try_state::<Arc<SyncEngine>>() else { return };
     let seq = engine.metadata_sync_seq.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
@@ -1184,7 +1140,7 @@ pub fn schedule_metadata_sync(app: &AppHandle) {
     let app2 = app.clone();
     crate::host::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_secs(8)).await;
-        // A newer request landed during the wait — let that one run instead.
+        // A newer request arrived during the wait; let it run instead.
         if seq_arc.load(std::sync::atomic::Ordering::SeqCst) != seq {
             return;
         }
@@ -1194,15 +1150,14 @@ pub fn schedule_metadata_sync(app: &AppHandle) {
     });
 }
 
-/// Syncs metadata.json and app icons with Google Drive. Holds `engine.metadata_sync_lock` for
-/// its whole run, guarded by a hard 90s timeout so a hung Drive call can't block every other upload.
+/// Syncs metadata.json and app icons with Drive under `engine.metadata_sync_lock`, with
+/// a 90s timeout so a hung call can't block other uploads.
 pub async fn sync_metadata_and_icons(app: &AppHandle) -> Result<()> {
     match tokio::time::timeout(Duration::from_secs(90), sync_metadata_and_icons_inner(app)).await {
         Ok(result) => result,
         Err(_) => {
             log::warn!("metadata/icon sync timed out after 90s — releasing the sync lock");
-            // Clear these synthetic transfer entries unconditionally so they
-            // don't stay stuck showing "uploading" forever.
+            // Always clear these synthetic transfers so they don't stay "uploading".
             let engine = app.state::<Arc<SyncEngine>>();
             engine.transfers_manager.remove_transfer(app, "metadata.json");
             engine.transfers_manager.remove_transfer(app, "App icons");
@@ -1211,8 +1166,8 @@ pub async fn sync_metadata_and_icons(app: &AppHandle) -> Result<()> {
     }
 }
 
-/// Whether an `icon_cache/`-relative filename duplicates art already baked into the binary's
-/// `game_icons.pack`/cover pack, so it can be kept out of the Drive icon-cache sync entirely.
+/// Whether an `icon_cache/` file duplicates art bundled in the icon/cover packs, so it
+/// can stay out of the Drive icon sync.
 fn is_bundled_icon_filename(app: &AppHandle, filename: &str) -> bool {
     let Some(stem) = filename.strip_suffix(".png") else { return false };
     if let Some(base) = stem.strip_suffix("__cover") {
@@ -1251,18 +1206,17 @@ async fn sync_metadata_and_icons_inner(app: &AppHandle) -> Result<()> {
 
     // metadata.json
     {
-        // A failed lookup must not look like "no file yet": that would upload
-        // a second metadata.json holding only this device's entries.
+        // A failed lookup must not look like "no file yet", which would upload a second
+        // metadata.json with only this device's entries.
         let drive_metadata_id = drive
             .find_item_in_folder(&client_id, &client_secret, &data_folder_id, "metadata.json")
             .await?;
 
-        // Active file set (local + Drive) — both sides recurse into
-        // subfolders so keys match what `MetaStore` uses for nested recordings.
+        // Active file set (local + Drive), both recursive so keys match `MetaStore`.
         let mut active_files: HashSet<String> = HashSet::new();
         let local_dir = settings.resolved_recordings_dir();
-        // An unplugged or missing recordings folder lists nothing; pruning
-        // against it would drop every local-only entry.
+        // A missing or unplugged recordings folder lists nothing; pruning against it would
+        // drop every local-only entry.
         let mut listings_complete = local_dir.is_dir();
         for (name, _) in crate::video_thumb::list_video_files(&local_dir) {
             active_files.insert(name);
@@ -1275,15 +1229,14 @@ async fn sync_metadata_and_icons_inner(app: &AppHandle) -> Result<()> {
                 active_files.insert(rel.clone());
                 drive_state_keys.insert(crate::drive::sanitize_filename(rel));
             }
-            // A file deleted straight from Drive still has its `uploaded.json`
-            // record, so it never gets re-uploaded — prune stale records and
-            // re-scan so the local file gets re-queued immediately.
+            // A file deleted directly from Drive still has its `uploaded.json` record; prune it
+            // and rescan so the local file gets requeued.
             if sync.prune(&drive_state_keys) > 0 {
                 scan_and_enqueue(app);
             }
         }
 
-        // Drive's copy must be read in full before anything is uploaded over it.
+        // Read Drive's copy in full before uploading over it.
         let drive_metadata = match drive_metadata_id {
             Some(ref file_id) => {
                 let bytes = drive.download_file(&client_id, &client_secret, file_id).await?;
@@ -1296,8 +1249,7 @@ async fn sync_metadata_and_icons_inner(app: &AppHandle) -> Result<()> {
         let local_metadata = meta.update(|local_metadata| {
             if let Some(drive_metadata) = drive_metadata {
                 for (k, v) in drive_metadata {
-                    // If a date can be parsed from the filename, it is always authoritative;
-                    // Drive's incorrectly derived mtime-based date must not override it.
+                    // A date parsed from the filename is authoritative over Drive's mtime-based one.
                     let filename_ts = crate::library::parse_timestamp_from_filename(&k);
                     match local_metadata.entry(k) {
                         std::collections::hash_map::Entry::Occupied(mut e) => {
@@ -1313,9 +1265,9 @@ async fn sync_metadata_and_icons_inner(app: &AppHandle) -> Result<()> {
                                 if local.app.is_none()   { local.app   = v.app.clone(); }
                             }
                         }
-                        // No local record for this key: for a real file, another device
-                        // has it (worth merging in; `retain` prunes it if unbacked). Skip
-                        // virtual entries — no tombstone means a merge would undo "Remove from list".
+                        // No local record: for a real file another device has it, so merge it (`retain`
+                        // prunes it if unbacked). Skip virtual entries; without a tombstone a merge would
+                        // undo "Remove from list".
                         std::collections::hash_map::Entry::Vacant(e) => {
                             if !v.is_virtual() {
                                 let mut meta = v;
@@ -1329,10 +1281,8 @@ async fn sync_metadata_and_icons_inner(app: &AppHandle) -> Result<()> {
                 }
             }
 
-            // Entries whose recording is gone from both sides are dropped,
-            // but only when both listings are trustworthy and the drop is
-            // small; a mass drop means a source was missing, not deleted.
-            // Virtual entries have no file and are always kept.
+            // Drop entries whose recording is gone from both sides, but only when both listings
+            // are trustworthy and the drop is small. Virtual entries are always kept.
             if listings_complete {
                 let stale: Vec<String> = local_metadata
                     .iter()
@@ -1355,7 +1305,7 @@ async fn sync_metadata_and_icons_inner(app: &AppHandle) -> Result<()> {
             metadata_changed = true;
         }
 
-        // Compute content to upload and check hash
+        // Serialize and compare hashes before uploading
         if let Ok(merged_bytes) = serde_json::to_vec_pretty(&local_metadata) {
             let new_hash = fnv1a(&merged_bytes);
             let needs_upload = drive_metadata_id.is_none() || sync.load_metadata_hash() != Some(new_hash);
@@ -1370,7 +1320,7 @@ async fn sync_metadata_and_icons_inner(app: &AppHandle) -> Result<()> {
                 match result {
                     Ok(_) => {
                         sync.save_metadata_hash(new_hash);
-                        // System transfer — don't count in total_done, remove silently.
+                        // System transfer: not counted in total_done, removed silently.
                         engine.transfers_manager.remove_transfer(app, "metadata.json");
                     }
                     Err(e) => {
@@ -1405,8 +1355,8 @@ async fn sync_metadata_and_icons_inner(app: &AppHandle) -> Result<()> {
                 .collect())
             .unwrap_or_default();
 
-        // Catalog game art belongs in the embedded pack or the catalog icon cache, never the
-        // synced one; migrate leftover files into the catalog cache and delete the synced copy.
+        // Catalog art belongs in the pack or the catalog cache, never the synced one;
+        // move leftovers to the catalog cache and delete the synced copy.
         let catalog_names = app.state::<Arc<crate::games_db::GamesDb>>().all_catalog_names();
         let mut local_icons = Vec::new();
         for name in all_local_pngs {
@@ -1426,15 +1376,13 @@ async fn sync_metadata_and_icons_inner(app: &AppHandle) -> Result<()> {
             }
         }
 
-        // Upload only what is missing from Drive, with bounded concurrency —
-        // a library with hundreds of cached icons made this too slow serially.
+        // Upload only what Drive lacks, with bounded concurrency.
         let to_upload: Vec<String> = local_icons.iter().filter(|n| !drive_icons.contains(*n)).cloned().collect();
         if !to_upload.is_empty() {
             let engine = app.state::<Arc<SyncEngine>>();
             engine.transfers_manager.update_transfer(app, "App icons".into(), "uploading".into(), None, None);
-            // Per-icon 60s timeout so one hung upload doesn't block the whole
-            // batch or eat the outer 90s sync budget; 60s to leave room for
-            // `upload_bytes`'s own 429 retry/backoff to actually succeed.
+            // Per-icon 60s timeout so one hung upload can't stall the batch, leaving room for
+            // `upload_bytes`'s 429 backoff.
             let batch_len = to_upload.len();
             log::info!("icon sync: uploading {batch_len} icon(s) to Drive");
             let results = futures::stream::iter(to_upload.into_iter().map(|icon_name| {
@@ -1459,13 +1407,12 @@ async fn sync_metadata_and_icons_inner(app: &AppHandle) -> Result<()> {
                 log::warn!("icon sync: {err_count}/{batch_len} icon upload(s) failed");
                 engine.transfers_manager.update_transfer(app, "App icons".into(), "error".into(), None, None);
             } else {
-                // System transfer — don't count in total_done, remove silently.
+                // System transfer: not counted in total_done, removed silently.
                 engine.transfers_manager.remove_transfer(app, "App icons");
             }
         }
 
-        // Download files present in Drive but missing locally, same bounded
-        // concurrency and bundled-art exclusion as the upload pass above.
+        // Download what Drive has and local lacks, with the same concurrency and exclusions.
         let to_download: Vec<crate::drive::DriveFile> = drive_files.iter()
             .filter(|f| f.name.ends_with(".png") && !icon_dir.join(&f.name).exists() && !is_bundled_icon_filename(app, &f.name))
             .cloned()
@@ -1488,16 +1435,15 @@ async fn sync_metadata_and_icons_inner(app: &AppHandle) -> Result<()> {
         }
     }
 
-    // Only emit library-changed and clear cache if something actually changed.
-    // Unconditional emit was triggering a second Drive scan on first launch.
+    // Emit library-changed and clear the cache only when something changed, to avoid
+    // a redundant Drive scan.
     if metadata_changed {
         app.state::<LibraryCache>().clear();
         let _ = app.emit("library-changed", ());
     }
 
-    // Sweep away Drive folders left empty after their recordings were deleted
-    // (uploads create the mirrored folders, deletes never remove them). Runs
-    // last so it sees the state after this sync's own pruning; best-effort.
+    // Remove Drive folders left empty by deletions. Runs last so it sees this sync's
+    // pruning; best-effort.
     match drive.delete_empty_folders(&client_id, &client_secret, &folder_name).await {
         Ok(n) if n > 0 => {
             log::info!("empty-folder cleanup: removed {n} empty Drive folder(s)");

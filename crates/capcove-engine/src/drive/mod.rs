@@ -12,8 +12,8 @@ pub(super) const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 pub(super) const API: &str = "https://www.googleapis.com/drive/v3";
 pub(super) const UPLOAD_API: &str = "https://www.googleapis.com/upload/drive/v3";
 
-/// Shared client for every Drive/YouTube call. Only a connect timeout is set,
-/// since upload/download bodies can legitimately run for minutes.
+/// Shared client for Drive/YouTube calls. Only a connect timeout is set, since
+/// transfer bodies can run for minutes.
 fn build_http_client() -> reqwest::Client {
     reqwest::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(15))
@@ -21,12 +21,9 @@ fn build_http_client() -> reqwest::Client {
         .unwrap_or_default()
 }
 
-// ---------------------------------------------------------------------------
 // Token structs
-// ---------------------------------------------------------------------------
 
-/// Full in-memory token set. ZeroizeOnDrop ensures sensitive strings are wiped
-/// from the heap when this value is dropped (None assignment, scope exit, etc.).
+/// Full in-memory token set, wiped from the heap on drop.
 #[derive(Debug, Clone, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
 pub struct Tokens {
     pub access_token: String,
@@ -35,18 +32,16 @@ pub struct Tokens {
     pub account_email: Option<String>,
     #[serde(default)]
     pub account_name: Option<String>,
-    /// Not encrypted separately — stored in photo_cache file (not sensitive).
+    /// Stored in the plain photo cache file, not sensitive.
     #[serde(default)]
     pub account_photo: Option<String>,
 }
 
-// Secure token store: Windows Credential Manager on Windows, Keychain/Secret
-// Service elsewhere via the `keyring` crate; falls back to a plain local file
-// if no such store is reachable.
+// Tokens go to the OS credential store (Credential Manager on Windows, `keyring`
+// elsewhere), falling back to a plain local file when none is reachable.
 
-/// `slot` names the credential-store entry ("google-tokens" for the main
-/// account, "youtube-tokens" for the optional dedicated YouTube channel
-/// token) — two independent secrets, same storage mechanics.
+/// `slot` names the credential entry: "google-tokens" for the main account,
+/// "youtube-tokens" for the optional YouTube channel.
 pub(super) fn token_store_write(slot: &str, data: &[u8], fallback_path: &std::path::Path) -> anyhow::Result<()> {
     platform::write(slot, data, fallback_path)
 }
@@ -62,7 +57,7 @@ pub(super) fn token_store_delete(slot: &str, fallback_path: &std::path::Path) {
 pub(super) const MAIN_TOKEN_SLOT: &str = "google-tokens";
 pub(super) const YT_TOKEN_SLOT: &str = "youtube-tokens";
 
-// Windows: Windows Credential Manager
+// Windows: Credential Manager
 
 #[cfg(target_os = "windows")]
 mod platform {
@@ -74,9 +69,7 @@ mod platform {
         CREDENTIALW, CRED_FLAGS, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC,
     };
 
-    // Names visible in Control Panel → Credential Manager → Windows
-    // Credentials, one per token slot ("Capcove/google-tokens",
-    // "Capcove/youtube-tokens").
+    // Generic credential target names, one per token slot.
 
     // Max blob for CRED_TYPE_GENERIC: 5 * 512 = 2560 bytes.
     const CRED_MAX_BLOB: usize = 2560;
@@ -149,7 +142,7 @@ mod platform {
     }
 }
 
-// Non-Windows: OS credential store via the `keyring` crate (see header comment above).
+// Non-Windows: OS credential store via the `keyring` crate.
 
 #[cfg(not(target_os = "windows"))]
 mod platform {
@@ -204,9 +197,7 @@ mod platform {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Other types
-// ---------------------------------------------------------------------------
 
 #[derive(Deserialize)]
 pub(super) struct TokenResponse {
@@ -257,45 +248,36 @@ pub fn sanitize_filename(name: &str) -> String {
     if trimmed.is_empty() { "file".to_string() } else { trimmed.to_string() }
 }
 
-// ---------------------------------------------------------------------------
 // DriveClient
-// ---------------------------------------------------------------------------
 
 pub struct DriveClient {
     pub(super) http: reqwest::Client,
-    /// Fallback token file path (used on non-Windows only; ignored on Windows).
+    /// Fallback token file path, used only off Windows.
     pub(super) tokens_file_path: PathBuf,
     /// Fallback path for the optional dedicated YouTube-channel token.
     pub(super) yt_tokens_file_path: PathBuf,
-    /// Profile photo — large base64 blob, not sensitive, stored plain.
+    /// Profile photo: large base64 blob, not sensitive, stored plain.
     pub(super) photo_cache_path: PathBuf,
-    /// Disk cache for Drive file list (cache/drive_list.json).
+    /// Disk cache for the Drive file list (cache/drive_list.json).
     pub(super) drive_list_cache_path: PathBuf,
     pub(super) tokens: Mutex<Option<Tokens>>,
     /// Never reads the real stored sign-in.
     pub(super) isolated: bool,
-    /// Second, optional OAuth identity used only by YouTube API calls, so
-    /// uploads/streams can target a separate channel while the main token
-    /// stays on the user's primary account. `None` = YouTube uses the main token.
+    /// Optional second OAuth identity used only for YouTube calls, so uploads and
+    /// streams can target another channel. `None` means YouTube uses the main token.
     pub(super) yt_tokens: Mutex<Option<Tokens>>,
     pub(super) folder_id: Mutex<Option<String>>,
     pub(super) folder_init_lock: tokio::sync::Mutex<()>,
-    /// Serializes `ensure_subfolder`'s find-or-create sequence so concurrent
-    /// uploads into the same not-yet-existing subfolder don't each create
-    /// their own duplicate (Drive has no unique-name constraint per parent).
+    /// Serializes `ensure_subfolder`'s find-or-create, since Drive allows duplicate
+    /// names under one parent.
     pub(super) subfolder_init_lock: tokio::sync::Mutex<()>,
     pub(super) cached_files: Mutex<Option<(Vec<(DriveFile, String)>, std::time::Instant)>>,
-    /// Caches `ensure_subfolder` results, keyed by `"{parent_id}/{name}"`,
-    /// so repeated per-recording uploads into the same folder skip the
-    /// find-or-create round trip.
+    /// `ensure_subfolder` results keyed by `"{parent_id}/{name}"`.
     pub(super) subfolder_cache: Mutex<std::collections::HashMap<String, String>>,
-    /// Set while an OAuth `authorize()` call is waiting for the browser
-    /// redirect; lets `cancel_authorize` interrupt it early.
+    /// Set while `authorize()` waits for the browser redirect, so it can be cancelled.
     pub(super) auth_cancel: Mutex<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>>,
-    /// `true` once the connected account's Drive is ~90%+ full — set by
-    /// `refresh_capacity`. The upload worker holds off while this is set, and
-    /// the UI warns about it. Cached quota + last-check time avoid re-querying
-    /// the quota API on a tight loop.
+    /// Set by `refresh_capacity` once Drive is about 90% full; the upload worker holds
+    /// off while set. Cached quota and check time avoid hammering the quota API.
     pub(super) over_capacity: std::sync::atomic::AtomicBool,
     pub(super) quota_cache: Mutex<Option<((Option<u64>, u64), std::time::Instant)>>,
 }
@@ -341,11 +323,8 @@ impl DriveClient {
         }
     }
 
-    /// Like `new`, but never reads real saved tokens — on Windows the
-    /// Credential Manager slot is machine-wide, not per-`config_dir`, so
-    /// pointing at an isolated config dir alone isn't enough to avoid
-    /// surfacing the user's real Google account. Used by the
-    /// store-screenshot automation, which must never touch it.
+    /// Like `new`, but never reads saved tokens. The Credential Manager slot is
+    /// machine-wide, so an isolated config dir alone would still expose the real account.
     #[cfg(debug_assertions)]
     pub fn new_isolated(config_dir: PathBuf) -> Self {
         Self {
@@ -387,9 +366,8 @@ impl DriveClient {
         }
     }
 
-    /// Interrupts an in-flight `authorize()` call, if any, so the UI doesn't
-    /// stay stuck on "waiting for browser approval" when the user closed the
-    /// tab without finishing the OAuth flow.
+    /// Interrupts an in-flight `authorize()`, e.g. when the browser tab was closed
+    /// without finishing.
     pub fn cancel_authorize(&self) {
         if let Some(flag) = self.auth_cancel.lock().unwrap().as_ref() {
             flag.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -404,9 +382,8 @@ impl DriveClient {
         self.tokens.lock().unwrap().as_ref().and_then(|t| t.account_email.clone())
     }
 
-    /// The Google account that owns the connected YouTube channel — the
-    /// dedicated YouTube token's email if one is connected, else the main
-    /// account's. Used to pin YouTube Studio deep links to the right account.
+    /// Account owning the connected YouTube channel: the channel token's email if set,
+    /// else the main account's. Used to pin Studio links to the right account.
     pub fn youtube_account_email(&self) -> Option<String> {
         self.yt_tokens.lock().unwrap().as_ref()
             .and_then(|t| t.account_email.clone())
@@ -421,9 +398,8 @@ impl DriveClient {
         self.tokens.lock().unwrap().as_ref().and_then(|t| t.account_photo.clone())
     }
 
-    // No server-side revocation on disconnect: Google's revoke endpoint kills
-    // the whole grant, which would also invalidate the other main/YouTube
-    // token sharing the same client id. Disconnect just forgets locally.
+    // No server-side revocation: revoking kills the whole grant, which would also
+    // invalidate the other token sharing the client id.
 
     pub fn disconnect(&self) {
         *self.tokens.lock().unwrap() = None; // ZeroizeOnDrop fires here
@@ -443,8 +419,7 @@ impl DriveClient {
         self.yt_tokens.lock().unwrap().is_some()
     }
 
-    /// Drops the dedicated YouTube token — YouTube features are off until a
-    /// channel is connected again.
+    /// Drops the dedicated YouTube token; YouTube features stay off until reconnected.
     pub fn disconnect_youtube(&self) {
         *self.yt_tokens.lock().unwrap() = None; // ZeroizeOnDrop fires here
         token_store_delete(YT_TOKEN_SLOT, &self.yt_tokens_file_path);
@@ -454,13 +429,8 @@ impl DriveClient {
         *self.cached_files.lock().unwrap() = None;
     }
 
-    /// Surgically drops one file from the in-memory Drive list cache by id,
-    /// keeping the rest. Called right after a successful `files.delete` so a
-    /// `list_videos` before the 30s cache expires (an F5, say) doesn't
-    /// re-surface the just-deleted file as a `drive_only` card. Drive's own
-    /// `files.list` lags a few seconds behind a delete, but our cache doesn't
-    /// have to — and unlike `clear_cache`, this won't force the next listing
-    /// to re-fetch from a Drive that may still be reporting the stale file.
+    /// Drops one file from the in-memory Drive list cache after a delete. Drive's own
+    /// `files.list` lags a delete, so a refetch could still return the file.
     pub fn forget_cached_file(&self, drive_id: &str) {
         if let Some((files, _)) = self.cached_files.lock().unwrap().as_mut() {
             files.retain(|(f, _)| f.id != drive_id);

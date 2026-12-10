@@ -12,7 +12,7 @@ use zeroize::Zeroize;
 
 impl DriveClient {
     pub(super) fn store_tokens(&self, tokens: Tokens) -> Result<()> {
-        // Serialize without photo (photo is cached separately).
+        // Photo is cached separately.
         let mut tokens_no_photo = tokens.clone();
         tokens_no_photo.account_photo = None;
         let mut bytes = serde_json::to_vec(&tokens_no_photo)?;
@@ -20,7 +20,7 @@ impl DriveClient {
         token_store_write(MAIN_TOKEN_SLOT, &bytes, &self.tokens_file_path)?;
         bytes.zeroize();
 
-        // Photo cache — not sensitive, too large to encrypt.
+        // Photo cache is not sensitive and too large to encrypt.
         if let Some(ref photo) = tokens.account_photo {
             let _ = std::fs::write(&self.photo_cache_path, photo);
         } else {
@@ -39,8 +39,7 @@ impl DriveClient {
         Ok(())
     }
 
-    /// Main-account OAuth: Drive scopes only, so the stored identity is always
-    /// the user's real account. Returns the email from the Drive `about` endpoint.
+    /// Main-account OAuth with Drive scopes only. Returns the email from Drive `about`.
     pub async fn authorize(
         &self,
         client_id: &str,
@@ -98,9 +97,8 @@ impl DriveClient {
         Ok(email)
     }
 
-    /// Dedicated YouTube-channel OAuth: YouTube scopes only, no Drive.
-    /// `login_hint` pins the flow to the already-connected account. The token
-    /// lands in a separate slot, leaving Drive sync on the main token.
+    /// YouTube-channel OAuth, stored in a separate slot from the Drive token.
+    /// `login_hint` pins the flow to the already-connected account.
     pub async fn authorize_youtube(
         &self,
         client_id: &str,
@@ -108,9 +106,7 @@ impl DriveClient {
         login_hint: Option<&str>,
         open_browser: impl FnOnce(String) + Send + 'static,
     ) -> Result<()> {
-        // `userinfo.email` captures which Google account owns this channel, so
-        // "Open in YouTube Studio" can deep-link with `authuser=<that email>`
-        // instead of landing on the browser's default (wrong) account.
+        // `userinfo.email` records the channel's account so Studio links can set `authuser`.
         let scope = "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube https://www.googleapis.com/auth/userinfo.email";
         let mut tokens = self.oauth_flow(client_id, client_secret, scope, "consent", login_hint, open_browser).await?;
 
@@ -132,8 +128,8 @@ impl DriveClient {
         Ok(())
     }
 
-    /// The shared PKCE browser flow: consent URL → loopback redirect →
-    /// code/token exchange. Returns tokens with no identity fields filled.
+    /// Shared PKCE browser flow: consent URL, loopback redirect, token exchange.
+    /// Returns tokens with no identity fields filled.
     async fn oauth_flow(
         &self,
         client_id: &str,
@@ -272,9 +268,8 @@ impl DriveClient {
         })
     }
 
-    /// Called once on startup. If the stored token is expired, attempts a refresh.
-    /// - Network error (no internet) → keeps tokens intact, returns Ok(())
-    /// - Auth error (invalid_grant / 4xx) → clears tokens so the user sees "not connected"
+    /// Refreshes an expired stored token on startup. A network error keeps the tokens;
+    /// an auth error (invalid_grant, 4xx) clears them.
     pub async fn validate_on_startup(&self, client_id: &str, client_secret: &str) {
         let (needs_refresh, refresh_token) = {
             let guard = self.tokens.lock().unwrap();
@@ -304,7 +299,7 @@ impl DriveClient {
         {
             Ok(r)  => r,
             Err(e) => {
-                // Connection-level error: DNS failure, timeout, refused → treat as offline
+                // Connection-level error (DNS, timeout, refused): treat as offline.
                 log::warn!("Drive startup validation: network error (keeping tokens): {e}");
                 return;
             }
@@ -322,7 +317,7 @@ impl DriveClient {
                 }
             }
         } else {
-            // Auth error: token revoked or expired beyond recovery → disconnect
+            // Auth error: token revoked or unrecoverable, disconnect.
             let status = resp.status().as_u16();
             let body = resp.text().await.unwrap_or_default();
             log::warn!("Drive startup validation: auth error {status} ({body}), clearing tokens");
@@ -368,8 +363,7 @@ impl DriveClient {
         Ok(tr.access_token)
     }
 
-    /// Access token for YouTube API calls: the dedicated channel token when
-    /// one is connected (refreshing it as needed), the main token otherwise.
+    /// Access token for YouTube calls: the channel token if connected, else the main token.
     pub(super) async fn yt_access_token(&self, client_id: &str, client_secret: &str) -> Result<String> {
         let snapshot = {
             let guard = self.yt_tokens.lock().unwrap();
@@ -380,7 +374,7 @@ impl DriveClient {
             ))
         };
         let Some((needs_refresh, refresh_token, current)) = snapshot else {
-            // No dedicated channel token — YouTube rides on the main account.
+            // No channel token; YouTube uses the main account.
             return self.access_token(client_id, client_secret).await;
         };
         if !needs_refresh {

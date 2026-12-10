@@ -1,24 +1,17 @@
-//! Resolves a running game's executable path to a store SKU (Steam AppID / Epic
-//! namespace / Xbox StoreId), so detection can recognize a game whose exe name
-//! isn't in the catalog's `executables` list but whose install carries a known
-//! third-party SKU — the same signal Discord uses to spot store-installed games.
-//!
-//! All three read a real on-disk id, no registry: Steam from the library's
-//! `…\steamapps\appmanifest_<appid>.acf`, Epic from `%ProgramData%\Epic\…\*.item`,
-//! Xbox from the GDK game's `MicrosoftGame.config` `<StoreId>`.
+//! Resolves a running game's exe path to a store SKU (Steam AppID, Epic namespace,
+//! Xbox StoreId), so a game missing from the catalog's `executables` list can still
+//! be recognized. Each id is read from on-disk manifests, not the registry.
 
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-/// Caches the last resolution so the 3s detection loop doesn't re-scan the
-/// manifests every tick for the same window. Single-entry — one exe at a time.
+/// Single-entry cache so the detection loop doesn't rescan manifests every tick.
 static CACHE: Mutex<Option<(String, Vec<(String, String)>, Instant)>> = Mutex::new(None);
 const CACHE_TTL: Duration = Duration::from_secs(30);
 
-/// Candidate `(distributor, id)` SKUs owning `exe_path`'s install folder (Steam
-/// or Epic), for `lookup_by_sku`. Epic yields several — Discord keys off the
-/// namespace, but the catalog-item id follows in case an entry uses that.
+/// Candidate `(distributor, id)` SKUs owning `exe_path`'s install folder (Steam or Epic).
+/// Epic yields the namespace first, then catalog item ids.
 pub fn sku_for_exe_path(exe_path: &str) -> Vec<(String, String)> {
     if let Some((path, result, at)) = &*CACHE.lock().unwrap() {
         if path == exe_path && at.elapsed() < CACHE_TTL {
@@ -35,9 +28,8 @@ pub fn sku_for_exe_path(exe_path: &str) -> Vec<(String, String)> {
 
 static XBOX_CACHE: Mutex<Option<(String, Option<String>, Instant)>> = Mutex::new(None);
 
-/// The Store product id of the Xbox/Game Pass game owning `exe_path`, from the
-/// game's `MicrosoftGame.config` `<StoreId>` — the exact id Discord's `xbox` SKU
-/// carries. Only GDK titles ship this file, so a plain UWP app resolves to `None`.
+/// Store product id of the Xbox game owning `exe_path`, from `MicrosoftGame.config`.
+/// Only GDK titles ship this file, so a plain UWP app resolves to `None`.
 pub fn xbox_store_id(exe_path: &str) -> Option<String> {
     if let Some((path, result, at)) = &*XBOX_CACHE.lock().unwrap() {
         if path == exe_path && at.elapsed() < CACHE_TTL {
@@ -49,8 +41,7 @@ pub fn xbox_store_id(exe_path: &str) -> Option<String> {
     result
 }
 
-/// Walks up from the exe to the install root, returning the `<StoreId>` of the
-/// first `MicrosoftGame.config` found (it sits in the package root / `Content`).
+/// Walks up from the exe and returns the first `MicrosoftGame.config` `<StoreId>`.
 fn resolve_xbox_store_id(exe_path: &str) -> Option<String> {
     let mut dir = Path::new(exe_path).parent();
     for _ in 0..6 {
@@ -65,8 +56,8 @@ fn resolve_xbox_store_id(exe_path: &str) -> Option<String> {
     None
 }
 
-/// The text of the first `<tag>…</tag>` in `xml`, trimmed. A minimal reader —
-/// `MicrosoftGame.config` is flat and these tags never carry attributes.
+/// Text of the first `<tag>...</tag>` in `xml`, trimmed. The config is flat and these
+/// tags carry no attributes.
 fn xml_tag(xml: &str, tag: &str) -> Option<String> {
     let start = xml.find(&format!("<{tag}>"))? + tag.len() + 2;
     let end = xml[start..].find(&format!("</{tag}>"))? + start;
@@ -79,8 +70,7 @@ fn vdf_value(text: &str, key: &str) -> Option<String> {
     let needle = format!("\"{key}\"");
     for line in text.lines() {
         if let Some(rest) = line.trim_start().strip_prefix(&needle) {
-            // rest is the whitespace + quoted value; the value is the first
-            // quoted token after the key.
+            // The value is the first quoted token after the key.
             if let Some(v) = rest.split('"').nth(1) {
                 if !v.is_empty() {
                     return Some(v.to_string());
@@ -91,8 +81,7 @@ fn vdf_value(text: &str, key: &str) -> Option<String> {
     None
 }
 
-/// Steam: the exe path holds `…/steamapps/common/<installdir>/…`, so read the
-/// sibling `appmanifest_*.acf` whose `installdir` matches to get its `appid`.
+/// Matches `steamapps/common/<installdir>` against the sibling `appmanifest_*.acf` files.
 fn steam_sku(exe_path: &str) -> Option<(String, String)> {
     let norm = exe_path.replace('\\', "/");
     let marker = "/steamapps/common/";
@@ -123,9 +112,7 @@ fn steam_sku(exe_path: &str) -> Option<(String, String)> {
 
 static EPIC_CACHE: Mutex<Option<(Vec<(String, Vec<(String, String)>)>, Instant)>> = Mutex::new(None);
 
-/// Epic install locations with their SKU candidates, from
-/// `%ProgramData%\Epic\…\Manifests\*.item`, cached so a background window scan
-/// doesn't re-read the dir per exe.
+/// Epic install locations with their SKU candidates, cached to avoid rereading per exe.
 fn epic_manifests() -> Vec<(String, Vec<(String, String)>)> {
     if let Some((list, at)) = &*EPIC_CACHE.lock().unwrap() {
         if at.elapsed() < CACHE_TTL {
@@ -149,8 +136,8 @@ fn epic_manifests() -> Vec<(String, Vec<(String, String)>)> {
                 if install.is_empty() {
                     continue;
                 }
-                // Namespace first (Discord's Epic SKU key), item ids as fallback;
-                // `MainGame*` win so a DLC exe resolves to the base game.
+                // Namespace first, item ids as fallback; `MainGame*` wins so a DLC exe resolves
+                // to the base game.
                 let field = |k: &str| json.get(k).and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(str::to_string);
                 let skus: Vec<(String, String)> = ["MainGameCatalogNamespace", "CatalogNamespace", "MainGameCatalogItemId", "CatalogItemId"]
                     .into_iter().filter_map(field).map(|id| ("epic".to_string(), id)).collect();
@@ -164,9 +151,8 @@ fn epic_manifests() -> Vec<(String, Vec<(String, String)>)> {
     out
 }
 
-/// The SKU candidates of the Epic game whose install folder contains `exe_path`
-/// (component-boundary match, so one game's folder isn't matched by another
-/// whose path merely starts the same).
+/// SKUs of the Epic game whose install folder contains `exe_path`, matched on path
+/// component boundaries.
 fn epic_skus(exe_path: &str) -> Vec<(String, String)> {
     let target = exe_path.replace('\\', "/").to_ascii_lowercase();
     for (install, skus) in epic_manifests() {

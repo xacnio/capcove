@@ -1,5 +1,4 @@
-//! Lists recorded videos and generates/caches their thumbnails — kept separate
-//! from `library.rs`'s screenshot pipeline so video browsing can't regress it.
+//! Lists recorded videos and generates and caches their thumbnails.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -21,8 +20,8 @@ fn is_video(path: &Path) -> bool {
     )
 }
 
-/// Lists every video file under `dir`, recursing up to two levels of subfolders. Returns
-/// `(relative_name, absolute_path)` pairs; `relative_name` is the key other video-file lookups use.
+/// Lists video files under `dir`, up to two subfolder levels deep, as `(relative_name, absolute_path)`.
+/// `relative_name` is the key other video lookups use.
 pub(crate) fn list_video_files(dir: &Path) -> Vec<(String, PathBuf)> {
     let mut out = Vec::new();
     collect_video_files(dir, "", 0, &mut out);
@@ -47,9 +46,8 @@ fn collect_video_files(dir: &Path, prefix: &str, depth: u8, out: &mut Vec<(Strin
     }
 }
 
-/// The recording-folder segment of a relative name (e.g. `"Highlights"` from
-/// `"Highlights/foo.mp4"`), or `None` if there isn't one. `game_hint` (from `VideoMeta::app`)
-/// disambiguates the single-segment case by stripping the known game prefix first.
+/// The recording-folder segment of a relative name, if any.
+/// `game_hint` resolves the single-segment case by stripping the known game prefix first.
 pub(crate) fn folder_name_of<'a>(relative_name: &'a str, game_hint: Option<&str>) -> Option<&'a str> {
     let rest = match game_hint {
         Some(g) => {
@@ -61,62 +59,40 @@ pub(crate) fn folder_name_of<'a>(relative_name: &'a str, game_hint: Option<&str>
     rest.rsplit_once('/').map(|(folder, _)| folder)
 }
 
-/// The game segment of a relative name, when unambiguous: three segments
-/// (`<Game>/<Folder>/<file>`) always means the first is the game. Used as a fallback when
-/// `VideoMeta::app` is missing or stale.
+/// The game segment of a relative name when unambiguous (`<Game>/<Folder>/<file>`).
+/// Fallback when `VideoMeta::app` is missing or stale.
 pub(crate) fn game_name_of(relative_name: &str) -> Option<&str> {
     let parts: Vec<&str> = relative_name.split('/').collect();
     (parts.len() >= 3).then_some(parts[0])
 }
 
-/// The other half of `game_name_of`'s ambiguous two-segment case: checks whether the segment
-/// matches a known game's sanitized name instead of assuming it's a `RecordingFolder`.
+/// Resolves the ambiguous two-segment case by matching a known game's sanitized name.
 fn known_game_segment_of<'a>(relative_name: &'a str, games: &crate::games_db::GamesDb) -> Option<&'a str> {
     let first = relative_name.split_once('/').map(|(seg, _)| seg)?;
     games.is_known_game_folder(first).then_some(first)
 }
 
-/// Recording/clip filenames are `YYYY-MM-DD_HH-MM-SS-mmm[_N].ext`, stamped
-/// with local wall-clock time once at creation (see `make_video_save_path`)
-/// and never touched again — unlike filesystem mtime, which reflects when a
-/// long recording *finishes* (can land on the next calendar day for a
-/// session that runs past midnight, even though it clearly "happened" the
-/// day it started), or a Drive-only card's `createdTime` (whenever it
-/// happened to be uploaded). Parsing it back out gives the one date that's
-/// actually authoritative, when the name follows this pattern at all.
+/// Parses the creation time from a `YYYY-MM-DD_HH-MM-SS-mmm[_N].ext` filename.
+/// Preferred over mtime, which reflects when a long recording finished, possibly the next day.
 fn timestamp_from_filename(relative_name: &str) -> Option<i64> {
     use chrono::TimeZone;
     let base = Path::new(relative_name).file_stem()?.to_str()?;
-    // Replay-buffer clips get a "Clip_" prefix ahead of the timestamp (see
-    // `make_video_save_path`) — strip it back off before the fixed-width
-    // parse below.
+    // Replay-buffer clips carry a `Clip_` prefix.
     let base = base.strip_prefix("Clip_").unwrap_or(base);
-    // Fixed-width "YYYY-MM-DD_HH-MM-SS-mmm" prefix (23 bytes) — ignores any
-    // trailing `_N` collision-avoidance suffix `make_video_save_path` adds.
+    // Fixed-width 23-byte stamp; ignores any `_N` collision suffix.
     let stamp = base.get(0..23)?;
     let dt = chrono::NaiveDateTime::parse_from_str(stamp, "%Y-%m-%d_%H-%M-%S-%3f").ok()?;
     chrono::Local.from_local_datetime(&dt).single().map(|d| d.timestamp_millis())
 }
 
-/// Where a recording is actually filed, for the Folders view — purely from
-/// its real relative path (local disk layout, or Drive's own reported
-/// parent-folder chain for a `drive_only` card), never from `VideoMeta::app`.
-/// That per-video tag is written once at record time and can go stale (a
-/// folder gets renamed/reorganized, or — the common case for Drive — a file
-/// was uploaded before folder-mirroring existed and still sits flat in
-/// Drive's root): trusting it over the real location would show a card
-/// "in" a game folder it doesn't actually live in.
+/// Where a recording is filed, from its real relative path only.
+/// `VideoMeta::app` is set once at record time and can go stale after folders are reorganized.
 fn location_hint<'a>(relative_name: &'a str, games: &crate::games_db::GamesDb) -> Option<&'a str> {
     game_name_of(relative_name).or_else(|| known_game_segment_of(relative_name, games))
 }
 
-/// Every local-file deletion (manual or auto-cleanup) funnels through here so
-/// the "Use Recycle Bin" setting has exactly one place to matter.
-///
-/// Retries briefly on failure: deleting the file backing a video that was
-/// just closed in the player can race a still-closing read handle on it
-/// (Windows briefly reports a sharing violation until it's released), which
-/// otherwise silently failed the very first delete attempt.
+/// Single entry point for local deletions so the Recycle Bin setting applies everywhere.
+/// Retries briefly because a just-closed player can still hold a read handle on Windows.
 async fn delete_local_file(path: &Path, use_recycle_bin: bool) -> Result<(), String> {
     let mut last_err = String::new();
     for attempt in 0..5 {
@@ -143,50 +119,38 @@ pub struct VideoItem {
     pub app: Option<String>,
     pub title: Option<String>,
     pub tags: Vec<String>,
-    /// "clip" | "youtube_live" | None (= full recording) — see `VideoMeta::kind`.
+    /// "clip" | "youtube_live" | None (full recording).
     pub kind: Option<String>,
-    /// Capture stats line for YouTube live entries ("1080p · 60 FPS · 12 Mbps").
+    /// Capture stats line for YouTube live entries.
     pub stream_info: Option<String>,
-    /// Session length for YouTube live entries (stamped at stop).
+    /// Session length for YouTube live entries.
     pub duration_secs: Option<u64>,
-    /// Frame dimensions, currently only populated for `drive_only` cards
-    /// (from Drive's `videoMediaMetadata`) — local files probe this
-    /// on-demand via `get_video_metadata` instead.
+    /// Frame size; only set for `drive_only` items. Local files are probed on demand.
     #[serde(default)]
     pub width: Option<u32>,
     #[serde(default)]
     pub height: Option<u32>,
-    /// Set once this file has been uploaded via "Upload to YouTube".
+    /// Set once uploaded to YouTube.
     pub youtube_video_id: Option<String>,
-    /// Whether this file has been backed up to Google Drive. Drives the card
-    /// menu's Drive-upload item.
+    /// Whether the file is backed up to Drive.
     pub drive_synced: bool,
-    /// Set when this card exists only on Drive (local copy deleted or never
-    /// existed here). See `list_videos`'s local/Drive merge.
+    /// Exists only on Drive (no local copy).
     #[serde(default)]
     pub drive_only: bool,
-    /// The backing Drive file id — needed to download, thumbnail, or delete a `drive_only` card.
+    /// Backing Drive file id for a `drive_only` item.
     #[serde(default)]
     pub drive_id: Option<String>,
-    /// Recording folder name, derived from `name`'s path. Display only —
-    /// folder names aren't unique across scopes, so navigation filters on
-    /// `folder_id` instead.
+    /// Folder name for display. Not unique, so navigation uses `folder_id`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder: Option<String>,
-    /// The specific `RecordingFolder::id` this recording resolves to, or
-    /// `None` if not in any configured folder. Unambiguous even when a
-    /// per-game and a global folder share the same name.
+    /// The `RecordingFolder::id` this recording resolves to, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder_id: Option<String>,
     #[serde(default)]
     pub favorite: bool,
 }
 
-/// Last full `list_videos` result, kept in the (persistent) Rust process so a
-/// webview reload (Ctrl+R only reloads the frontend, not the backend) can
-/// paint the gallery instantly from `get_cached_videos` while a fresh
-/// `list_videos` refreshes in the background — no full-screen loading state,
-/// no cold Drive scan on the critical path.
+/// Last full `list_videos` result, so the UI can paint immediately while a fresh listing runs.
 #[derive(Default)]
 pub struct VideoListCache(std::sync::Mutex<Option<Vec<VideoItem>>>);
 
@@ -199,17 +163,12 @@ impl VideoListCache {
     }
 }
 
-/// Instant, non-blocking read of the last-computed video list (see
-/// `VideoListCache`). `None` only before the first `list_videos` of the
-/// process's life — after that, always the most recent snapshot.
+/// Last computed video list; `None` until the first `list_videos`.
 pub fn get_cached_videos(cache: State<Arc<VideoListCache>>) -> Option<Vec<VideoItem>> {
     cache.get()
 }
 
-/// `force`: bypasses `DriveClient::list_files`'s 30s cache — the breadcrumb's
-/// refresh button passes `true` so an explicit "get me current data" click
-/// doesn't silently no-op against a still-warm cache; every other reload
-/// trigger (mount, `video-saved`, polling) leaves it `false`.
+/// `force` bypasses the 30s Drive listing cache.
 pub async fn list_videos(
     app: AppHandle,
     config: State<Arc<ConfigStore>>,
@@ -229,8 +188,7 @@ pub async fn list_videos(
     let mut local_names: std::collections::HashSet<String> = std::collections::HashSet::new();
     let files = list_video_files(&dir);
 
-    // Reattaches metadata orphaned by a path change (e.g. a folder rename) by matching
-    // basenames, since recording filenames are timestamp-based and effectively unique.
+    // Reattaches metadata orphaned by a path change by matching basenames; filenames are timestamp-based and effectively unique.
     let file_name_set: std::collections::HashSet<&str> = files.iter().map(|(n, _)| n.as_str()).collect();
     let all_meta = meta.get_all();
     let mut orphans_by_basename: std::collections::HashMap<String, (String, crate::meta::VideoMeta)> = std::collections::HashMap::new();
@@ -250,7 +208,7 @@ pub async fn list_videos(
         let modified = timestamp_from_filename(&name).map(|ms| ms as u64)
             .or_else(|| fs_meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64));
         let mut video_meta = meta.get(&name);
-        // Same orphan recovery for the upload-tracking store, sharing the old key.
+        // Same orphan recovery for the upload-tracking store.
         let mut old_key_for_sync: Option<&str> = None;
         if video_meta.is_none() {
             if let Some(base) = Path::new(&name).file_name().and_then(|f| f.to_str()) {
@@ -270,8 +228,7 @@ pub async fn list_videos(
         let game_hint = location_hint(&name, &games);
         let folder_name = folder_name_of(&name, game_hint);
         let folder_id = folder_name.and_then(|f| settings.folder_by_name_scoped(f, game_hint)).map(|f| f.id.clone());
-        // Only show the folder chip when the segment resolves to a configured
-        // `RecordingFolder` — an unrecognized segment falls back to no chip.
+        // Only show a folder label when the segment is a configured `RecordingFolder`.
         let folder_display = if folder_id.is_some() { folder_name } else { None };
         local_names.insert(crate::drive::sanitize_filename(&name).to_ascii_lowercase());
         out.push(VideoItem {
@@ -296,9 +253,7 @@ pub async fn list_videos(
             name,
         });
     }
-    // Persist the recovery under each file's correct, current key and drop
-    // the stale one — makes this a one-time fix per file instead of
-    // re-discovering the same orphan via basename on every listing.
+    // Persist the recovered keys so the basename match runs once per file.
     for (old_key, new_key, m) in healed_meta {
         meta.set(new_key, m);
         meta.remove(&old_key);
@@ -309,15 +264,13 @@ pub async fn list_videos(
             sync_state.remove_by_relative_name(&old_key);
         }
     }
-    // Virtual entries have no local file (a YouTube live session, or a
-    // recording whose local copy was deleted after upload) — both link
-    // straight to the video on YouTube.
+    // Entries without a local file (YouTube live, or deleted after upload) link to YouTube.
     for (name, m) in meta.get_all() {
         if !m.is_virtual() {
             continue;
         }
         let Some(id) = m.youtube_video_id.clone().or_else(|| name.strip_prefix("yt_").map(str::to_string)) else {
-            continue; // no id to link to — shouldn't happen, but nothing to show
+            continue; // no id to link to
         };
         local_names.insert(crate::drive::sanitize_filename(&name).to_ascii_lowercase());
         out.push(VideoItem {
@@ -343,17 +296,12 @@ pub async fn list_videos(
         });
     }
 
-    // Drive-only cards: anything Drive has that isn't shown above (local copy
-    // deleted, or never existed here). Best-effort — offline or a listing
-    // error just means this pass contributes nothing.
+    // Drive-only items: anything on Drive not already listed. Best-effort; errors add nothing.
     if drive.is_connected() {
         let cid = settings.effective_google_client_id().to_string();
         let csec = settings.effective_google_client_secret().to_string();
         let folder = settings.drive_folder_name.clone();
-        // Only meaningfully fires more than once when `list_files`'s 30s
-        // cache is cold and there are enough files to span multiple pages
-        // (1000/page) — the gallery listens for this to show scan progress
-        // instead of a plain "Loading" while a large Drive library is paged.
+        // Fires per page when the Drive listing is uncached, so the UI can show scan progress.
         let progress_app = app.clone();
         let result = drive
             .list_files(&cid, &csec, &folder, move |files_so_far, page| {
@@ -361,13 +309,13 @@ pub async fn list_videos(
             })
             .await;
         if let Ok((files, _)) = result {
-            // `rel` mirrors the local relative-path format, folder segments included.
+            // `rel` uses the same relative-path format as local files.
             for (f, rel) in files {
                 let key = crate::drive::sanitize_filename(&rel).to_ascii_lowercase();
                 if local_names.contains(&key) {
-                    continue; // already represented locally (or as a YouTube virtual card)
+                    continue; // already listed locally or as a YouTube entry
                 }
-                local_names.insert(key); // guard against duplicate Drive listings
+                local_names.insert(key); // guard against duplicate Drive entries
                 let video_meta = meta.get(&rel);
                 let modified = timestamp_from_filename(&rel).map(|ms| ms as u64)
                     .or_else(|| f.created_time.as_deref()
@@ -432,21 +380,16 @@ pub fn set_video_favorite(meta: State<Arc<MetaStore>>, name: String, favorite: b
     meta.set(name, entry);
 }
 
-/// Windows' reserved device names — disallowed as a file/folder name outright
-/// (case-insensitive, and regardless of any extension after a `.`), even
-/// though `sanitize_filename` lets them through since none of their
-/// characters are individually illegal.
+/// Reserved Windows device names, case-insensitive and regardless of extension.
+/// `sanitize_filename` lets them through.
 const WINDOWS_RESERVED_NAMES: [&str; 22] = [
     "CON", "PRN", "AUX", "NUL",
     "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
     "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
 ];
 
-/// Rejects folder names Windows can't actually create, and — for a root-level
-/// folder (`game` is `None`) — one that collides with a known game's own
-/// auto-created subfolder there, since a same-named custom folder would sit
-/// on top of (or be indistinguishable from, being case-insensitive) it and
-/// break the path-based lookups that tell games and custom folders apart.
+/// Rejects names Windows can't create, and root-level names that collide with a known game's folder
+/// (the path-based game/folder lookups would break).
 fn validate_folder_name(name: &str, game: Option<&str>, games: &crate::games_db::GamesDb) -> Result<(), String> {
     let stem = name.split('.').next().unwrap_or(name);
     if WINDOWS_RESERVED_NAMES.iter().any(|r| stem.eq_ignore_ascii_case(r)) {
@@ -458,9 +401,8 @@ fn validate_folder_name(name: &str, game: Option<&str>, games: &crate::games_db:
     Ok(())
 }
 
-/// Creates a new recording folder: a real subdirectory plus a rules entry in
-/// `Settings::recording_folders`. Errors on an empty or duplicate name, since folder names
-/// double as the path segment other lookups match against.
+/// Creates a recording folder: a subdirectory plus an entry in `Settings::recording_folders`.
+/// Names must be unique since they double as the path segment.
 pub fn create_recording_folder(app: AppHandle, config: State<Arc<ConfigStore>>, games: State<Arc<crate::games_db::GamesDb>>, name: String, game: Option<String>) -> Result<crate::config::RecordingFolder, String> {
     let name = crate::drive::sanitize_filename(name.trim());
     if name.is_empty() {
@@ -469,16 +411,14 @@ pub fn create_recording_folder(app: AppHandle, config: State<Arc<ConfigStore>>, 
     validate_folder_name(&name, game.as_deref(), &games)?;
     let game = game.filter(|g| !g.trim().is_empty());
     let mut settings = config.get();
-    // Case-insensitive: Windows folder names are, so "GTA" and "gta" would
-    // silently collide into the same physical directory despite looking like
-    // two distinct entries in the settings list.
+    // Case-insensitive, matching Windows folder names.
     if settings.recording_folders.iter().any(|f| f.name.eq_ignore_ascii_case(&name) && f.game == game) {
         return Err("A folder with that name already exists".into());
     }
     let mut dir = settings.resolved_recordings_dir();
     if let Some(g) = &game {
         dir = dir.join(crate::drive::sanitize_filename(g));
-        // Same best-effort Explorer icon `recording::prepare` sets at session start.
+        // Best-effort Explorer folder icon, as in `recording::prepare`.
         let icons = app.state::<Arc<crate::icon_cache::IconCache>>();
         if let Some(bytes) = crate::games_db::best_icon_bytes(&app, &icons, g) {
             let _ = std::fs::create_dir_all(&dir);
@@ -501,9 +441,7 @@ pub fn create_recording_folder(app: AppHandle, config: State<Arc<ConfigStore>>, 
     Ok(folder)
 }
 
-/// Renames a folder: moves its physical subdirectory (so path-based rule
-/// lookups keep matching) and updates its settings entry. Anything
-/// referencing it by `id` keeps working automatically.
+/// Renames a folder's subdirectory and settings entry. References by `id` keep working.
 pub fn rename_recording_folder(
     app: AppHandle,
     config: State<Arc<ConfigStore>>,
@@ -530,7 +468,7 @@ pub fn rename_recording_folder(
     };
     let old_name = std::mem::replace(&mut folder.name, new_name.clone());
     let mut base = settings.resolved_recordings_dir();
-    // Same relative-path prefix `list_video_files` builds affected videos' metadata keys from.
+    // Relative-path prefix used for the affected videos' metadata keys.
     let mut prefix_base = String::new();
     if let Some(g) = &game {
         let sanitized = crate::drive::sanitize_filename(g);
@@ -545,9 +483,7 @@ pub fn rename_recording_folder(
         meta.rekey_prefix(&old_prefix, &new_prefix);
         sync_state.rekey_prefix(&old_prefix, &new_prefix);
 
-        // Mirror the rename on Drive too, otherwise the next upload creates a
-        // second folder under the new name instead of renaming the existing
-        // one. Runs in the background; no-ops if disconnected or never uploaded.
+        // Mirror the rename on Drive so the next upload doesn't create a second folder. No-op if disconnected or never uploaded.
         let app2 = app.clone();
         let old_name2 = old_name.clone();
         let new_name2 = new_name.clone();
@@ -578,8 +514,7 @@ pub fn rename_recording_folder(
     Ok(())
 }
 
-/// Patches a folder's auto-cleanup rules (auto-delete-days/never-upload/
-/// always-keep) in one shot, used by Settings -> Games' per-game folder section.
+/// Updates a folder's auto-cleanup rules in one call.
 pub fn update_recording_folder_rules(
     app: AppHandle,
     config: State<Arc<ConfigStore>>,
@@ -600,8 +535,7 @@ pub fn update_recording_folder_rules(
     Ok(())
 }
 
-/// Removes a folder's *rules* only — its recordings and physical subdirectory
-/// are left untouched; new recordings go straight to the recordings root instead.
+/// Removes only the folder's rules; its recordings and subdirectory stay on disk.
 pub fn delete_recording_folder(app: AppHandle, config: State<Arc<ConfigStore>>, id: String) -> Result<(), String> {
     let mut settings = config.get();
     settings.recording_folders.retain(|f| f.id != id);
@@ -610,9 +544,8 @@ pub fn delete_recording_folder(app: AppHandle, config: State<Arc<ConfigStore>>, 
     Ok(())
 }
 
-/// Auto-registers any real on-disk directory that isn't yet a known `RecordingFolder`, so a
-/// folder made by hand still shows up as a tile. A game's own directory is skipped; only a
-/// subfolder nested inside one becomes a game-scoped `RecordingFolder`.
+/// Registers on-disk directories not yet known as `RecordingFolder`s.
+/// A game's own directory is skipped; subfolders inside it become game-scoped folders.
 pub fn discover_recording_folders(app: &AppHandle) {
     let config = app.state::<Arc<ConfigStore>>();
     let games = app.state::<Arc<crate::games_db::GamesDb>>();
@@ -621,10 +554,7 @@ pub fn discover_recording_folders(app: &AppHandle) {
     let root = settings.resolved_recordings_dir();
     let Ok(root_entries) = std::fs::read_dir(&root) else { return };
 
-    // Prune entries whose physical directory is gone (deleted outside the
-    // app, e.g. via Explorer) — otherwise the stale rule lingers forever,
-    // and its name keeps blocking/mismatching re-registration if a folder
-    // by the same name shows up again later.
+    // Drop entries whose directory was removed outside the app, so the name doesn't block re-registration.
     let before = settings.recording_folders.len();
     settings.recording_folders.retain(|f| {
         let dir = match &f.game {
@@ -635,8 +565,7 @@ pub fn discover_recording_folders(app: &AppHandle) {
     });
     let pruned = settings.recording_folders.len() != before;
 
-    // A game folder isn't always in the catalog/custom list yet (or ever) —
-    // any file already tagged with that app name is just as good a signal.
+    // A game folder may not be in the catalog; files tagged with that app name count too.
     let tagged_app_names: std::collections::HashSet<String> = meta.get_all()
         .values()
         .filter_map(|m| m.app.clone())
@@ -688,12 +617,7 @@ fn thumb_cache_dir(app: &AppHandle) -> Option<PathBuf> {
     app.path().app_cache_dir().ok().map(|d| d.join("video_thumbs"))
 }
 
-/// Generates (if not already cached) a 320px-wide JPEG thumbnail for `name`, returning its
-/// cache file path. Seeks to 1s in to skip the black opening frame (falls back to 0s for very
-/// short clips); the cache path mirrors `name`'s folder structure and is created explicitly.
-/// ffmpeg prints a multi-line version and build-config banner on every run; keep only
-/// the trailing non-empty lines, which carry the actual failure (e.g. a truncated file
-/// with no moov atom), so a thumbnail error is one readable line instead of a wall of text.
+/// Keeps only the trailing non-empty lines of ffmpeg stderr, skipping its version banner.
 fn ffmpeg_error_tail(stderr: &[u8]) -> String {
     let text = String::from_utf8_lossy(stderr);
     let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
@@ -724,7 +648,7 @@ pub(crate) async fn ensure_thumbnail_cached(app: &AppHandle, name: &str) -> Resu
         .await
         .map_err(|e| e.to_string())?;
     if !output.status.success() || !cache_path.exists() {
-        // Likely a clip shorter than 1s — retry from the very first frame.
+        // Likely shorter than 1s; retry from the first frame.
         let cmd = crate::integrity::ffmpeg_sidecar(app).map_err(|e| e.to_string())?;
         let output = cmd
             .args([
@@ -742,8 +666,7 @@ pub(crate) async fn ensure_thumbnail_cached(app: &AppHandle, name: &str) -> Resu
     Ok(cache_path)
 }
 
-/// Pre-warms thumbnails for every local recording without one cached yet, so opening the
-/// gallery doesn't wait on an ffmpeg extraction. Sequential, since there can be thousands.
+/// Pre-generates missing thumbnails for local recordings. Sequential, since there can be thousands.
 pub async fn generate_missing_thumbnails(app: &AppHandle) {
     let dir = app.state::<Arc<ConfigStore>>().get().resolved_recordings_dir();
     for (name, _) in list_video_files(&dir) {
@@ -753,8 +676,8 @@ pub async fn generate_missing_thumbnails(app: &AppHandle) {
     }
 }
 
-/// Generates (and caches) a JPEG thumbnail for `name`, returning it as base64. Seeks to 1s in
-/// to skip the black opening frame; falls back to 0s for very short clips.
+/// Generates and caches a JPEG thumbnail for `name`, returned as base64.
+/// Seeks to 1s to skip a black first frame, falling back to 0s for short clips.
 pub async fn read_video_thumbnail(app: AppHandle, name: String) -> Result<String, String> {
     let cache_path = ensure_thumbnail_cached(&app, &name).await?;
     use base64::Engine;
@@ -766,13 +689,10 @@ fn waveform_cache_dir(app: &AppHandle) -> Option<PathBuf> {
     app.path().app_cache_dir().ok().map(|d| d.join("video_waveforms"))
 }
 
-/// Generates (if not already cached) a static waveform PNG for `name`'s entire audio track via
-/// ffmpeg's `showwavespic` filter. White on black by design — the frontend composites it with
-/// `mix-blend-mode: screen` to fake an alpha channel.
+/// Generates and caches a white-on-black waveform PNG of `name`'s whole audio track.
 pub(crate) async fn ensure_waveform_cached(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
     let source = app.state::<Arc<ConfigStore>>().get().resolved_recordings_dir().join(name);
-    // A still-growing recording has no valid trailer/index — ffmpeg can hang
-    // reading it instead of erroring out.
+    // ffmpeg can hang on a still-growing recording without a trailer.
     if app.state::<Arc<crate::recording::RecordingManager>>().is_recording_path(&source) {
         return Err("recording still in progress".into());
     }
@@ -803,8 +723,7 @@ pub(crate) async fn ensure_waveform_cached(app: &AppHandle, name: &str) -> Resul
     Ok(cache_path)
 }
 
-/// Generates (and caches) a waveform PNG for `name` (a recording filename,
-/// resolved against `resolved_recordings_dir()`). Returns a base64 PNG.
+/// Generates and caches a waveform PNG for `name`, returned as base64.
 pub async fn get_video_waveform(app: AppHandle, name: String) -> Result<String, String> {
     let cache_path = ensure_waveform_cached(&app, &name).await?;
     use base64::Engine;
@@ -812,19 +731,8 @@ pub async fn get_video_waveform(app: AppHandle, name: String) -> Result<String, 
     Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
 }
 
-/// Same idea, but rendered fresh for just `[start_ms, end_ms)` — the full
-/// waveform PNG is a fixed 1000px wide regardless of duration, so stretching
-/// a small crop of it to fill the trim tool's zoomed-in view just blows up a
-/// handful of source pixels into a blank smear. Re-running `showwavespic`
-/// against only the zoomed window gives it real detail to show instead.
-///
-/// Written to a temp file rather than piped through stdout — tauri-plugin-shell's
-/// `Command::output()` reassembles stdout line by line (re-inserting a `\n`
-/// after each chunk), which is fine for text but corrupts arbitrary binary
-/// bytes like a PNG. The temp filename is unique per call (not a fixed
-/// shared path) so two overlapping requests — e.g. React StrictMode's
-/// double effect invocation in dev — can't race and hand back each other's
-/// range; removed again once read.
+/// Waveform for just `[start_ms, end_ms)`, for zoomed views where the fixed-width full waveform lacks detail.
+/// Written to a unique temp file per call so overlapping requests can't collide.
 pub async fn get_video_waveform_range(app: AppHandle, name: String, start_ms: u64, end_ms: u64) -> Result<String, String> {
     if end_ms <= start_ms {
         return Err("End must be after start".into());
@@ -838,11 +746,7 @@ pub async fn get_video_waveform_range(app: AppHandle, name: String, start_ms: u6
     let nonce: u64 = rand::random();
     let out_path = std::env::temp_dir().join(format!("capcove-waveform-zoom-{nonce:x}.png"));
 
-    // `-t` has to sit before `-i` (an input option, seeking the source
-    // together with `-ss`) rather than after — placed as an output option
-    // it's silently ignored for a single-frame `image2`/`-frames:v 1`
-    // output, and showwavespic ends up rendering everything from the seek
-    // point to EOF squeezed into the same 1000px, not just this window.
+    // `-t` must be an input option before `-i`; as an output option it is ignored for a single-frame output.
     let cmd = crate::integrity::ffmpeg_sidecar(&app).map_err(|e| e.to_string())?;
     let output = cmd
         .args([
@@ -874,8 +778,7 @@ pub struct VideoMetadata {
     pub height: Option<u32>,
 }
 
-/// `duration_secs,width,height` — width/height fields empty when ffprobe
-/// couldn't find a video stream.
+/// Format: `duration_secs,width,height`; width/height empty when there is no video stream.
 fn parse_metadata_cache(s: &str) -> Option<VideoMetadata> {
     let mut parts = s.trim().splitn(3, ',');
     let duration_secs = parts.next()?.parse::<f64>().ok()?;
@@ -884,10 +787,7 @@ fn parse_metadata_cache(s: &str) -> Option<VideoMetadata> {
     Some(VideoMetadata { duration_secs, width, height })
 }
 
-/// Duration/resolution lookups spawn an ffprobe process, which dominated
-/// gallery load time when run per card on every open — so the value is
-/// cached next to the thumbnails and only re-probed when the source file is
-/// newer.
+/// Cached next to the thumbnails and re-probed only when the source is newer, since ffprobe is slow per item.
 pub async fn get_video_metadata(app: AppHandle, config: State<Arc<ConfigStore>>, name: String) -> Result<VideoMetadata, String> {
     let source = config.get().resolved_recordings_dir().join(&name);
     if app.state::<Arc<crate::recording::RecordingManager>>().is_recording_path(&source) {
@@ -957,7 +857,7 @@ pub struct VideoProbeDetails {
     pub container: Option<String>,
 }
 
-/// Parses ffprobe's `r_frame_rate`/similar "num/den" fraction fields.
+/// Parses ffprobe "num/den" fraction fields.
 fn parse_fraction(s: &str) -> Option<f64> {
     let (num, den) = s.split_once('/')?;
     let num: f64 = num.parse().ok()?;
@@ -966,9 +866,7 @@ fn parse_fraction(s: &str) -> Option<f64> {
     Some(num / den)
 }
 
-/// Heavier than `get_video_metadata` (full codec/bitrate/fps probe instead of
-/// just duration+dimensions) — only invoked on demand when the player header
-/// or details panel is actually opened, never per-card in the gallery grid.
+/// Full codec/bitrate/fps probe; heavier than `get_video_metadata`, so only used on demand.
 pub async fn get_video_details(app: AppHandle, config: State<Arc<ConfigStore>>, name: String) -> Result<VideoProbeDetails, String> {
     let source = config.get().resolved_recordings_dir().join(&name);
     if app.state::<Arc<crate::recording::RecordingManager>>().is_recording_path(&source) {
@@ -1024,9 +922,8 @@ fn playable_cache_dir(app: &AppHandle) -> Option<PathBuf> {
     app.path().app_cache_dir().ok().map(|d| d.join("playable_fix"))
 }
 
-/// Some files aren't actually valid MP4/MOV/MKV despite their extension, which the browser's
-/// `<video>` demuxer refuses outright. Probes the real container and, if needed, remuxes a
-/// fixed copy (stream copy, no re-encode) into the cache. Doesn't fix an unsupported codec.
+/// Remuxes a file whose real container doesn't match its extension into a playable cached copy.
+/// Stream copy only; doesn't fix unsupported codecs.
 pub async fn ensure_playable_video(app: AppHandle, config: State<Arc<ConfigStore>>, name: String) -> Result<String, String> {
     let source = config.get().resolved_recordings_dir().join(&name);
     if !source.exists() {
@@ -1057,8 +954,7 @@ pub async fn ensure_playable_video(app: AppHandle, config: State<Arc<ConfigStore
         .await
     else { return Ok(original) };
     if !output.status.success() {
-        // Can't even probe it — hand the original to the player as before;
-        // no worse off than if this check didn't exist.
+        // Can't probe it; return the original.
         return Ok(original);
     }
     let probe: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap_or_default();
@@ -1079,8 +975,7 @@ pub async fn ensure_playable_video(app: AppHandle, config: State<Arc<ConfigStore
         "-map".into(), "0:v:0".into(), "-map".into(), "0:a:0?".into(),
         "-c".into(), "copy".into(),
     ];
-    // Only when the audio is actually AAC — this bitstream filter errors out
-    // applied to anything else.
+    // This bitstream filter fails on non-AAC audio.
     if audio_is_aac {
         args.push("-bsf:a".into());
         args.push("aac_adtstoasc".into());
@@ -1102,10 +997,7 @@ pub fn open_videos_folder(_app: AppHandle, config: State<Arc<ConfigStore>>) -> R
     crate::host::open(&dir.to_string_lossy().to_string()).map_err(|e| e.to_string())
 }
 
-/// The recordings root, formatted for display in the folder-explorer's
-/// breadcrumb: forward slashes and the user's profile directory shortened to
-/// `~`, regardless of platform — this is a label, never passed back to a
-/// shell, so the styling doesn't need to match the OS's native path syntax.
+/// Recordings root for display: forward slashes, home directory shortened to `~`.
 pub fn recordings_root_display(config: State<Arc<ConfigStore>>) -> String {
     let dir = config.get().resolved_recordings_dir();
     let mut s = dir.to_string_lossy().replace('\\', "/");
@@ -1118,18 +1010,14 @@ pub fn recordings_root_display(config: State<Arc<ConfigStore>>) -> String {
     s.trim_end_matches('/').to_string()
 }
 
-/// Opens a game's own recordings subdirectory (see `recording::prepare`'s
-/// `<root>/<sanitized game name>/...` layout) — the breadcrumb's game
-/// segment, once inside a game, opens this instead of just navigating.
+/// Opens a game's recordings subdirectory.
 pub fn open_game_folder(_app: AppHandle, config: State<Arc<ConfigStore>>, name: String) -> Result<(), String> {
         let dir = config.get().resolved_recordings_dir().join(crate::drive::sanitize_filename(&name));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     crate::host::open(&dir.to_string_lossy().to_string()).map_err(|e| e.to_string())
 }
 
-/// Opens a specific `RecordingFolder`'s own subdirectory — nested under its
-/// game's folder when scoped to one, directly under the root otherwise (see
-/// `RecordingFolder::game` and `recording::prepare`'s layout).
+/// Opens a `RecordingFolder`'s subdirectory, nested under its game when scoped to one.
 pub fn open_recording_folder(_app: AppHandle, config: State<Arc<ConfigStore>>, folder_id: String) -> Result<(), String> {
         let settings = config.get();
     let folder = settings.folder_by_id(&folder_id).ok_or("folder not found")?;
@@ -1148,17 +1036,14 @@ pub async fn delete_video(
     sync_state: State<Arc<SyncState>>,
     drive: State<Arc<DriveClient>>,
     name: String,
-    // Shift+right-click's "delete permanently" — bypasses the Recycle Bin
-    // regardless of the `use_recycle_bin` setting, for this one call only.
+    // Bypass the Recycle Bin for this call only.
     permanent: Option<bool>,
 ) -> Result<(), String> {
     let path = config.get().resolved_recordings_dir().join(&name);
     if path.exists() {
         let use_recycle_bin = config.get().use_recycle_bin && !permanent.unwrap_or(false);
         delete_local_file(&path, use_recycle_bin).await?;
-        // Uploaded to YouTube: keep a link-only card instead of forgetting
-        // it — the recording is still watchable there. A second delete (on
-        // that now-fileless card) falls through to full removal below.
+        // Uploaded to YouTube: keep a link-only entry. Deleting that entry again removes it fully.
         if let Some(mut m) = meta.get(&name) {
             if m.youtube_video_id.is_some() {
                 m.kind = Some("youtube_only".to_string());
@@ -1166,33 +1051,26 @@ pub async fn delete_video(
                 return Ok(());
             }
         }
-        // Still backed up to Drive: keep the metadata/sync record — the
-        // next `list_videos` re-surfaces it as a `drive_only` card instead
-        // of it vanishing (this is "delete local copy", not "forget it").
+        // Still on Drive: keep the records so it reappears as a `drive_only` item.
         if sync_state.get_by_relative_name(&name).is_some() {
             return Ok(());
         }
     } else if let Some(drive_id) = sync_state.get_by_relative_name(&name) {
-        // No local file: this IS the Drive-only card, so "delete" here
-        // means actually deleting it from Drive, not just forgetting a link
-        // (unlike the YouTube-only case, there's no second place it lives).
+        // No local file: this is a Drive-only item, so delete it from Drive.
         let settings = config.get();
         let _ = drive
             .delete_file(settings.effective_google_client_id(), settings.effective_google_client_secret(), &drive_id)
             .await;
         sync_state.remove_by_relative_name(&name);
-        // Evict it from the Drive list cache too, so a reload within the 30s
-        // cache window doesn't re-surface it as a `drive_only` card.
+        // Evict from the Drive list cache so it doesn't reappear within the cache window.
         drive.forget_cached_file(&drive_id);
     }
-    // Neither a local file nor a Drive record — already gone, or this is a
-    // virtual entry (YouTube live/upload record) being removed from the list.
+    // No local file or Drive record: already gone, or a virtual YouTube entry.
     meta.remove(&name);
     Ok(())
 }
 
-/// The inverse of "delete local copy": removes only the Drive backup, keeping the local file
-/// untouched. No-op if there's no Drive record.
+/// Removes only the Drive backup and keeps the local file. No-op without a Drive record.
 pub async fn delete_drive_copy(
     config: State<Arc<ConfigStore>>,
     sync_state: State<Arc<SyncState>>,
@@ -1206,16 +1084,12 @@ pub async fn delete_drive_copy(
         .await
         .map_err(|e| e.to_string())?;
     sync_state.remove_by_relative_name(&name);
-    // Evict it from the Drive list cache too, so a reload within the 30s cache
-    // window doesn't re-surface it as a `drive_only` card (Drive's own
-    // `files.list` lags a few seconds behind this delete).
+    // Evict from the Drive list cache; Drive's own listing lags behind deletes.
     drive.forget_cached_file(&drive_id);
     Ok(())
 }
 
-/// True if `name` (a `list_video_files`-style relative name) should never be
-/// touched by any auto-delete mechanism: its folder is `always_keep`, or
-/// it's a favorite and `Settings::keep_favorites` is on.
+/// True if `name` is exempt from auto-delete: an `always_keep` folder, or a favorite with `keep_favorites` on.
 fn is_auto_delete_exempt(settings: &crate::config::Settings, meta: &MetaStore, name: &str) -> bool {
     let video_meta = meta.get(name);
     let game_hint = video_meta.as_ref().and_then(|m| m.app.as_deref()).or_else(|| game_name_of(name));
@@ -1227,17 +1101,14 @@ fn is_auto_delete_exempt(settings: &crate::config::Settings, meta: &MetaStore, n
     settings.keep_favorites && video_meta.is_some_and(|m| m.favorite)
 }
 
-/// `Some((used_bytes, limit_bytes))` when over the configured limit but
-/// `auto_delete_oldest` is off, so nothing was actually cleaned up — surfaced
-/// by `check_storage_startup_summary` as a startup warning.
+/// Usage over the limit while `auto_delete_oldest` is off, reported in the startup summary.
 pub struct OverLimitNoAutoDelete {
     pub used_bytes: u64,
     pub limit_bytes: u64,
 }
 
-/// Storage-limit auto-cleanup: when over `storage_limit_mb` and `auto_delete_oldest` is on,
-/// deletes the oldest recordings (by mtime, skipping exempt ones) until back under the limit.
-/// Also independently runs each folder's own `auto_delete_days` cutoff.
+/// Deletes the oldest non-exempt recordings while over `storage_limit_mb` with `auto_delete_oldest` on.
+/// Also applies each folder's `auto_delete_days` cutoff.
 pub async fn enforce_storage_limit(app: &AppHandle) -> Option<OverLimitNoAutoDelete> {
     let config = app.state::<Arc<ConfigStore>>();
     let settings = config.get();
@@ -1252,7 +1123,7 @@ pub async fn enforce_storage_limit(app: &AppHandle) -> Option<OverLimitNoAutoDel
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0);
 
-    // Per-folder age cutoffs — independent of the global limit below.
+    // Per-folder age cutoffs, independent of the global limit.
     for folder in settings.recording_folders.iter().filter(|f| !f.always_keep) {
         let Some(days) = folder.auto_delete_days else { continue };
         let cutoff_ms = now_ms.saturating_sub(days as u64 * 24 * 60 * 60 * 1000);
@@ -1262,8 +1133,7 @@ pub async fn enforce_storage_limit(app: &AppHandle) -> Option<OverLimitNoAutoDel
             if folder_name_of(&name, game_hint) != Some(folder.name.as_str()) {
                 continue;
             }
-            // Confirm this recording's actual folder match is this entry, not a same-named
-            // folder scoped to a different game (see `folder_by_name_scoped`).
+            // Skip a same-named folder scoped to a different game.
             if settings.folder_by_name_scoped(&folder.name, game_hint).map(|f| f.id.as_str()) != Some(folder.id.as_str()) {
                 continue;
             }
@@ -1291,16 +1161,14 @@ pub async fn enforce_storage_limit(app: &AppHandle) -> Option<OverLimitNoAutoDel
     let Some(limit_mb) = settings.storage_limit_mb else { return None };
     let limit_bytes = limit_mb.saturating_mul(1024 * 1024);
 
-    // Computed regardless of `auto_delete_oldest` — a limit that's exceeded
-    // while auto-delete is off still needs to be visible somewhere (the
-    // startup summary), not just silently ignored here.
+    // Computed even with auto-delete off so an exceeded limit can be reported.
     let mut candidates: Vec<(String, u64, u64)> = Vec::new(); // (name, size, modified_ms)
     let mut total: u64 = 0;
     for (name, path) in list_video_files(&dir) {
         let Ok(fs_meta) = std::fs::metadata(&path) else { continue };
         total += fs_meta.len();
         if is_auto_delete_exempt(&settings, &meta, &name) {
-            continue; // not a deletion candidate, but its bytes still count toward `total`
+            continue; // exempt, but still counts toward `total`
         }
         if settings.only_delete_long_recordings && meta.get(&name).and_then(|m| m.kind).as_deref() == Some("clip") {
             continue;
@@ -1335,9 +1203,7 @@ pub async fn enforce_storage_limit(app: &AppHandle) -> Option<OverLimitNoAutoDel
     None
 }
 
-/// Holds the most recent `check_storage_startup_summary` outcome so the
-/// gallery can still pull it if it wasn't mounted (listening) when the event
-/// fired — same startup-mount race as `recording::CrashRecoveryState`.
+/// Latest startup storage summary, so the UI can fetch it if it missed the event.
 #[derive(Default)]
 pub struct StorageSummaryState(std::sync::Mutex<Option<serde_json::Value>>);
 
@@ -1347,11 +1213,7 @@ impl StorageSummaryState {
     }
 }
 
-/// Checked once at startup, right after `enforce_storage_limit`: surfaces
-/// whatever it auto-deleted that the user hasn't seen a summary for yet
-/// (`Settings::deletion_summary_acked_at`), plus a standing warning if the
-/// local limit is currently exceeded with `auto_delete_oldest` off (nothing
-/// was or will be cleaned up automatically in that case).
+/// Reports unacknowledged auto-deletions at startup, plus a warning when over the limit with auto-delete off.
 pub async fn check_storage_startup_summary(app: &AppHandle, over_limit: Option<OverLimitNoAutoDelete>) {
     let config = app.state::<Arc<ConfigStore>>();
     let settings = config.get();
@@ -1377,28 +1239,24 @@ pub async fn check_storage_startup_summary(app: &AppHandle, over_limit: Option<O
     let _ = app.emit("storage-summary", payload);
 }
 
-/// Pull side of `check_storage_startup_summary` — see `StorageSummaryState`.
+/// Pull side of `check_storage_startup_summary`.
 pub fn get_storage_summary_result(app: AppHandle) -> Option<serde_json::Value> {
     app.state::<Arc<StorageSummaryState>>().take()
 }
 
-/// Marks every auto-deletion up to now as seen, so the startup summary only
-/// ever shows genuinely new ones from here on.
+/// Marks all auto-deletions so far as seen.
 pub fn ack_deletion_summary(config: State<Arc<ConfigStore>>) -> Result<(), String> {
     let mut settings = config.get();
     settings.deletion_summary_acked_at = chrono::Utc::now().timestamp();
     config.save(settings).map_err(|e| e.to_string())
 }
 
-/// Opens the Windows Recycle Bin — offered by the startup deletion summary
-/// when `use_recycle_bin` is on, so a shown-in-error auto-delete is one click
-/// from being restored.
+/// Opens the Windows Recycle Bin.
 pub fn open_recycle_bin(_app: AppHandle) -> Result<(), String> {
         crate::host::open(&"shell:RecycleBinFolder").map_err(|e| e.to_string())
 }
 
-/// The log Settings -> Storage shows so the storage-limit/folder-age
-/// auto-delete behavior is actually verifiable, not just a background log line.
+/// Auto-delete history shown in the storage settings.
 pub fn get_deletion_log(log: State<Arc<DeletionLogStore>>) -> Vec<DeletionLogEntry> {
     log.get_all()
 }
@@ -1407,15 +1265,8 @@ pub fn clear_deletion_log(log: State<Arc<DeletionLogStore>>) {
     log.clear();
 }
 
-/// Downloads a Drive-only card's file to the local recordings folder — the
-/// gallery's play/edit/reveal actions call this first when a card has no
-/// local file yet (see `useVideoOpenOrPlay`'s `openOrPlay`).
-///
-/// `modified_ms` is the same Drive `createdTime` already shown for the
-/// `drive_only` card (see `VideoItem::modified` above) — stamped onto the
-/// downloaded file's mtime so it keeps its place in the date-sorted list
-/// instead of jumping to the top with today's date, the moment it becomes a
-/// normal local file.
+/// Downloads a Drive-only item into the local recordings folder.
+/// `modified_ms` is applied as the file mtime so it keeps its place in date order.
 pub async fn download_video_from_drive(
     app: AppHandle,
     config: State<Arc<ConfigStore>>,
@@ -1431,16 +1282,13 @@ pub async fn download_video_from_drive(
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    // Show downloads in the same transfer queue/panel as uploads (they went
-    // straight to the network before, invisibly) — keyed by the file name so
-    // a per-file progress row shows and can later flip to done/error.
+    // Tracked in the transfer queue, keyed by file name.
     let transfers = engine.transfers_manager.clone();
     transfers.update_transfer(&app, name.clone(), "downloading".into(), None, Some((0, 0, 0)));
     let cid = settings.effective_google_client_id().to_string();
     let csec = settings.effective_google_client_secret().to_string();
     let (progress_app, progress_name, progress_transfers) = (app.clone(), name.clone(), transfers.clone());
-    // Streamed straight to `dest` instead of buffering the whole recording in
-    // memory first — this can be a multi-GB file.
+    // Streamed to disk since recordings can be several GB.
     drive
         .download_file_to_path_with_progress(&cid, &csec, &drive_id, &dest, move |received, total, bps| {
             progress_transfers.update_transfer(&progress_app, progress_name.clone(), "downloading".into(), None, Some((received, total, bps)));
@@ -1463,8 +1311,7 @@ fn drive_video_thumb_cache_dir(app: &AppHandle) -> Option<PathBuf> {
     app.path().app_cache_dir().ok().map(|d| d.join("drive_video_thumbs"))
 }
 
-/// Thumbnail for a `drive_only` card, fetched from Drive's `thumbnailLink` and disk-cached
-/// like `read_video_thumbnail` since it's a network fetch, not a local ffmpeg probe.
+/// Thumbnail for a `drive_only` item from Drive's `thumbnailLink`, disk-cached.
 pub async fn read_drive_video_thumbnail(
     app: AppHandle,
     config: State<Arc<ConfigStore>>,
@@ -1489,12 +1336,12 @@ pub async fn read_drive_video_thumbnail(
     Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
 }
 
-/// Opens a file with the OS default handler (e.g. the system video player).
+/// Opens a file with the OS default handler.
 pub fn open_item(_app: AppHandle, path: String) -> Result<(), String> {
         crate::host::open(&path).map_err(|e| e.to_string())
 }
 
-/// Reveals a file in the OS file manager (Explorer/Finder/whatever Linux DE is running).
+/// Reveals a file in the OS file manager.
 pub fn reveal_item(app: AppHandle, path: String) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {

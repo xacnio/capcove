@@ -1,5 +1,4 @@
-//! Native (no WebView2) toast overlay, drawn directly into a GDI layered
-//! window — see `toast.rs`'s `USE_NATIVE` switch. Windows-only.
+//! Toast overlay drawn into a GDI layered window. Windows-only.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -33,15 +32,14 @@ const ICON_SIZE: i32 = 44;
 const GAP: i32 = 10;
 const MAX_STACK: usize = 4;
 const VISIBLE_MS: u64 = 3200;
-// Entrance and exit mirror each other: same distance/duration, opposite easing.
+// Entrance and exit mirror each other: same distance and duration, opposite easing.
 const ENTER_MS: u64 = 340;
 const EXIT_MS: u64 = 340;
 const TOTAL_MS: u64 = VISIBLE_MS + EXIT_MS;
 const TIMER_ID: usize = 1;
-// `SetTimer` is coarse (OS may coalesce toward ~10-15ms); 8ms asks for headroom.
+// `SetTimer` is coarse (often ~10-15ms); 8ms asks for headroom.
 const TIMER_INTERVAL_MS: u32 = 8;
-// How far a toast travels sliding in/out; `render` pads the canvas by this
-// much so the slide has somewhere to go without clipping.
+// Slide distance; `render` pads the canvas by this much so the slide doesn't clip.
 const SLIDE_DISTANCE: f32 = 460.0;
 
 struct ToastEntry {
@@ -60,15 +58,14 @@ struct SharedState {
 
 static STATE: Mutex<Option<SharedState>> = Mutex::new(None);
 static TOASTS: Mutex<Vec<ToastEntry>> = Mutex::new(Vec::new());
-// Reused across `render()` calls instead of a fresh `Vec` every frame.
+// Reused across `render()` calls.
 static PIXEL_BUF: Mutex<Vec<u8>> = Mutex::new(Vec::new());
 
 fn hwnd_of(state: &SharedState) -> HWND {
     HWND(state.hwnd as *mut _)
 }
 
-/// Builds the native toast window at startup, same timing as the WebView
-/// version's `preload`.
+/// Builds the toast window at startup.
 pub fn preload(app: &AppHandle) {
     let app2 = app.clone();
     let _ = app.run_on_main_thread(move || {
@@ -117,9 +114,7 @@ fn ensure_window(app: &AppHandle) {
         crate::win_util::make_overlay_ghost(hwnd_u32);
         let hide = app.state::<std::sync::Arc<ConfigStore>>().get().hide_overlays_from_capture;
         crate::win_util::set_capture_hidden(hwnd_u32, hide);
-        // A plain `WS_POPUP` window is never actually mapped without this,
-        // layered/`UpdateLayeredWindow`-driven or not; `NOACTIVATE` matches
-        // the `WS_EX_NOACTIVATE` style so showing it never steals focus.
+        // A `WS_POPUP` window is never mapped without this; `NOACTIVATE` keeps it from stealing focus.
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
 
         *STATE.lock().unwrap() = Some(SharedState {
@@ -242,10 +237,8 @@ fn ease_in(t: f32) -> f32 {
     t * t * t
 }
 
-/// Returns `(slide_px_from_rest, alpha_mul)` for a toast's current age.
-/// Exit stays fully opaque through the whole slide (alpha only drops after
-/// `TOTAL_MS`) — fading in step with position would make it look like it
-/// vanishes in place rather than travels off-screen.
+/// `(slide_px_from_rest, alpha_mul)` for a toast's age. Exit stays opaque through the slide so
+/// it travels off-screen instead of seeming to vanish in place.
 fn animate(age_ms: u64) -> (f32, f32) {
     if age_ms < ENTER_MS {
         let t = ease_out(age_ms as f32 / ENTER_MS as f32);
@@ -265,8 +258,7 @@ struct Measured {
     body_lines_rect: RECT,
 }
 
-/// Measures a toast's card height via GDI's own text layout (`DT_CALCRECT`),
-/// so wrapped body text gets the same box the real render pass will use.
+/// Card height via GDI's own layout (`DT_CALCRECT`), so wrapping matches the render pass.
 unsafe fn measure(hdc: HDC, entry: &ToastEntry, font_body: HGDIOBJ) -> Measured {
     let text_x = PAD_X + if entry.icon.is_some() { ICON_SIZE + 12 } else { 0 };
     let text_w = CARD_W - text_x - PAD_X;
@@ -279,7 +271,7 @@ unsafe fn measure(hdc: HDC, entry: &ToastEntry, font_body: HGDIOBJ) -> Measured 
     let mut wide: Vec<u16> = entry.body.encode_utf16().chain(std::iter::once(0)).collect();
     DrawTextW(hdc, &mut wide, &mut rect, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
     SelectObject(hdc, old);
-    // Cap at 3 lines, matching the old CSS's `-webkit-line-clamp: 3`.
+    // Body text is capped at 3 lines.
     let line_h = 18;
     let max_h = line_h * 3;
     if rect.bottom > max_h {
@@ -315,19 +307,16 @@ fn render(app: &AppHandle) {
         let total_h: i32 = measured.iter().map(|m| m.height).sum::<i32>() + GAP * (measured.len() as i32 - 1).max(0);
         let from_right = matches!(corner, HudCorner::TopRight | HudCorner::BottomRight);
         let from_bottom = matches!(corner, HudCorner::BottomLeft | HudCorner::BottomRight);
-        // Canvas is padded on the side the toast slides toward, so the slide
-        // has somewhere to go instead of clipping at a card-sized buffer.
+        // Padded on the side the toast slides toward.
         let pad = SLIDE_DISTANCE as i32;
         let win_w = CARD_W + pad;
         let win_h = total_h.max(1);
         let rest_offset = if from_right { 0 } else { pad };
-        // Tighter clip than the padded buffer bounds, so a sliding toast
-        // never renders onto a neighboring monitor sitting in the pad area.
+        // Tighter clip than the padded buffer so a sliding toast never draws onto a neighboring monitor.
         let vis_min = rest_offset;
         let vis_max = rest_offset + CARD_W;
 
-        // Reused across frames; always re-zeroed so a stale previous frame
-        // can't bleed through the padding a toast slides through.
+        // Re-zeroed every frame so a stale frame can't show through the padding.
         let mut pixels_buf = PIXEL_BUF.lock().unwrap();
         let pixel_len = (win_w * win_h * 4) as usize;
         if pixels_buf.len() < pixel_len {
@@ -337,7 +326,7 @@ fn render(app: &AppHandle) {
         }
         pixels_buf.fill(0);
         let pixels: &mut [u8] = &mut pixels_buf;
-        // Oldest anchors at the corner; each newer toast stacks further away.
+        // Oldest sits at the corner; newer toasts stack further away.
         let mut y = if from_bottom { win_h } else { 0 };
         for idx in 0..toasts.len() {
             let entry = &toasts[idx];
@@ -358,7 +347,7 @@ fn render(app: &AppHandle) {
             }
         }
 
-        // Premultiply RGB by alpha — required for `ULW_ALPHA` compositing.
+        // `ULW_ALPHA` needs premultiplied RGB.
         for px in pixels.chunks_exact_mut(4) {
             let a = px[3] as u32;
             px[0] = ((px[0] as u32 * a) / 255) as u8;
@@ -385,8 +374,7 @@ fn render(app: &AppHandle) {
         }
         let old_bmp = SelectObject(hdc_mem, HGDIOBJ(hbitmap.0));
 
-        // Anchored by `CARD_W`, not the padded `win_w`, so the resting
-        // position ignores the extra slide-out room.
+        // Anchored by `CARD_W`, not the padded `win_w`, so the slide room doesn't shift the rest position.
         let win_x = if from_right { mon_pos.x + mon_size.width as i32 - CARD_W } else { mon_pos.x - pad };
         let win_y = if from_bottom { mon_pos.y + mon_size.height as i32 - win_h } else { mon_pos.y };
 
@@ -424,9 +412,7 @@ unsafe fn make_font(px: i32, bold: bool) -> windows::Win32::Graphics::Gdi::HFONT
     )
 }
 
-/// `vis_min`/`vis_max` clip drawing to the primary monitor's real span,
-/// tighter than the padded buffer bounds — keeps a sliding toast off a
-/// neighboring monitor that happens to sit in the pad area.
+/// `vis_min`/`vis_max` clip drawing to the primary monitor so a sliding toast stays off its neighbor.
 #[allow(clippy::too_many_arguments)]
 unsafe fn draw_card(
     pixels: &mut [u8], win_w: i32, win_h: i32, vis_min: i32, vis_max: i32, x_offset: i32, y: i32,
@@ -437,7 +423,7 @@ unsafe fn draw_card(
     let bg = (15u8, 14u8, 13u8);
     let card_alpha = (247.0 * alpha_mul.clamp(0.0, 1.0)) as u8;
 
-    // Clipped to window bounds since a fast slide can push part of the card off-edge.
+    // Clipped to the window since a fast slide can push part of the card off-edge.
     for row in 0..m.height {
         let py = y + row;
         if py < 0 || py >= win_h {
@@ -455,8 +441,7 @@ unsafe fn draw_card(
             pixels[i + 3] = card_alpha;
         }
     }
-    // Faint top/bottom border: blend RGB into the existing opaque background
-    // rather than layering translucent white, which reads as a solid line.
+    // Blend the border into the opaque background; translucent white reads as a solid line.
     const BORDER_RATIO: f32 = 0.08;
     for col in 0..CARD_W {
         for &row in &[0, m.height - 1] {
@@ -472,7 +457,7 @@ unsafe fn draw_card(
         }
     }
 
-    // Icon, blitted with its own alpha composited against the card background.
+    // Icon, alpha-composited against the card background.
     let mut text_x = PAD_X;
     if let Some(icon) = &entry.icon {
         let icon_y = y + (m.height - ICON_SIZE) / 2;
@@ -502,10 +487,8 @@ unsafe fn draw_card(
         text_x = PAD_X + ICON_SIZE + 12;
     }
 
-    // Accent dot + title + body, drawn via GDI directly into the (already
-    // opaque, RGB-only) backdrop — GDI ignores the alpha channel, so its own
-    // anti-aliasing blends correctly against the solid fill above, and the
-    // uniform `card_alpha` we already wrote stays valid for these pixels.
+    // GDI ignores alpha, so text is drawn onto the opaque RGB backdrop; its anti-aliasing blends
+    // correctly and the `card_alpha` already written stays valid.
     let dot = 3;
     for dy in 0..dot * 2 {
         for dx in 0..dot * 2 {
@@ -531,9 +514,8 @@ unsafe fn draw_card(
     }
 }
 
-/// Renders one line of text via GDI into a scratch bitmap already filled
-/// with the destination's own background color, then copies just the RGB
-/// bytes back — see `draw_card`'s comment on why this keeps alpha correct.
+/// Draws one line of text into a scratch bitmap pre-filled with the background, then copies
+/// back only the RGB bytes (see `draw_card`).
 #[allow(clippy::too_many_arguments)]
 unsafe fn draw_text_into(
     pixels: &mut [u8], win_w: i32, win_h: i32, vis_min: i32, vis_max: i32, x_offset: i32,
@@ -576,8 +558,7 @@ unsafe fn draw_text_region(
         let _ = DeleteObject(HGDIOBJ(hbitmap.0));
         return;
     }
-    // Seed the scratch bitmap with the card's actual current background so
-    // GDI's text anti-aliasing blends against the right color.
+    // Seed with the card's real background so GDI anti-aliases against the right color.
     let scratch = std::slice::from_raw_parts_mut(bits as *mut u8, (w * h * 4) as usize);
     for row in 0..h {
         for col in 0..w {

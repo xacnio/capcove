@@ -1,6 +1,5 @@
-//! Renders the placeholder cards written into recordings while the capture
-//! source can't (or shouldn't) be shown: a black frame with the Capcove
-//! logo and a caption, drawn with GDI text plus an `image`-crate logo blit.
+//! Placeholder cards written into recordings while the capture source can't or shouldn't be shown:
+//! a black frame with the logo and a caption, drawn with GDI text plus an `image`-crate logo blit.
 
 use std::sync::OnceLock;
 
@@ -14,9 +13,8 @@ pub enum Occlusion {
     AltTabbed,
 }
 
-/// The captured window's occlusion state. `AltTabbed` is only reported when
-/// the privacy toggle asks for it; our own overlays (shortcut wheel,
-/// gallery) briefly taking focus never count as alt-tabbing away.
+/// The captured window's occlusion state. `AltTabbed` is only reported when the privacy toggle
+/// asks for it; the app's own overlays briefly taking focus never count.
 pub fn window_occlusion(window_hwnd: Option<u32>, alt_tab_privacy: bool) -> Occlusion {
     let Some(hwnd) = window_hwnd else { return Occlusion::None };
     if crate::capture::is_window_minimized(hwnd) {
@@ -31,8 +29,8 @@ pub fn window_occlusion(window_hwnd: Option<u32>, alt_tab_privacy: bool) -> Occl
     }
 }
 
-/// Card text per occlusion + configured minimized behavior. `None` = write
-/// nothing special (real/last frame — or, for `Pause`, skip writing).
+/// Card text per occlusion and minimized behavior. `None` writes nothing special
+/// (the real or last frame, or nothing for `Pause`).
 pub fn card_for(occlusion: Occlusion, minimized_behavior: MinimizedBehavior) -> Option<&'static str> {
     match occlusion {
         Occlusion::None => None,
@@ -41,8 +39,7 @@ pub fn card_for(occlusion: Occlusion, minimized_behavior: MinimizedBehavior) -> 
             MinimizedBehavior::Branded => Some("Window minimized"),
             // Empty caption = plain black frame (logo skipped too).
             MinimizedBehavior::Black => Some(""),
-            // No card → the writers fall back to repeating the last real
-            // frame: a frozen picture while audio keeps running.
+            // No card: writers repeat the last real frame, a frozen picture while audio continues.
             MinimizedBehavior::Freeze => None,
             // Handled by the writer loops (they stop writing entirely).
             MinimizedBehavior::Pause => None,
@@ -50,9 +47,8 @@ pub fn card_for(occlusion: Occlusion, minimized_behavior: MinimizedBehavior) -> 
     }
 }
 
-/// Cheap "is this frame (near-)black?" test — samples ~2k pixels. Used to
-/// swallow the black flash delivered right after a minimized window is
-/// restored, so Freeze mode cuts straight to real content.
+/// Cheap near-black test sampling about 2k pixels. Swallows the black flash after a minimized
+/// window is restored, so Freeze mode cuts straight to real content.
 pub fn is_mostly_black(bgra: &[u8]) -> bool {
     let px = bgra.len() / 4;
     if px == 0 {
@@ -82,9 +78,8 @@ fn logo_rgba() -> Option<&'static image::RgbaImage> {
     .as_ref()
 }
 
-/// A branded BGRA frame of exactly `width`×`height`: near-black background,
-/// centered logo, `text` caption, dim "Capcove" wordmark below. Empty `text`
-/// produces a plain black frame (the `MinimizedBehavior::Black` variant).
+/// A BGRA frame of exactly `width`x`height`: near-black background, centered logo, `text` caption
+/// and a dim wordmark. Empty `text` gives a plain black frame (`MinimizedBehavior::Black`).
 pub fn render(width: u32, height: u32, text: &str) -> Vec<u8> {
     let byte_len = (width as usize) * (height as usize) * 4;
     let mut buf = vec![0u8; byte_len];
@@ -109,7 +104,7 @@ pub fn render(width: u32, height: u32, text: &str) -> Vec<u8> {
         }
     }
 
-    // Caption + dim wordmark via GDI, composited onto the same buffer.
+    // Caption and dim wordmark via GDI, on the same buffer.
     if let Some(with_text) = draw_texts_gdi(&buf, width, height, text, text_top) {
         return with_text;
     }

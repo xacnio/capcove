@@ -11,30 +11,25 @@ pub struct VideoMeta {
     pub title: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub app: Option<String>,
-    /// Capture time (Unix seconds)
+    /// Capture time (Unix seconds).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub created: Option<i64>,
-    /// "clip" for replay-buffer saves and editor exports; absent = a full
-    /// recording ("video"). Drives the gallery's Videos/Clips filter.
+    /// "clip" for replay saves and editor exports; absent means a full recording.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
-    /// Human-readable capture stats for YouTube live entries
-    /// (e.g. "1080p · 60 FPS · 12 Mbps"), shown on the gallery card.
+    /// Capture stats for YouTube live entries, shown on the gallery card.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stream_info: Option<String>,
-    /// Session length for YouTube live entries, stamped at stop — the card
-    /// shows this without needing a YouTube API round-trip.
+    /// Session length for YouTube live entries, stamped at stop.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration_secs: Option<u64>,
-    /// Set after a successful "Upload to YouTube" — the gallery card links
-    /// straight to the uploaded video instead of just offering to upload.
+    /// Set after a YouTube upload so the card links to the video.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub youtube_video_id: Option<String>,
-    /// Tag IDs assigned to this recording
+    /// Tag ids assigned to this recording.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
-    /// User-starred — never touched by auto-cleanup when
-    /// `Settings::keep_favorites` is on (see `video_thumb::enforce_storage_limit`).
+    /// Starred; skipped by auto-cleanup when `Settings::keep_favorites` is on.
     #[serde(default, skip_serializing_if = "is_false")]
     pub favorite: bool,
 }
@@ -44,15 +39,13 @@ fn is_false(b: &bool) -> bool {
 }
 
 impl VideoMeta {
-    /// True for entries with no real local file — a YouTube live session, or
-    /// a recording whose local copy was deleted after upload (link-only card).
+    /// True for entries with no local file: a YouTube live session or a link-only card.
     pub fn is_virtual(&self) -> bool {
         matches!(self.kind.as_deref(), Some("youtube_live") | Some("youtube_only"))
     }
 }
 
-/// Filename -> metadata map; persisted in `metadata.json`, which the
-/// desktop UI edits too.
+/// Filename to metadata map, persisted in `metadata.json`.
 pub struct MetaStore {
     store: SharedJson<HashMap<String, VideoMeta>>,
 }
@@ -101,8 +94,7 @@ impl MetaStore {
         self.store.edit_json(f)
     }
 
-    /// Applies `f` to the latest map and saves; used by sync merges so
-    /// entries written meanwhile are kept.
+    /// Applies `f` to the latest map and saves, so entries written meanwhile are kept.
     pub fn update<R>(&self, f: impl FnOnce(&mut HashMap<String, VideoMeta>) -> R) -> R {
         self.store.edit(f)
     }

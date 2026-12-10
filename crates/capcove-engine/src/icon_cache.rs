@@ -2,9 +2,8 @@ use std::path::{Path, PathBuf};
 
 pub struct IconCache {
     pub dir: PathBuf,
-    /// Catalog art (fetched icon/cover) for a game not yet in this build's
-    /// embedded icon/cover pack. Kept outside `dir` since it isn't user data
-    /// (re-fetchable on any install) and `sync.rs`'s Drive backup only reads `dir`.
+    /// Catalog art for games missing from the embedded pack. Kept outside `dir` because it is
+    /// re-fetchable and the Drive backup only reads `dir`.
     pub catalog_dir: PathBuf,
 }
 
@@ -36,9 +35,7 @@ impl IconCache {
         Some(base64::engine::general_purpose::STANDARD.encode(self.get_bytes(app)?))
     }
 
-    /// Same as `get_base64`, without the base64 round-trip — for a caller
-    /// that wants to re-encode the icon into something else (a `.ico`, for
-    /// `folder_icon::set_folder_icon`) rather than hand it to the frontend.
+    /// Raw PNG bytes, for callers that re-encode the icon (e.g. into a `.ico`).
     pub fn get_bytes(&self, app: &str) -> Option<Vec<u8>> {
         std::fs::read(self.cache_path(app)).ok()
     }
@@ -47,9 +44,7 @@ impl IconCache {
         self.cache_path(app).exists()
     }
 
-    /// Stores an externally-sourced icon (e.g. game art from the games db).
-    /// Deliberately overwrites any exe-extracted fallback for the same app —
-    /// catalog art is the nicer of the two.
+    /// Stores external icon art, overwriting any exe-extracted icon for the same app.
     pub fn store_png(&self, app: &str, bytes: &[u8]) {
         if app.is_empty() || bytes.is_empty() {
             return;
@@ -57,15 +52,13 @@ impl IconCache {
         let _ = std::fs::write(self.cache_path(app), bytes);
     }
 
-    /// Same shape as `get_base64`/`has`/`store_png`, for catalog art not yet
-    /// in the embedded pack — see the `catalog_dir` doc comment for why this
-    /// is a separate directory instead of just another key in `dir`.
+    /// Catalog art lookup; see `catalog_dir`.
     pub fn get_catalog_base64(&self, app: &str) -> Option<String> {
         use base64::Engine;
         Some(base64::engine::general_purpose::STANDARD.encode(self.get_catalog_bytes(app)?))
     }
 
-    /// Raw-bytes counterpart of `get_catalog_base64` — see `get_bytes`.
+    /// Raw-bytes counterpart of `get_catalog_base64`.
     pub fn get_catalog_bytes(&self, app: &str) -> Option<Vec<u8>> {
         std::fs::read(self.catalog_cache_path(app)).ok()
     }
@@ -119,7 +112,7 @@ fn extract_png_from_hwnd(hwnd_u32: u32) -> Option<Vec<u8>> {
     unsafe {
         let hwnd = HWND(hwnd_u32 as usize as *mut _);
 
-        // Ask via WM_GETICON (ICON_BIG = 1) first
+        // WM_GETICON (ICON_BIG = 1) first.
         let res = SendMessageW(hwnd, WM_GETICON, WPARAM(1), LPARAM(0));
         let h = HICON(res.0 as *mut _);
         if !h.is_invalid() {
@@ -128,7 +121,7 @@ fn extract_png_from_hwnd(hwnd_u32: u32) -> Option<Vec<u8>> {
             }
         }
 
-        // Class icon (GCLP_HICON = -14)
+        // Class icon (GCLP_HICON = -14).
         let lp = GetClassLongPtrW(hwnd, windows::Win32::UI::WindowsAndMessaging::GET_CLASS_LONG_INDEX(-14i32));
         let h = HICON(lp as *mut _);
         if !h.is_invalid() {
@@ -137,7 +130,7 @@ fn extract_png_from_hwnd(hwnd_u32: u32) -> Option<Vec<u8>> {
             }
         }
 
-        // Fall back to getting the icon from the exe via SHGetFileInfoW
+        // Fall back to the exe's icon via SHGetFileInfoW.
         let mut pid = 0u32;
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
         if pid == 0 {
@@ -155,9 +148,7 @@ fn extract_png_from_hwnd(hwnd_u32: u32) -> Option<Vec<u8>> {
     }
 }
 
-/// Also called directly by `commands::games::inspect_exe_file` for the
-/// "add custom game" file-picker flow, ahead of any game actually being
-/// added/cached.
+/// Large icon of an exe as PNG; also used before a game is added.
 #[cfg(windows)]
 pub(crate) fn extract_png_from_exe_path(exe_path: &str) -> Option<Vec<u8>> {
     use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_NORMAL;
@@ -183,14 +174,12 @@ pub(crate) fn extract_png_from_exe_path(exe_path: &str) -> Option<Vec<u8>> {
         }
     };
 
-    // SHGetFileInfoW goes through the shell and can silently come back empty
-    // in some contexts; PrivateExtractIconsW reads the PE's icon resource
-    // directly instead, bypassing the shell/COM.
+    // SHGetFileInfoW can come back empty in some contexts; PrivateExtractIconsW reads the PE icon resource directly.
     if hicon.is_none() {
         unsafe {
             let mut icons = [HICON::default()];
             let mut icon_id = 0u32;
-            // Wants a fixed MAX_PATH buffer, not just a pointer.
+            // Needs a fixed MAX_PATH buffer.
             let mut path_buf = [0u16; 260];
             let n = wide.len().min(259);
             path_buf[..n].copy_from_slice(&wide[..n]);
@@ -207,9 +196,7 @@ pub(crate) fn extract_png_from_exe_path(exe_path: &str) -> Option<Vec<u8>> {
     result
 }
 
-/// Renders an `HICON` to a `size`×`size` PNG. `pub(crate)` beyond this
-/// module for `folder_icon::stock_folder_icon_png`, which needs a bigger
-/// size (256) than anything extracted here ever asks for (32).
+/// Renders an `HICON` to a `size`x`size` PNG.
 #[cfg(windows)]
 pub(crate) fn render_hicon_to_png(hicon: windows::Win32::UI::WindowsAndMessaging::HICON, size: i32) -> Option<Vec<u8>> {
     use windows::Win32::Foundation::HANDLE;
@@ -272,7 +259,7 @@ pub(crate) fn render_hicon_to_png(hicon: windows::Win32::UI::WindowsAndMessaging
         let pixel_count = (size * size) as usize;
         let pixels_bgra = std::slice::from_raw_parts(bits_ptr as *const u8, pixel_count * 4);
 
-        // If there is no alpha channel (legacy-style icon), make all pixels opaque
+        // Icons without an alpha channel are made fully opaque.
         let has_alpha = pixels_bgra.chunks_exact(4).any(|c| c[3] != 0);
 
         let mut pixels_rgba = vec![0u8; pixel_count * 4];
@@ -304,13 +291,11 @@ pub(crate) fn extract_png_from_exe_path(_exe_path: &str) -> Option<Vec<u8>> {
     None
 }
 
-/// Locates an app's `.app` bundle by name, probing standard install
-/// locations before falling back to Spotlight (`mdfind`).
+/// Finds an app's `.app` bundle: standard locations first, then Spotlight (`mdfind`).
 #[cfg(target_os = "macos")]
 fn find_macos_app_bundle(app_name: &str) -> Option<String> {
     let home = std::env::var("HOME").unwrap_or_default();
-    // Direct path probing first — doesn't depend on Spotlight indexing,
-    // which can be disabled or incomplete (common in fresh VMs).
+    // Direct probing first; Spotlight indexing can be disabled or incomplete.
     let mut candidates = vec![
         format!("/Applications/{app_name}.app"),
         format!("/System/Applications/{app_name}.app"),
@@ -324,7 +309,7 @@ fn find_macos_app_bundle(app_name: &str) -> Option<String> {
         return Some(path);
     }
 
-    // Fall back to Spotlight for apps in non-standard locations.
+    // Spotlight for apps in non-standard locations.
     let mut search_dirs = vec!["/Applications".to_string(), "/System/Applications".to_string()];
     if !home.is_empty() {
         search_dirs.push(format!("{home}/Applications"));
@@ -343,8 +328,7 @@ fn find_macos_app_bundle(app_name: &str) -> Option<String> {
     if app_path.is_empty() { None } else { Some(app_path) }
 }
 
-/// macOS: renders the app's icon via `qlmanage` (the same QuickLook service
-/// Finder uses for icon previews).
+/// Renders the app's icon via `qlmanage` (QuickLook).
 #[cfg(target_os = "macos")]
 fn extract_png_from_macos_app(app_name: &str) -> Option<Vec<u8>> {
     let app_path = find_macos_app_bundle(app_name)?;
@@ -359,8 +343,7 @@ fn extract_png_from_macos_app(app_name: &str) -> Option<Vec<u8>> {
         .spawn()
         .ok();
 
-    // `qlmanage` can hang indefinitely for some app bundles, so poll with a
-    // deadline instead of a plain `.wait()`/`.status()`.
+    // `qlmanage` can hang on some bundles, so poll with a deadline.
     let status = child.as_mut().and_then(|c| {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         loop {

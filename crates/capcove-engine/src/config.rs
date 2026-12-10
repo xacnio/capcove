@@ -8,24 +8,21 @@ use std::path::PathBuf;
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum ShortcutCapture {
-    /// Opens the window-picker overlay; the pick starts a recording of that window.
+    /// Opens the window picker; the picked window starts recording.
     #[default]
     RecordWindow,
-    /// Opens the area-picker overlay; the dragged rectangle starts a recording.
+    /// Opens the area picker; the selected rectangle starts recording.
     RecordArea,
-    /// Starts recording the primary monitor immediately — no picker overlay.
+    /// Records the primary monitor immediately, without a picker.
     RecordMonitor,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum ShortcutAction {
-    /// Saves the last `replay_buffer.buffer_minutes` of the running replay
-    /// buffer to a file. Slots using this action ignore `capture` entirely —
-    /// wired in `tray::register_hotkeys` before the normal capture dispatch.
+    /// Saves the last `replay_buffer.buffer_minutes` of the replay buffer. Ignores `capture`.
     SaveReplay,
-    /// Opens the on-screen radial shortcut wheel with all capture actions.
-    /// Like `SaveReplay`, ignores `capture`.
+    /// Opens the shortcut wheel. Ignores `capture`.
     OpenWheel,
 }
 
@@ -33,9 +30,7 @@ pub enum ShortcutAction {
 // Video recording settings
 // ---------------------------------------------------------------------------
 
-/// Hardware/software encoder to use for recording. `Auto` resolves to the
-/// best available option at recording-start time (NVENC > AMF > software),
-/// not at settings-save time, so it always reflects current hardware state.
+/// Recording encoder. `Auto` resolves at recording start (NVENC > AMF > software).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum EncoderChoice {
@@ -57,47 +52,30 @@ pub enum EncoderChoice {
 }
 
 impl EncoderChoice {
-    /// True for the AV1 encoders — they can't ride in MPEG-TS (no mapping),
-    /// which the memory replay buffer needs to know.
+    /// AV1 has no MPEG-TS mapping, which the memory replay buffer depends on.
     pub fn is_av1(&self) -> bool {
         matches!(self, Self::NvencAv1 | Self::AmfAv1 | Self::QsvAv1 | Self::SvtAv1 | Self::AomAv1)
     }
 }
 
-/// Rate-control mode for the local recording/replay-buffer encode (the live
-/// stream is unaffected — it always forces its own strict CBR via
-/// `live_cbr_args`, since RTMP/YouTube need a steady feed regardless of this
-/// setting).
+/// Rate control for local recording and replay-buffer encodes. The live stream always uses strict CBR.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum RateControl {
-    /// Spends the full configured bitrate on every frame, including
-    /// static/simple scenes that don't need it — wasted bits for local files,
-    /// where (unlike streaming) nothing needs a steady feed.
+    /// Full bitrate on every frame.
     #[default]
     Cbr,
-    /// Treats the bitrate as an average/cap: less on simple content, more on
-    /// complex motion, so recordings usually end up smaller (or better
-    /// quality at the same size) — at the cost of the exact byte size no
-    /// longer being reliably predictable up front.
+    /// Bitrate as an average/cap; usually smaller files, less predictable size.
     Vbr,
-    /// Constant QP/CRF: `VideoSettings::quality` alone drives every frame's
-    /// quality, with no bitrate target at all — the file lands wherever that
-    /// quality actually costs for the content. Closest to what a video
-    /// editor thinks of as "quality", but completely unpredictable in size.
+    /// Constant QP/CRF driven by `VideoSettings::quality`, no bitrate target. Size is unpredictable.
     Cqp,
-    /// Bitrate as a cap, `VideoSettings::quality` as the actual driver within
-    /// it (NVENC's native "VBR + target quality"/ICQ; approximated on other
-    /// vendors as a capped-CRF-style encode) — a middle ground between VBR
-    /// and CQP: quality-led, but with a ceiling so a spike can't balloon.
+    /// Quality-driven within a bitrate cap (NVENC target-quality VBR; approximated on other vendors).
     VbrCq,
-    /// True lossless — enormous files (can run into hundreds of Mbps).
-    /// `quality` is ignored; there's nothing to tune once nothing is thrown away.
+    /// Lossless; very large files. `quality` is ignored.
     Lossless,
 }
 
-/// Output resolution cap. `Native` records at capture size; the P* options
-/// downscale (never upscale) to that height, keeping aspect ratio.
+/// Output resolution cap. P* options downscale to that height, never upscale.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum RecordingResolution {
@@ -124,8 +102,7 @@ impl RecordingResolution {
     }
 }
 
-/// Audio codec for recorded tracks. AAC is the safe default everywhere;
-/// FLAC is lossless (bigger files, MKV recommended).
+/// Audio codec for recorded tracks. FLAC is lossless and larger.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum AudioCodec {
@@ -154,13 +131,10 @@ pub enum VideoContainer {
     Mp4,
     Mkv,
     Mov,
-    /// Same `.mp4` file as `Mp4`, muxed as fragmented ISO-BMFF — a crash mid-
-    /// recording leaves it playable up to the last complete chunk, same as
-    /// `Mkv`. Exists because MKV isn't accepted everywhere MP4 is. Default:
-    /// gives every recording MKV's crash-safety while staying a plain `.mp4`.
+    /// Fragmented `.mp4`: a crash leaves it playable up to the last complete chunk, like MKV.
     #[default]
     Mp4Fragmented,
-    /// Same idea as `Mp4Fragmented`, `.mov` extension instead.
+    /// Fragmented `.mov`.
     MovFragmented,
 }
 
@@ -173,11 +147,7 @@ impl VideoContainer {
         }
     }
 
-    /// AV1 can't be muxed into QuickTime (MOV) — ffmpeg's `mov` muxer has no
-    /// AV1 sample entry and fails with "incorrect codec parameters", producing
-    /// an empty file. When the codec is AV1, swap a MOV-family choice for the
-    /// matching MP4-family one (same fragmented-ness); MP4 and MKV both carry
-    /// AV1, so they're left alone.
+    /// ffmpeg's `mov` muxer can't carry AV1, so swap a MOV choice for the matching MP4 one.
     pub fn compatible_with_av1(&self, is_av1: bool) -> Self {
         if !is_av1 {
             return self.clone();
@@ -189,9 +159,7 @@ impl VideoContainer {
         }
     }
 
-    /// The `-movflags` value ffmpeg needs for this container, if any. MKV
-    /// needs none; plain MP4/MOV need `+faststart` (only safe on a clean
-    /// finish); fragmented variants need no finalization step at all.
+    /// `-movflags` for this container. `+faststart` is only safe on a clean finish; fragmented needs none.
     pub fn movflags(&self) -> Option<&'static str> {
         match self {
             Self::Mp4 | Self::Mov => Some("+faststart"),
@@ -201,20 +169,17 @@ impl VideoContainer {
     }
 }
 
-/// One audio source to record; each selected source becomes its own output track (never mixed down).
+/// One audio source; each becomes its own output track.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum AudioSource {
     SystemOutput {
         device_id: String,
         label: String,
-        /// Kept in the list but skipped at capture start when false —
-        /// lets extra devices be turned off without losing the selection.
+        /// When false, kept in the list but skipped at capture start.
         #[serde(default = "default_true")]
         enabled: bool,
-        /// Part of the first ("Mix") audio track — what YouTube (live and
-        /// uploads) and most players play. Sources with this off still get
-        /// their own separate track, they just stay out of the mix.
+        /// Included in the first ("Mix") track. Excluded sources still get their own track.
         #[serde(default = "default_true")]
         main_mix: bool,
     },
@@ -226,8 +191,8 @@ pub enum AudioSource {
         #[serde(default = "default_true")]
         main_mix: bool,
     },
-    /// One application's audio in isolation, identified by exe stem (pids don't survive restarts)
-    /// and resolved to a live audio-session pid at recording start; skipped if not running.
+    /// One application's audio, identified by exe stem and resolved to a pid at recording start.
+    /// Skipped if not running.
     Application {
         exe: String,
         label: String,
@@ -260,27 +225,21 @@ impl AudioSource {
 #[serde(default)]
 pub struct AudioConfig {
     pub sources: Vec<AudioSource>,
-    /// Quick mutes (flippable from the shortcut wheel): skip the matching
-    /// source kind at recording start without touching the device selection.
+    /// Quick mutes: skip the matching source kind at recording start without changing the selection.
     pub system_muted: bool,
     pub mic_muted: bool,
-    /// Master multi-track switch: ON gives each source (plus a dedicated "Game" track) its own
-    /// output track with track 1 as the curated "Mix"; OFF mixes everything into one track.
+    /// On: each source plus a dedicated Game track gets its own track, with track 1 as the Mix.
+    /// Off: everything is mixed into one track.
     #[serde(default = "default_true", alias = "game_track")]
     pub separate_tracks: bool,
-    /// Whether the dedicated Game track participates in the first ("Mix")
-    /// audio track — same knob every regular source has via
-    /// `AudioSource::main_mix`. Separate-tracks mode only.
+    /// Whether the Game track is part of the Mix track. Separate-tracks mode only.
     #[serde(default = "default_true")]
     pub game_track_main_mix: bool,
-    /// Single-track mode only, game sessions only: which side of the mix
-    /// gets the volume edge — the microphone (game/system ducked) or the
-    /// game (mic ducked). `Balanced` applies no weighting.
+    /// Single-track game sessions: whether the mic or the game is favored in the mix.
     #[serde(default)]
     pub mix_priority: MixPriority,
-    /// Game sessions only: skip System Audio and take the game's sound directly from its process.
-    /// Needed for virtual-device setups where System Audio shares the game's endpoint and would
-    /// otherwise duplicate it onto two tracks.
+    /// Game sessions: take game audio from its process instead of System Audio.
+    /// Avoids duplicate audio when System Audio shares the game's endpoint.
     #[serde(default)]
     pub game_audio_only: bool,
 }
@@ -297,8 +256,7 @@ pub enum MixPriority {
 impl Default for AudioConfig {
     fn default() -> Self {
         Self {
-            // Record the default system output out of the box (empty
-            // device_id = OS default; empty label = "System Audio").
+            // Default system output (empty device_id = OS default).
             sources: vec![AudioSource::SystemOutput {
                 device_id: String::new(),
                 label: String::new(),
@@ -323,20 +281,15 @@ pub enum ReplayBufferTarget {
     SpecificWindow { hwnd: u32, title: String, app: String },
 }
 
-/// What happens automatically when a fullscreen game is detected in the foreground.
+/// Automatic action when a fullscreen game is detected.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum GameDetectMode {
-    /// Start the replay buffer targeting the game so clip hotkeys work;
-    /// stop it when the game closes.
+    /// Run the replay buffer on the game while it is open.
     Clips,
-    /// Start a full recording of the game window; stop (and save) when the
-    /// game closes.
+    /// Record the game window; stop and save when it closes.
     FullSession,
-    /// Do nothing automatically. Default — recording a window auto-registers
-    /// it as a custom game (see `recording::finish_starting`), and an opt-out
-    /// default keeps that from silently turning every recorded app into an
-    /// auto-triggered target the moment it's added.
+    /// Recorded windows auto-register as custom games, so opt-in keeps them from auto-triggering.
     #[default]
     Off,
 }
@@ -344,35 +297,23 @@ pub enum GameDetectMode {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ReplayBufferSettings {
-    /// Always-on desktop buffer from app launch ("also record desktop") —
-    /// game-detected buffering works regardless of this.
+    /// Always-on desktop buffer from app launch. Game-detected buffering works regardless.
     pub enabled: bool,
     pub buffer_minutes: u32,
     pub target: ReplayBufferTarget,
-    /// Automatic behavior on fullscreen-game detection. Independent of
-    /// `enabled`, which means "buffer always on from app launch".
+    /// Action on fullscreen-game detection, independent of `enabled`.
     pub game_detect_mode: GameDetectMode,
-    /// Opt-in privacy: while a window-targeted capture's window is alt-tabbed away, write an
-    /// "Alt-tabbed" card into the stream instead of the window's actual (still-rendering) content.
+    /// Show an "Alt-tabbed" card instead of the window's content while it is not focused.
     pub alt_tab_privacy: bool,
-    /// Where buffered footage lives while the buffer runs: rotating segment files on disk
-    /// (default), or an in-RAM ring of the encoded stream (no disk writes until "Save Clip").
+    /// Rotating segment files on disk, or an in-memory ring of the encoded stream.
     pub storage: ReplayBufferStorage,
-    /// Full Session mode extra: also stream the session to YouTube as a
-    /// private live broadcast over RTMP (needs a connected Google account,
-    /// an H.264 encoder, and AAC audio).
+    /// Full Session mode: also stream to YouTube as a private live broadcast.
+    /// Needs a Google account, an H.264 encoder and AAC audio.
     pub full_session_youtube_live: bool,
-    /// Clips mode only: when the detected game closes, ask before discarding
-    /// the buffer instead of silently dropping it — see
-    /// `replay_buffer::stop_replay_buffer_for_pending_save`. Full Session
-    /// always just stops (it's already a real saved file, nothing to lose).
+    /// Clips mode: ask before discarding the buffer when the game closes.
     #[serde(default = "default_true")]
     pub confirm_save_on_close: bool,
-    /// When on, `video_override` replaces the matching fields of the global
-    /// video settings (after any per-game overrides) for the buffer's own
-    /// encode only — full recordings are untouched. Lets the buffer run
-    /// lighter (or heavier) than full recordings, e.g. to keep it from
-    /// falling behind under real game load.
+    /// Apply `video_override` to the buffer's encode only, after any per-game overrides.
     #[serde(default)]
     pub use_custom_video: bool,
     #[serde(default)]
@@ -396,10 +337,7 @@ impl Default for ReplayBufferSettings {
     }
 }
 
-/// The replay buffer's own video-quality override — every field optional;
-/// `None` means "use the global video setting" (after any per-game
-/// override). Same shape as `GameOverrides`' video fields, minus the
-/// fields that don't apply to an encode (mode/folder/youtube).
+/// Replay-buffer video override; `None` fields use the global (or per-game) setting.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct ReplayBufferVideoOverride {
@@ -416,8 +354,7 @@ pub struct ReplayBufferVideoOverride {
 }
 
 impl ReplayBufferVideoOverride {
-    /// Overlays the set fields onto a copy of the (possibly already
-    /// per-game-overridden) video settings the buffer is about to start with.
+    /// Overlays the set fields onto the video settings the buffer starts with.
     pub fn apply_to(&self, video: &mut VideoSettings) {
         if let Some(v) = self.fps {
             video.fps = v;
@@ -454,8 +391,7 @@ pub enum ReplayBufferStorage {
     Memory,
 }
 
-/// A short synthesized tone (see `sound.rs`) — no bundled audio assets
-/// needed, and every install hears the exact same, licensing-free sound.
+/// A short synthesized tone, so no bundled audio assets are needed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SoundPreset {
@@ -471,7 +407,7 @@ pub enum SoundPreset {
     Alert,
 }
 
-/// Either one of the built-in presets, or a user-picked audio file (wav/mp3/ogg/flac).
+/// A built-in preset or a user audio file (wav/mp3/ogg/flac).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SoundSource {
@@ -485,8 +421,7 @@ impl Default for SoundSource {
     }
 }
 
-/// One event's sound-effect config — independently toggleable, since not
-/// every user wants a sound for every state change.
+/// Sound-effect config for one event.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SoundEffectSetting {
@@ -500,10 +435,7 @@ impl Default for SoundEffectSetting {
     }
 }
 
-/// Sound effects for recording/replay-buffer state changes (Alt+F2 wheel and
-/// every other trigger of the same action) — see `sound::play`. On by
-/// default, each with a preset tone picked to match its event; still
-/// independently toggleable per event from Settings.
+/// Sound effects for recording and replay-buffer state changes; see `sound::play`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SoundEffectsSettings {
@@ -517,46 +449,37 @@ pub struct SoundEffectsSettings {
 impl Default for SoundEffectsSettings {
     fn default() -> Self {
         Self {
-            // Rising two-note tone for "started", the mirrored falling one for "stopped".
+            // Rising tone for started, falling for stopped.
             recording_started: SoundEffectSetting { source: SoundSource::Preset { preset: SoundPreset::TwoToneUp }, ..Default::default() },
             recording_stopped: SoundEffectSetting { source: SoundSource::Preset { preset: SoundPreset::TwoToneDown }, ..Default::default() },
-            // Light, quick ping for the (unobtrusive, background) buffer turning
-            // on; a duller percussive knock for it turning back off.
+            // Light ping for buffer on, duller knock for off.
             buffer_started: SoundEffectSetting { source: SoundSource::Preset { preset: SoundPreset::SoftPing }, ..Default::default() },
             buffer_stopped: SoundEffectSetting { source: SoundSource::Preset { preset: SoundPreset::Marimba }, ..Default::default() },
-            // Rising major-triad arpeggio — the universal "task completed" sound.
+            // Rising major-triad arpeggio.
             clip_saved: SoundEffectSetting { source: SoundSource::Preset { preset: SoundPreset::Success }, ..Default::default() },
         }
     }
 }
 
-/// Shared by every YouTube live-stream start — the title template and the
-/// created broadcast's visibility are account-wide preferences.
+/// Account-wide YouTube live settings.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct YoutubeLiveSettings {
-    /// `{game}`/`{date}`/`{time}`/`{datetime}` tokens substituted at stream-start (see
-    /// `recording::render_title_template`); `{game}` falls back to "Capcove" if none started it.
+    /// `{game}`/`{date}`/`{time}`/`{datetime}` tokens; see `recording::render_title_template`.
     pub title_template: String,
-    /// YouTube `privacyStatus` for created broadcasts: "private" (default —
-    /// only you can watch it), "unlisted" (anyone with the link), "public".
+    /// YouTube `privacyStatus`: "private", "unlisted" or "public".
     pub privacy: String,
-    /// Resolution/bitrate ceiling for the live RTMP feed only — kept separate from the local
-    /// recording since YouTube's ingest enforces a hard per-resolution bitrate ceiling.
+    /// Live feed resolution cap; YouTube ingest enforces per-resolution bitrate limits.
     pub max_resolution: RecordingResolution,
     pub max_bitrate_kbps: u32,
-    /// Framerate ceiling for the live feed — YouTube's ingest tops out at 60fps regardless of
-    /// the local recording's fps (up to 144).
+    /// Live feed fps cap; YouTube ingest tops out at 60.
     pub max_fps: u32,
-    /// Seconds between forced keyframes on the live feed only (YouTube recommends 2s); has no
-    /// equivalent for the local recording.
+    /// Keyframe interval for the live feed (YouTube recommends 2s).
     pub keyframe_interval_secs: u32,
-    /// Audio codec for the live feed only — YouTube's ingest only lists AAC
-    /// or MP3 (never Opus/FLAC, which the local recording can use).
+    /// Live feed audio codec; YouTube ingest accepts only AAC or MP3.
     pub audio_codec: AudioCodec,
     pub audio_sample_rate: u32,
-    /// VBV buffer size for the live feed's CBR encode, in seconds of target
-    /// bitrate — bigger smooths quality but adds encode-side latency.
+    /// CBR VBV buffer size in seconds of bitrate; larger smooths quality but adds latency.
     pub cbr_buffer_secs: f32,
 }
 
@@ -576,9 +499,7 @@ impl Default for YoutubeLiveSettings {
     }
 }
 
-/// Per-game overrides (settings → Games → expanded row): every field is
-/// optional; `None` means "use the global setting". Applied wherever a
-/// capture starts for a detected/known game.
+/// Per-game overrides; `None` uses the global setting.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct GameOverrides {
@@ -589,16 +510,11 @@ pub struct GameOverrides {
     pub container: Option<VideoContainer>,
     pub audio_codec: Option<AudioCodec>,
     pub resolution: Option<RecordingResolution>,
-    /// Overrides `full_session_youtube_live` for this game (Full Session
-    /// mode's YouTube streaming) — checked by the detection loop directly.
+    /// Overrides `full_session_youtube_live` for this game.
     pub youtube_live: Option<bool>,
-    /// This game's default recording folder (`RecordingFolder::id`); `None` (or a stale id)
-    /// falls back to the recordings root.
+    /// Default recording folder id; `None` or a stale id uses the recordings root.
     pub folder_id: Option<String>,
-    /// This game's own override for the replay buffer's encode specifically
-    /// — wins over both the fields above and the global replay-buffer
-    /// override (`ReplayBufferSettings.video_override`) when the buffer is
-    /// targeting this game, since it's the most specific of the three.
+    /// Replay-buffer override for this game; wins over the fields above and the global buffer override.
     #[serde(default)]
     pub replay_buffer_video: ReplayBufferVideoOverride,
 }
@@ -631,45 +547,37 @@ impl GameOverrides {
     }
 }
 
-/// A named recording destination — a real subdirectory under the recordings
-/// root, not just a database tag. Referenced elsewhere by `id` (stable
-/// across a rename); the physical subdirectory renames alongside `name`.
+/// A recording destination subdirectory. Referenced by `id`, which survives renames.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct RecordingFolder {
     pub id: String,
     pub name: String,
-    /// `None` = a global folder, selectable for any game. `Some(game)` scopes
-    /// it to that game and nests it under the game's subdirectory instead of
-    /// sitting at the recordings root.
+    /// `None` = global folder. `Some(game)` scopes it to that game and nests it under the game's directory.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub game: Option<String>,
-    /// Auto-delete recordings in this folder once older than this many days, independent of
-    /// the global storage-limit cleanup (`Settings::auto_delete_oldest`).
+    /// Delete recordings older than this many days, independent of the global storage limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_delete_days: Option<u32>,
-    /// Never sync this folder's recordings to Google Drive.
+    /// Never sync this folder to Drive.
     #[serde(default)]
     pub never_upload_to_drive: bool,
-    /// Exempt every recording in this folder from all auto-delete paths (global storage-limit
-    /// cleanup and this folder's own `auto_delete_days`); wins if both are set.
+    /// Exempt from all auto-delete; wins over `auto_delete_days`.
     #[serde(default)]
     pub always_keep: bool,
 }
 
-/// What the encoder writes while the recorded window is minimized (WGC
-/// produces no frames at all for a minimized window).
+/// What is encoded while the window is minimized (WGC produces no frames then).
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum MinimizedBehavior {
-    /// Keep encoding the last captured frame (frozen picture, audio runs on).
+    /// Repeat the last frame; audio continues.
     Freeze,
-    /// Branded "window minimized" card (black + logo).
+    /// "Window minimized" card.
     #[default]
     Branded,
-    /// Plain black frames.
+    /// Black frames.
     Black,
-    /// Pause capture entirely (video and audio) — the file doesn't grow
-    /// while minimized.
+    /// Pause video and audio.
     Pause,
 }
 
@@ -683,8 +591,7 @@ pub enum HudCorner {
     BottomRight,
 }
 
-/// Per-category on/off for in-app toast notifications (see `toast.rs`). Errors/uncategorized
-/// events have no toggle here and always show (see `toast::ToastCategory::General`).
+/// Per-category toggles for toasts. Errors always show.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ToastCategorySettings {
@@ -701,8 +608,7 @@ impl Default for ToastCategorySettings {
     }
 }
 
-/// Per-badge on/off and icon choice for the on-screen HUD (see `recording::hud`); each of the
-/// 3 badges can be hidden individually and given its own glyph.
+/// Per-badge visibility and icon for the on-screen HUD.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HudBadgeSettings {
@@ -733,55 +639,47 @@ pub struct VideoSettings {
     pub fps: u32,
     pub bitrate_kbps: u32,
     pub encoder: EncoderChoice,
-    /// See `RateControl`'s doc comment.
+    /// See `RateControl`.
     #[serde(default)]
     pub rate_control: RateControl,
-    /// QP/CRF value for `RateControl::Cqp`/`VbrCq` (ignored otherwise) — 0
-    /// (best, largest) to 51 (worst, smallest); 23 is a typical "visually
-    /// lossless-ish" default across encoders.
+    /// QP/CRF for `Cqp`/`VbrCq`: 0 (best) to 51 (worst).
     #[serde(default = "default_quality")]
     pub quality: u32,
     pub container: VideoContainer,
-    /// Codec for every recorded audio track (AAC unless changed).
+    /// Codec for every recorded audio track.
     #[serde(default)]
     pub audio_codec: AudioCodec,
     /// Output resolution cap (downscale only).
     #[serde(default)]
     pub resolution: RecordingResolution,
-    /// Local recordings folder. Falls back to Videos\Capcove when empty.
+    /// Recordings folder; empty means the default Videos subfolder.
     pub recordings_dir: String,
     pub capture_cursor: bool,
-    /// Window-target recordings only: excludes "secondary" windows layered on/owned by the
-    /// captured window. Only hides overlays rendered as a separate top-level window; overlays
-    /// baked directly into the game's own frames can't be separated out this way.
+    /// Window recordings: exclude separate top-level windows owned by the captured window.
+    /// Overlays drawn into the game's own frames can't be removed this way.
     #[serde(default)]
     pub exclude_overlay_windows: bool,
-    /// Window-target recordings only: crop the OS title bar off the top of the capture (see
-    /// `capture_session::start_window_capture`). On by default.
+    /// Window recordings: crop the title bar.
     #[serde(default = "default_true")]
     pub crop_titlebar: bool,
     pub audio: AudioConfig,
     pub replay_buffer: ReplayBufferSettings,
-    /// Which screen corner the on-screen "recording in progress" indicator
-    /// anchors to.
+    /// Screen corner for the recording indicator.
     #[serde(default = "default_hud_corner")]
     pub hud_corner: HudCorner,
-    /// Per-badge visibility/icon for the on-screen HUD — see
-    /// `HudBadgeSettings`.
+    /// See `HudBadgeSettings`.
     #[serde(default)]
     pub hud_badges: HudBadgeSettings,
-    /// Which screen corner in-app toast notifications (recording started/
-    /// stopped, errors, etc.) slide in from — independent of `hud_corner`
-    /// since the REC dot and toasts don't need to share a spot.
+    /// Screen corner toasts appear from, independent of `hud_corner`.
     #[serde(default = "default_toast_corner")]
     pub toast_corner: HudCorner,
-    /// Which toast categories are enabled — see `ToastCategorySettings`.
+    /// See `ToastCategorySettings`.
     #[serde(default)]
     pub toast_categories: ToastCategorySettings,
-    /// What gets written while the recorded window is minimized.
+    /// What is written while the recorded window is minimized.
     #[serde(default)]
     pub minimized_behavior: MinimizedBehavior,
-    /// Title template + visibility shared by every YouTube live stream.
+    /// Shared YouTube live settings.
     #[serde(default)]
     pub youtube_live: YoutubeLiveSettings,
 }
@@ -823,23 +721,19 @@ pub struct ShortcutSlot {
     pub id: String,
     pub combo: String,
     pub capture: ShortcutCapture,
-    /// Ordered action list — currently only meaningful for `SaveReplay` slots,
-    /// which ignore `capture` entirely (see `ShortcutAction`).
+    /// Ordered actions; only used by `SaveReplay` slots.
     pub actions: Vec<ShortcutAction>,
     pub show_in_menu: bool,
     pub label: String,
-    /// When true, the window-picker overlay spans all monitors; when false,
-    /// only the monitor under the cursor. Not used by `RecordArea` (area
-    /// selection is always on the monitor under the cursor).
+    /// Window picker spans all monitors when true, else only the one under the cursor. Not used by `RecordArea`.
     #[serde(default = "default_true")]
     pub multi_monitor: bool,
-    /// Icon shown for this shortcut; `None` falls back to one matching the capture type.
+    /// Shortcut icon; `None` uses one matching the capture type.
     #[serde(default)]
     pub icon: Option<String>,
 }
 
-/// Defaults are pressable one-handed (Ctrl+Alt+digit) and chosen to avoid combos commonly
-/// bound by games, in-game overlays, and OS capture shortcuts.
+/// One-handed defaults (Ctrl+Alt+digit) that avoid common game, overlay and OS shortcuts.
 pub fn default_shortcuts() -> Vec<ShortcutSlot> {
     vec![
         ShortcutSlot {
@@ -881,83 +775,67 @@ pub struct Settings {
     pub shortcuts: Vec<ShortcutSlot>,
     pub autostart: bool,
     pub sync_enabled: bool,
-    /// Name of the folder to create in Google Drive
+    /// Drive folder name.
     pub drive_folder_name: String,
     pub google_client_id: String,
     pub google_client_secret: String,
-    /// Whether the sync queue is paused (persists across restarts)
+    /// Whether the sync queue is paused.
     pub sync_paused: bool,
-    /// Whether to open the gallery window automatically on startup
+    /// Open the gallery on startup.
     pub start_with_gallery: bool,
     pub sync_mode: SyncMode,
     pub language: String,
     pub run_as_admin: bool,
-    /// Whether the user has completed the first-run onboarding wizard
+    /// First-run onboarding completed.
     #[serde(default)]
     pub onboarded: bool,
-    /// Whether to automatically check for app updates on startup
+    /// Check for updates on startup.
     #[serde(default = "default_true")]
     pub auto_update: bool,
-    /// Decode videos on the GPU in the gallery player.
+    /// Decode videos on the GPU in the player.
     #[serde(default = "default_true")]
     pub hardware_video_decoding: bool,
-    /// Version string of the Terms/Privacy the user has last accepted (see
-    /// `src/lib/legal.js`'s `LEGAL_VERSION`). Mismatch prompts re-acceptance.
+    /// Accepted Terms/Privacy version; a mismatch prompts re-acceptance.
     #[serde(default)]
     pub accepted_legal_version: String,
-    /// Last app version the user has seen "What's New" for.
+    /// Last version whose release notes were shown.
     #[serde(default)]
     pub last_seen_version: String,
-    /// Update version the user has already been notified about, so the
-    /// "update available" modal doesn't reappear on every gallery open.
+    /// Update version already notified about.
     #[serde(default)]
     pub last_notified_update_version: String,
     #[serde(default)]
     pub video: VideoSettings,
-    /// Whether the wheel/toast/HUD/in-game-gallery overlays set
-    /// `WDA_EXCLUDEFROMCAPTURE` — hidden from any screen-capture/streaming
-    /// software, not just our own recorder. On by default.
+    /// Set `WDA_EXCLUDEFROMCAPTURE` on overlays so screen capture software doesn't see them.
     #[serde(default = "default_true")]
     pub hide_overlays_from_capture: bool,
-    /// Reusable YouTube liveStream (stream key) id — created once on the
-    /// first full-session live stream and bound to every later broadcast,
-    /// instead of minting a new key per session.
+    /// Reusable YouTube liveStream id, bound to every broadcast.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub youtube_stream_id: Option<String>,
-    /// Local storage cap in MB for the recordings folder — `None` means no
-    /// limit. Only has any effect while `auto_delete_oldest` is also on;
-    /// see `video_thumb::enforce_storage_limit`.
+    /// Storage cap in MB; `None` = no limit. Only enforced with `auto_delete_oldest`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub storage_limit_mb: Option<u64>,
-    /// When over `storage_limit_mb`, automatically delete the oldest local
-    /// recordings (never Drive/YouTube backups themselves — just the local
-    /// copy, same as a manual delete) until back under the limit.
+    /// When over the limit, delete the oldest local copies. Backups are never touched.
     #[serde(default)]
     pub auto_delete_oldest: bool,
-    /// Auto-cleanup only ever removes full recordings, never clips, when on.
+    /// Auto-cleanup removes full recordings only, never clips.
     #[serde(default)]
     pub only_delete_long_recordings: bool,
-    /// Local deletions (manual or auto-cleanup) go to the Recycle Bin
-    /// instead of being permanently removed outright.
+    /// Send local deletions to the Recycle Bin.
     #[serde(default = "default_true")]
     pub use_recycle_bin: bool,
-    /// Auto-cleanup (the global storage-limit pass, and every folder's own
-    /// `auto_delete_days`) skips anything marked favorite when this is on.
+    /// Auto-cleanup skips favorites.
     #[serde(default)]
     pub keep_favorites: bool,
-    /// User-defined recording destinations — see `RecordingFolder`.
+    /// See `RecordingFolder`.
     #[serde(default)]
     pub recording_folders: Vec<RecordingFolder>,
-    /// Unix timestamp of the newest auto-deleted-file entry the startup
-    /// summary modal has already shown — see
-    /// `video_thumb::check_storage_startup_summary`. `0` means never shown.
+    /// Newest auto-deletion already shown in the startup summary; `0` = never.
     #[serde(default)]
     pub deletion_summary_acked_at: i64,
     #[serde(default)]
     pub sound_effects: SoundEffectsSettings,
-    /// Whether the unified "requested permissions" explainer modal has
-    /// already been shown/actioned once (Allow or Not now), so it never
-    /// reappears on a later launch — see `win_util::capability_status`.
+    /// Whether the permissions explainer was already shown.
     #[serde(default)]
     pub permissions_prompt_seen: bool,
 }
@@ -999,9 +877,8 @@ impl Default for Settings {
     }
 }
 
-// Credentials are XOR-obfuscated at build time by build.rs (read from .env).
-// The key and ciphertext live in separate locations in the binary so that a
-// simple `strings` scan cannot recover the plaintext.
+// Credentials are XOR-obfuscated by build.rs. Key and ciphertext are stored apart
+// so a `strings` scan can't recover them.
 mod embedded_creds {
     include!(concat!(env!("OUT_DIR"), "/credentials.rs"));
 }
@@ -1013,8 +890,7 @@ fn xor_decrypt(enc: &[u8], key: &[u8]) -> String {
         .collect()
 }
 
-/// Returns true when the app was built with embedded OAuth credentials.
-/// When false, users must supply their own Google client ID / secret.
+/// True when built with embedded OAuth credentials; otherwise the user supplies their own.
 pub fn has_builtin_credentials() -> bool {
     !default_client_id().is_empty()
 }
@@ -1052,15 +928,9 @@ impl Settings {
         self.recording_folders.iter().find(|f| f.id == id)
     }
 
-    /// A recording folder's rules, looked up by subfolder-name path segment (e.g. `"Highlights"`
-    /// out of `"Highlights/foo.mp4"`), since only the name is persisted on disk, not the id.
-    /// `None` for the recordings root or an unmatched subfolder.
-    /// Finds a folder by name; a game-specific folder match wins over a same-named global
-    /// one, since the path alone can't disambiguate the two (see `video_thumb::folder_name_of`).
+    /// Finds a recording folder by name; a game-scoped match wins over a same-named global one.
     pub fn folder_by_name_scoped(&self, name: &str, game: Option<&str>) -> Option<&RecordingFolder> {
-        // Case-insensitive: Windows folder names are (see `create_recording_folder`'s
-        // duplicate check) — a case-sensitive match here would let a folder
-        // reappear under a differently-cased name as a second, aliased entry.
+        // Case-insensitive, matching Windows folder names.
         if let Some(g) = game {
             if let Some(f) = self.recording_folders.iter().find(|f| f.name.eq_ignore_ascii_case(name) && f.game.as_deref() == Some(g)) {
                 return Some(f);
@@ -1085,9 +955,7 @@ pub struct ConfigStore {
     store: crate::shared_json::SharedJson<Settings>,
 }
 
-/// Reverts the brief Cmd-default experiment back to Ctrl — only touches
-/// combos that exactly match that short-lived default, so any shortcut the
-/// user customized themselves is left alone.
+/// Reverts a short-lived Cmd default to Ctrl, only for combos that exactly match it.
 #[cfg(target_os = "macos")]
 fn migrate_legacy_ctrl_shortcuts(settings: &mut Settings) {
     for slot in &mut settings.shortcuts {
@@ -1101,8 +969,7 @@ fn migrate_legacy_ctrl_shortcuts(settings: &mut Settings) {
 #[cfg(not(target_os = "macos"))]
 fn migrate_legacy_ctrl_shortcuts(_settings: &mut Settings) {}
 
-/// Swaps a retired default shortcut set for the current defaults — only when the saved
-/// shortcuts exactly match one of the untouched legacy sets, so user customizations are left alone.
+/// Replaces an untouched legacy default shortcut set with the current defaults.
 fn migrate_legacy_default_shortcuts(settings: &mut Settings) {
     let s = &settings.shortcuts;
     let is_ctrl_shift_set = s.len() == 3
@@ -1137,7 +1004,7 @@ impl ConfigStore {
         Self { store }
     }
 
-    /// Picks up changes the desktop UI wrote to `settings.json`.
+    /// Current settings.
     pub fn get(&self) -> Settings {
         self.store.read(Clone::clone)
     }

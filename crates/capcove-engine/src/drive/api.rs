@@ -3,9 +3,8 @@ use anyhow::{anyhow, bail, Context, Result};
 use serde::Deserialize;
 use std::time::Duration;
 
-/// At or above this fraction of the Drive quota, automatic uploads pause and
-/// the app warns the user (freeing space or upgrading storage lets them
-/// resume). Manual actions elsewhere are unaffected.
+/// At or above this fraction of the Drive quota, automatic uploads pause and the UI
+/// warns. Manual actions are unaffected.
 pub const DRIVE_FULL_RATIO: f64 = 0.9;
 
 impl DriveClient {
@@ -63,9 +62,8 @@ impl DriveClient {
         Ok(meta.id)
     }
 
-    /// Uploads into an already-resolved parent folder id — lets a caller
-    /// target a nested (per-game/per-folder) Drive subfolder that mirrors
-    /// the local directory structure.
+    /// Uploads into an already-resolved parent folder id, e.g. a nested subfolder
+    /// mirroring the local layout.
     pub async fn upload_file_with_progress_to<F>(
         &self,
         client_id: &str,
@@ -83,11 +81,7 @@ impl DriveClient {
 
         let token = self.access_token(client_id, client_secret).await?;
         let file_name = drive_file_name.to_string();
-        // Streamed straight off disk instead of `tokio::fs::read` + a second
-        // `Vec<Vec<u8>>` copy for chunking — a recording can be multiple GB,
-        // and the upload worker runs several of these concurrently (see
-        // `sync.rs`'s upload semaphore), so reading + duplicating whole files
-        // could multiply into tens of GB of RAM under a bulk sync.
+        // Streamed from disk: recordings can be several GB and several uploads run at once.
         let total = tokio::fs::metadata(path).await.context("failed to stat file")?.len();
         let mime = mime_for_ext(path);
         let modified_time = modified_rfc3339(path).await;
@@ -98,8 +92,7 @@ impl DriveClient {
         let mut backoff = Duration::from_millis(800);
 
         for attempt in 0u8..6 {
-            // Reopened each attempt: a stream can only be read once, and a
-            // retry (e.g. after a 429) needs to resend from the start.
+            // Reopened each attempt: a stream reads once and a retry resends from the start.
             let file = tokio::fs::File::open(&path).await.context("failed to open file")?;
             let file_stream = tokio_util::io::ReaderStream::with_capacity(file, CHUNK);
             let sent_ctr = Arc::new(AtomicU64::new(0));
@@ -150,9 +143,8 @@ impl DriveClient {
         bail!("upload: maximum retry count reached")
     }
 
-    /// Lists every recording under the top-level Drive folder, recursing into
-    /// subfolders. Returns each file paired with its `/`-joined relative path.
-    /// Skips the reserved `data` subfolder (metadata.json + icon_cache).
+    /// Lists every recording under the Drive root, recursing into subfolders, paired
+    /// with its `/`-joined relative path. Skips the reserved `data` subfolder.
     pub async fn list_files(
         &self,
         client_id: &str,
@@ -171,19 +163,14 @@ impl DriveClient {
         let root_id = self.ensure_folder(client_id, client_secret, folder_name).await?;
         let token = self.access_token(client_id, client_secret).await?;
         let mut all_files: Vec<(DriveFile, String)> = Vec::new();
-        // (folder_id, relative path prefix — empty at the root)
+        // (folder_id, relative path prefix, empty at the root)
         let mut stack: Vec<(String, String)> = vec![(root_id, String::new())];
 
         while let Some((folder_id, prefix)) = stack.pop() {
             let query = format!("'{}' in parents and trashed=false", folder_id);
             let mut page_token: Option<String> = None;
-            // Local to this folder's own listing — recordings live in one
-            // subfolder per game, so each folder's query almost always fits
-            // in a single 1000-item page. A counter shared across every
-            // folder visited would report e.g. "page 22" for a 22-folder,
-            // 22-video library that never actually needed real pagination
-            // anywhere; resetting per folder means this only climbs above 1
-            // when a single folder genuinely has more than 1000 files in it.
+            // Page counter per folder, so it only climbs above 1 when one folder really
+            // needs pagination.
             let mut folder_page: usize = 0;
             loop {
                 let mut params: Vec<(&str, String)> = vec![
@@ -210,7 +197,7 @@ impl DriveClient {
                         stack.push((f.id.clone(), next_prefix));
                         continue;
                     }
-                    // Filter by extension (matches `sync::is_image`'s own check).
+                    // Extension filter, same as `sync::is_image`.
                     let is_video = std::path::Path::new(&f.name)
                         .extension()
                         .and_then(|e| e.to_str())
@@ -254,8 +241,7 @@ impl DriveClient {
     }
 
     pub async fn storage_quota(&self, client_id: &str, client_secret: &str) -> Result<(Option<u64>, u64)> {
-        // 30s cache: the storage indicator, capacity gate, and settings page can
-        // all ask within a short window; the quota barely moves that fast.
+        // 30s cache: several callers ask within a short window and the quota barely moves.
         {
             let cache = self.quota_cache.lock().unwrap();
             if let Some((q, at)) = *cache {
@@ -278,15 +264,15 @@ impl DriveClient {
         Ok((limit, usage))
     }
 
-    /// Fraction of the account's Drive quota in use (0.0–1.0), or `None` when
-    /// there's no finite limit (unlimited/pooled storage). Uses the cached quota.
+    /// Fraction of the Drive quota in use (0.0-1.0), or `None` with no finite limit.
+    /// Uses the cached quota.
     pub async fn used_ratio(&self, client_id: &str, client_secret: &str) -> Result<Option<f64>> {
         let (limit, usage) = self.storage_quota(client_id, client_secret).await?;
         Ok(limit.filter(|l| *l > 0).map(|l| usage as f64 / l as f64))
     }
 
-    /// Refreshes the cached "Drive nearly full" flag (>= 90%) the upload worker
-    /// gates on. Returns the used ratio (if a finite limit exists).
+    /// Refreshes the cached "Drive nearly full" flag the upload worker gates on.
+    /// Returns the used ratio if a finite limit exists.
     pub async fn refresh_capacity(&self, client_id: &str, client_secret: &str) -> Result<Option<f64>> {
         let ratio = self.used_ratio(client_id, client_secret).await?;
         let full = ratio.map(|r| r >= DRIVE_FULL_RATIO).unwrap_or(false);
@@ -301,8 +287,7 @@ impl DriveClient {
     pub async fn delete_file(&self, client_id: &str, client_secret: &str, file_id: &str) -> Result<()> {
         let token = self.access_token(client_id, client_secret).await?;
         let resp = self.http.delete(format!("{API}/files/{file_id}")).bearer_auth(&token).send().await?;
-        // 404 = the file is already gone from Drive. Deletion is idempotent, so
-        // treat "not found" as success rather than surfacing a scary error.
+        // 404 means already gone; deletion is idempotent.
         if resp.status().as_u16() == 404 {
             return Ok(());
         }
@@ -342,12 +327,8 @@ impl DriveClient {
         Ok(buf)
     }
 
-    /// Like `download_file_with_progress`, but writes each chunk straight to
-    /// `dest_path` instead of buffering the whole body in a `Vec<u8>` first —
-    /// use this one for recordings (can be multiple GB); the `Vec<u8>` variant
-    /// above is still fine for genuinely small downloads (metadata.json, icon
-    /// PNGs), where an in-memory buffer costs nothing and callers want the
-    /// bytes directly (e.g. to `serde_json::from_slice` them).
+    /// Like `download_file_with_progress`, but streams chunks to `dest_path`. Use for
+    /// recordings; the in-memory variant is for small files like metadata.json.
     pub async fn download_file_to_path_with_progress<F>(
         &self, client_id: &str, client_secret: &str, file_id: &str, dest_path: &std::path::Path, mut on_progress: F,
     ) -> Result<()>
@@ -364,11 +345,7 @@ impl DriveClient {
         let start = std::time::Instant::now();
         let mut stream = resp.bytes_stream();
         let mut file = tokio::fs::File::create(dest_path).await.context("failed to create destination file")?;
-        // Unlike the `Vec<u8>` variant (which only ever touches disk once the
-        // whole body is in hand), writing as chunks arrive means a mid-stream
-        // failure below would otherwise leave a truncated file at `dest_path`
-        // — clean that up on any error path instead of silently leaving a
-        // broken "recording" behind.
+        // A mid-stream failure would leave a truncated file, so remove it on any error.
         let result: Result<()> = async {
             while let Some(chunk) = stream.next().await {
                 let chunk = chunk?;
@@ -431,11 +408,9 @@ impl DriveClient {
         if let Some(id) = self.subfolder_cache.lock().unwrap().get(&cache_key).cloned() {
             return Ok(id);
         }
-        // Serialize the find-or-create sequence: without a lock, concurrent
-        // uploads into the same not-yet-existing subfolder would each create
-        // their own duplicate (Drive doesn't enforce unique names per parent).
+        // Serialize find-or-create; Drive allows duplicate names under one parent.
         let _guard = self.subfolder_init_lock.lock().await;
-        // Re-check: another task may have resolved/created it while we waited.
+        // Re-check: another task may have created it while waiting.
         if let Some(id) = self.subfolder_cache.lock().unwrap().get(&cache_key).cloned() {
             return Ok(id);
         }
@@ -462,9 +437,8 @@ impl DriveClient {
         Ok(meta.id)
     }
 
-    /// Resolves the nested Drive folder id for a `/`-joined local relative
-    /// path's directory part, creating each level under `root_id` as needed.
-    /// Empty `segments` = the root itself.
+    /// Resolves the nested Drive folder id for a relative path's directory part,
+    /// creating levels under `root_id` as needed. Empty `segments` is the root.
     pub async fn ensure_nested_folder(
         &self, client_id: &str, client_secret: &str, root_id: &str, segments: &[String],
     ) -> Result<String> {
@@ -475,9 +449,8 @@ impl DriveClient {
         Ok(parent)
     }
 
-    /// Renames the Drive folder mirroring a local recording-folder rename.
-    /// `parent_segments` addresses the parent of the renamed folder;
-    /// `old_name`/`new_name` are already-sanitized. No-op if never created on Drive.
+    /// Renames the Drive folder mirroring a local folder rename. `parent_segments`
+    /// addresses its parent; names are already sanitized. No-op if never created.
     pub async fn rename_nested_folder(
         &self,
         client_id: &str,
@@ -606,21 +579,16 @@ impl DriveClient {
         Ok(body.files.into_iter().map(|f| (f.id, f.name)).collect())
     }
 
-    /// Deletes every folder under the recordings root that ends up empty —
-    /// no files and no non-empty subfolders (a folder containing only empty
-    /// subfolders is itself empty and goes too). These accumulate when all of
-    /// a game/folder's recordings are deleted from Drive but its mirrored
-    /// Drive folder is left behind (uploads create folders, deletes never
-    /// remove them). The root and the reserved `data` folder are never
-    /// touched. Returns the number of delete calls made.
+    /// Deletes every folder under the recordings root that is empty, including folders
+    /// holding only empty subfolders. Uploads create mirrored folders but deletes never
+    /// remove them. Never touches the root or `data`. Returns the number of deletes.
     pub async fn delete_empty_folders(
         &self, client_id: &str, client_secret: &str, folder_name: &str,
     ) -> Result<usize> {
         struct Node { id: String, parent: Option<usize>, children: Vec<usize>, has_files: bool }
 
         let root_id = self.ensure_folder(client_id, client_secret, folder_name).await?;
-        // Discover the whole folder tree (BFS via an explicit stack), noting
-        // for each folder whether it directly holds any files.
+        // Walk the folder tree, noting whether each folder directly holds files.
         let mut nodes: Vec<Node> = vec![Node { id: root_id, parent: None, children: vec![], has_files: false }];
         let mut stack = vec![0usize];
         while let Some(idx) = stack.pop() {
@@ -632,7 +600,7 @@ impl DriveClient {
                     nodes[idx].has_files = true;
                     continue;
                 }
-                // Reserved metadata/icon store — never a candidate.
+                // Reserved metadata/icon store, never a candidate.
                 if idx == 0 && c.name == "data" { continue; }
                 let child_idx = nodes.len();
                 nodes.push(Node { id: c.id, parent: Some(idx), children: vec![], has_files: false });
@@ -641,7 +609,7 @@ impl DriveClient {
             }
         }
 
-        // Bottom-up emptiness: memoized so each node is computed once.
+        // Bottom-up emptiness, memoized.
         fn is_empty(nodes: &[Node], idx: usize, memo: &mut [Option<bool>]) -> bool {
             if let Some(v) = memo[idx] { return v; }
             let children = nodes[idx].children.clone();
@@ -654,7 +622,7 @@ impl DriveClient {
             is_empty(&nodes, idx, &mut memo);
         }
 
-        // Every node beneath `idx` (for purging the id cache after a delete).
+        // Every node beneath `idx`, for purging the id cache after a delete.
         fn descendant_indices(nodes: &[Node], idx: usize) -> Vec<usize> {
             let mut out = Vec::new();
             let mut stack = nodes[idx].children.clone();
@@ -665,14 +633,13 @@ impl DriveClient {
             out
         }
 
-        // Delete only the topmost empty folder in each chain — removing a
-        // parent trashes its (empty) descendants too, so deleting them
-        // separately is wasted API calls. Never the root (idx 0).
+        // Delete only the topmost empty folder of each chain, since trashing a parent
+        // takes its descendants. Never the root (idx 0).
         let mut deleted = 0;
         for idx in 1..nodes.len() {
             if memo[idx] != Some(true) { continue; }
             let parent_is_deletable = match nodes[idx].parent {
-                Some(0) | None => false, // parent is root (never deleted) → delete this directly
+                Some(0) | None => false, // parent is root, delete this directly
                 Some(p) => memo[p] == Some(true),
             };
             if parent_is_deletable { continue; }
@@ -680,10 +647,8 @@ impl DriveClient {
                 log::warn!("empty-folder cleanup: could not delete folder {}: {e}", nodes[idx].id);
             } else {
                 deleted += 1;
-                // Deleting a parent trashes its cached-but-now-gone empty
-                // descendants too; drop every `subfolder_cache` entry whose id
-                // was removed, so a later re-upload recreates the folder
-                // instead of getting handed a stale, trashed id.
+                // Drop cache entries for every trashed descendant so a later upload recreates
+                // the folder instead of reusing a trashed id.
                 let gone: std::collections::HashSet<&str> = std::iter::once(idx)
                     .chain(descendant_indices(&nodes, idx))
                     .map(|i| nodes[i].id.as_str())

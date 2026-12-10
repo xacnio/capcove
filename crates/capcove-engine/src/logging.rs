@@ -1,20 +1,14 @@
-//! File logging. A packaged (MSIX) build has no console, so `env_logger`'s
-//! stderr output is invisible — mirror every line into a log file the user can
-//! open from the tray (`tray::open_logs`) to diagnose an installed build.
+//! File logging. Packaged builds have no console, so every line is mirrored to a log file.
 
 use std::io::{Seek, SeekFrom, Write};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-/// Hard cap on the log file. Truncated to empty on each launch anyway (so it
-/// never accumulates across runs); this only bounds a single long-running
-/// session — past it the file restarts from the top.
+/// Size cap for one session; past it the file restarts from the top.
 const MAX_LOG_BYTES: u64 = 5 * 1024 * 1024;
 
-/// The log file, written and opened at the same absolute path so both agree.
-/// A packaged (MSIX) process's writes to `%LOCALAPPDATA%\Capcove` are
-/// redirected into its package LocalCache, and a plain-path open wouldn't find
-/// them — so for a packaged build resolve that real cache location directly.
+/// Log file path. Packaged (MSIX) writes to `%LOCALAPPDATA%` are redirected into the package
+/// LocalCache, so resolve that location directly.
 pub fn log_file_path() -> Option<PathBuf> {
     #[cfg(windows)]
     {
@@ -33,8 +27,7 @@ pub fn log_file_path() -> Option<PathBuf> {
     }
 }
 
-/// Writes each log line to both stderr (dev terminal) and the log file,
-/// restarting the file from the top once it passes `MAX_LOG_BYTES`.
+/// Writes each line to stderr and the log file, restarting the file past `MAX_LOG_BYTES`.
 struct Tee(Mutex<(std::fs::File, u64)>);
 
 impl Write for Tee {
@@ -62,9 +55,8 @@ impl Write for Tee {
     }
 }
 
-/// Installs the global logger. Defaults to `info` so recording/ffmpeg
-/// diagnostics show up without `RUST_LOG` set (still overridable). Falls back
-/// to plain stderr if the log file can't be opened.
+/// Installs the global logger at `info` by default (overridable with `RUST_LOG`).
+/// Falls back to stderr if the file can't be opened.
 pub fn init() {
     let mut builder =
         env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"));
@@ -73,7 +65,7 @@ pub fn init() {
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        // Truncate per launch so the file always shows the current session.
+        // Truncate per launch so the file shows only the current session.
         if let Ok(file) = std::fs::OpenOptions::new().create(true).write(true).truncate(true).open(&path) {
             builder.target(env_logger::Target::Pipe(Box::new(Tee(Mutex::new((file, 0))))));
         }

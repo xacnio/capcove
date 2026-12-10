@@ -19,8 +19,7 @@ use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, 
 pub struct AudioDeviceInfo {
     pub id: String,
     pub label: String,
-    /// The current OS default endpoint for this flow — lets the UI show the
-    /// concrete device behind the "Default device" choice.
+    /// Current OS default endpoint for this flow, so the UI can name the device behind "Default device".
     pub is_default: bool,
 }
 
@@ -50,9 +49,8 @@ fn device_friendly_name(device: &windows::Win32::Media::Audio::IMMDevice) -> Str
     }
 }
 
-/// Lists active endpoints for the given flow. `Render` devices are what
-/// `list_devices(Render)` + loopback-mode capture turns into "system audio"
-/// sources; `Capture` devices are microphones.
+/// Lists active endpoints for the flow. `Render` devices become system audio sources via loopback;
+/// `Capture` devices are microphones.
 pub fn list_devices(flow: AudioFlow) -> Result<Vec<AudioDeviceInfo>, String> {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
@@ -91,9 +89,7 @@ pub struct AudioFormat {
 }
 
 impl AudioFormat {
-    /// FFmpeg `-f` value for this format. Only 16-bit PCM and 32-bit IEEE
-    /// float are handled — the only two formats WASAPI shared-mode mix
-    /// formats realistically come back as.
+    /// FFmpeg `-f` value. Only 16-bit PCM and 32-bit float are handled, the formats shared-mode mix formats use in practice.
     pub fn ffmpeg_sample_fmt(&self) -> &'static str {
         if self.bits_per_sample >= 32 { "f32le" } else { "s16le" }
     }
@@ -113,9 +109,8 @@ impl AudioCaptureHandle {
     }
 }
 
-/// Starts capturing `device_id` (empty = system default for the given flow).
-/// `on_data` is called on the capture thread with raw PCM bytes as they
-/// arrive — keep it fast, since it's writing to a TCP socket in practice.
+/// Starts capturing `device_id` (empty = system default for the flow).
+/// `on_data` runs on the capture thread with raw PCM and must stay fast.
 pub fn start_capture(
     device_id: String,
     flow: AudioFlow,
@@ -146,8 +141,7 @@ pub fn start_capture(
                 bits_per_sample: wfx.wBitsPerSample,
             };
             let stream_flags: u32 = if flow == AudioFlow::Render { AUDCLNT_STREAMFLAGS_LOOPBACK } else { 0 };
-            // 200ms shared-mode buffer — generous enough that our ~10ms poll loop
-            // never risks an overrun even under scheduler jitter.
+            // 200ms buffer so the ~10ms poll loop never overruns under scheduler jitter.
             let result = client.Initialize(AUDCLNT_SHAREMODE_SHARED, stream_flags, 200_0000, 0, mix_format, None);
             windows::Win32::System::Com::CoTaskMemFree(Some(mix_format as *mut core::ffi::c_void));
             result.map_err(|e| e.to_string())?;
@@ -169,8 +163,7 @@ pub fn start_capture(
         }
         let _ = tx.send(Ok(fmt));
 
-        // Device loopback/capture already delivers a continuous stream (silent
-        // buffers included), so no synthesized silence needed here.
+        // Device capture already delivers a continuous stream, so no synthesized silence.
         pump_capture(&capture_client, fmt, &stop_flag2, false, &mut on_data);
         let _ = client.Stop();
     });
@@ -182,17 +175,10 @@ pub fn start_capture(
     }
 }
 
-/// The shared 10ms poll loop draining WASAPI packets into `on_data` until
-/// `stop` is set — used by both device capture and process loopback.
+/// Shared 10ms poll loop draining WASAPI packets into `on_data` until `stop` is set.
 ///
-/// `synth_silence`: fill quiet gaps with generated silence, paced to wall
-/// clock. Required for process loopback — unlike device loopback (which
-/// delivers flagged-silent buffers continuously), process loopback delivers
-/// NO buffers at all while the target app is silent, so `on_data` would
-/// simply stop being called. That starves ffmpeg's audio input, and since
-/// ffmpeg needs audio to advance its mux, the *whole* recording stalls the
-/// moment the game goes quiet — no more frames written, clip cut short. Off
-/// for device capture, which already produces a continuous stream.
+/// `synth_silence` fills gaps with silence paced to wall clock. Process loopback delivers no buffers
+/// while the app is silent, and ffmpeg needs continuous audio to advance its mux, so the recording would stall.
 unsafe fn pump_capture(
     capture_client: &IAudioCaptureClient,
     fmt: AudioFormat,
@@ -202,10 +188,7 @@ unsafe fn pump_capture(
 ) {
     let block_align = (fmt.channels as usize) * (fmt.bits_per_sample as usize / 8);
     let sample_rate = fmt.sample_rate as u64;
-    // Wall-clock anchor for silence pacing: `emitted_frames` tracks how many
-    // audio frames have gone to `on_data` (real + synthesized), and silence
-    // is only ever added to catch it up to elapsed real time — so when real
-    // audio is flowing, no silence is added at all (no doubling / no speedup).
+    // Silence only catches `emitted_frames` up to elapsed real time, so flowing audio is never padded.
     let start = std::time::Instant::now();
     let mut emitted_frames: u64 = 0;
     while !stop.load(Ordering::Relaxed) {
@@ -235,13 +218,11 @@ unsafe fn pump_capture(
             }
             let _ = capture_client.ReleaseBuffer(frames);
         }
-        // Only top up with silence on ticks that delivered no real audio, so
-        // active playback is never padded (which would speed it up).
+        // Pad only on ticks with no real audio; padding live audio would speed it up.
         if synth_silence && !got_any {
             let target_frames = (start.elapsed().as_secs_f64() * sample_rate as f64) as u64;
             if target_frames > emitted_frames {
-                // Safety cap per tick — a fresh loop tick is ~10ms, so this
-                // only bites if the thread was starved; wall clock catches up.
+                // Per-tick cap; only reached if the thread was starved, wall clock catches up later.
                 let gap = (target_frames - emitted_frames).min(sample_rate / 5);
                 on_data(&vec![0u8; gap as usize * block_align]);
                 emitted_frames += gap;
@@ -277,8 +258,7 @@ impl IActivateAudioInterfaceCompletionHandler_Impl for ActivationDone_Impl {
     }
 }
 
-/// The fixed format process loopback is initialized with — the virtual
-/// loopback device has no mix format of its own, the caller dictates one.
+/// Fixed format for process loopback; the virtual loopback device has no mix format of its own.
 const PROCESS_LOOPBACK_FORMAT: AudioFormat = AudioFormat { sample_rate: 48_000, channels: 2, bits_per_sample: 32 };
 
 /// Captures one process tree's audio in isolation (what it *renders*, no
@@ -301,9 +281,8 @@ pub fn start_process_exclude_capture(
     start_process_capture_mode(pid, true, on_data)
 }
 
-/// The WASAPI device id of the current default render endpoint — used to
-/// decide whether the configured System Audio device can be swapped for
-/// exclude-mode process loopback (see `start_process_exclude_capture`).
+/// Device id of the current default render endpoint. Decides whether the System Audio device
+/// can use exclude-mode process loopback (see `start_process_exclude_capture`).
 pub fn default_render_device_id() -> Option<String> {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
@@ -315,14 +294,8 @@ pub fn default_render_device_id() -> Option<String> {
     }
 }
 
-/// Triggers the OS microphone-consent prompt by briefly starting a real
-/// capture stream on the default device — the exact same `Activate` →
-/// `Initialize` → `Start` sequence `start_capture` uses for a real recording,
-/// immediately torn back down. `ActivateAudioInterfaceAsync` (the API
-/// generally recommended for triggering this consent flow, e.g. via the
-/// `Windows.Media.Capture.MediaCapture` UWP surface) did not reliably surface
-/// the prompt for a plain WASAPI activation in testing — actually starting
-/// the stream does, matching what real recordings already observably do.
+/// Triggers the OS microphone-consent prompt by briefly starting and stopping a capture stream
+/// on the default device, the same sequence `start_capture` uses. Activation alone doesn't reliably show it.
 pub fn request_microphone_consent() -> Result<(), String> {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
@@ -366,9 +339,8 @@ fn start_process_capture_mode(
                     },
                 },
             };
-            // The activation params travel as a VT_BLOB PROPVARIANT; the
-            // wrapper type has no blob constructor, so build a
-            // layout-identical repr(C) mirror and cast.
+            // The params travel as a VT_BLOB PROPVARIANT; the wrapper has no blob constructor,
+            // so cast a layout-identical repr(C) mirror.
             #[repr(C)]
             struct PropVariantBlob {
                 vt: u16,
@@ -439,9 +411,7 @@ fn start_process_capture_mode(
         }
         let _ = tx.send(Ok(PROCESS_LOOPBACK_FORMAT));
 
-        // Process loopback delivers nothing while the target app is silent, so
-        // synthesize silence to keep the audio timeline (and thus ffmpeg's mux)
-        // moving — see `pump_capture`'s `synth_silence` doc.
+        // Process loopback delivers nothing while the app is silent; see `pump_capture`'s `synth_silence`.
         pump_capture(&capture_client, PROCESS_LOOPBACK_FORMAT, &stop_flag2, true, &mut on_data);
         let _ = client.Stop();
     });
@@ -463,9 +433,8 @@ pub struct AudioAppInfo {
     pub exe: String,
 }
 
-/// Every app seen actually playing audio since launch, deduped by exe (first
-/// pid wins) — a live session check alone is too broad for idle helpers and
-/// too narrow for a momentarily-paused app. Vec keeps insertion order stable.
+/// Every app seen playing audio since launch, deduped by exe (first pid wins). A live session
+/// check alone is too broad for idle helpers and too narrow for a paused app.
 static SEEN_AUDIO_APPS: std::sync::Mutex<Vec<AudioAppInfo>> = std::sync::Mutex::new(Vec::new());
 
 fn accumulate_active_sessions() -> Result<(), String> {
@@ -473,7 +442,7 @@ fn accumulate_active_sessions() -> Result<(), String> {
     let mut seen = SEEN_AUDIO_APPS.lock().unwrap();
     for a in current {
         if let Some(existing) = seen.iter_mut().find(|s| s.exe.eq_ignore_ascii_case(&a.exe)) {
-            existing.pid = a.pid; // refresh — the app may have restarted
+            existing.pid = a.pid; // the app may have restarted
         } else {
             seen.push(a);
         }
@@ -481,9 +450,8 @@ fn accumulate_active_sessions() -> Result<(), String> {
     Ok(())
 }
 
-/// Background poll keeping `SEEN_AUDIO_APPS` fresh even while the settings
-/// page is closed. Session enumeration is a handful of COM calls every few
-/// seconds; negligible cost.
+/// Background poll keeping `SEEN_AUDIO_APPS` fresh while the settings page is closed.
+/// Cheap: a few COM calls every few seconds.
 pub fn spawn_session_watcher() {
     std::thread::spawn(|| {
         unsafe {
@@ -497,23 +465,19 @@ pub fn spawn_session_watcher() {
 }
 
 pub fn list_audio_apps() -> Result<Vec<AudioAppInfo>, String> {
-    // Fold in whatever is active right now too, so a just-started app shows
-    // immediately instead of waiting for the watcher's next tick.
+    // Merge in currently active apps so a just-started one shows without waiting for the watcher.
     accumulate_active_sessions()?;
     Ok(SEEN_AUDIO_APPS.lock().unwrap().clone())
 }
 
-/// `active_only`: the settings picker wants just the audibly-playing set;
-/// pid resolution at recording start must NOT filter, since the chosen app
-/// may be momentarily silent and start playing mid-recording.
+/// `active_only` is for the settings picker. Resolving a pid at recording start must not filter,
+/// since the app may be silent now and play later.
 fn audio_apps(active_only: bool) -> Result<Vec<AudioAppInfo>, String> {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         let enumerator: IMMDeviceEnumerator =
             CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).map_err(|e| e.to_string())?;
-        // Every ACTIVE render endpoint, not just the default one — apps
-        // routed through a virtual audio device hold their sessions on that
-        // endpoint and would be invisible otherwise.
+        // Every active render endpoint: apps routed through a virtual device hold their sessions there.
         let devices = enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE).map_err(|e| e.to_string())?;
         let device_count = devices.GetCount().map_err(|e| e.to_string())?;
 
@@ -527,16 +491,14 @@ fn audio_apps(active_only: bool) -> Result<Vec<AudioAppInfo>, String> {
             let Ok(count) = sessions.GetCount() else { continue };
             for i in 0..count {
                 let Ok(session) = sessions.GetSession(i) else { continue };
-                // Only sessions actually rendering right now — WASAPI keeps
-                // inactive session objects around forever, and including
-                // those fills the list with silent helper processes.
+                // Only sessions rendering now; WASAPI keeps inactive sessions forever, which would list silent helpers.
                 if active_only && session.GetState().map(|s| s != AudioSessionStateActive).unwrap_or(true) {
                     continue;
                 }
                 let Ok(session2) = session.cast::<IAudioSessionControl2>() else { continue };
                 let pid = session2.GetProcessId().unwrap_or(0);
                 if pid == 0 || pid == own_pid {
-                    continue; // system sounds / ourselves
+                    continue; // system sounds / this process
                 }
                 let Some(exe) = crate::capture::exe_for_pid(pid) else { continue };
                 if seen.insert(exe.to_ascii_lowercase()) {
@@ -548,9 +510,8 @@ fn audio_apps(active_only: bool) -> Result<Vec<AudioAppInfo>, String> {
     }
 }
 
-/// Current pid for an exe with an audio session — resolves a persisted
-/// `AudioSource::Application { exe }` at recording start. Includes inactive
-/// sessions since the app might be silent now and start playing later.
+/// Current pid for an exe with an audio session, to resolve `AudioSource::Application { exe }`
+/// at recording start. Includes inactive sessions since the app may be silent now.
 pub fn find_session_pid(exe: &str) -> Option<u32> {
     audio_apps(false).ok()?.into_iter().find(|a| a.exe.eq_ignore_ascii_case(exe)).map(|a| a.pid)
 }
