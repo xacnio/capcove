@@ -21,6 +21,26 @@ use crate::theme::*;
 const GAP: f32 = 20.;
 const RAIL_W: f32 = 68.;
 const LIST_ROW_H: f32 = 44.;
+const CARD_R: f32 = 16.;
+const CARD_PAD: f32 = 6.;
+const THUMB_R: f32 = CARD_R - CARD_PAD;
+
+/// Small glass label laid over a thumbnail.
+fn badge(color: u32) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .rounded_full()
+        .bg(a(0x101014, 0.62))
+        .border_1()
+        .border_color(a(WHITE, 0.14))
+        .px(px(7.))
+        .py(px(2.))
+        .text_size(px(10.5))
+        .font_weight(FontWeight::BOLD)
+        .text_color(c(color))
+}
 
 fn toolbar_button(id: &'static str, name: &'static str, size: f32) -> Stateful<Div> {
     div()
@@ -71,7 +91,7 @@ fn separator() -> Div {
 }
 
 fn dot() -> Div {
-    div().text_color(c(STONE_700)).child("•")
+    div().text_color(a(WHITE, 0.25)).child("•")
 }
 
 enum Row<'a> {
@@ -467,7 +487,7 @@ impl CapcoveApp {
     ) -> AnyElement {
         let compact = self.view_mode.compact();
         let selected = self.selected.contains(&item.name);
-        let thumb_h = (card_w * 9. / 16.).round();
+        let thumb_h = ((card_w - CARD_PAD * 2.) * 9. / 16.).round();
         let duration = item.duration_secs.or(probed.and_then(|p| p.duration_secs));
         let resolution = item.resolution.or(probed.and_then(|p| p.resolution));
         let probed_image = probed.and_then(|p| p.image.clone());
@@ -482,190 +502,138 @@ impl CapcoveApp {
             .relative()
             .w_full()
             .h(px(thumb_h))
-            .bg(a(BLACK, 0.3))
-            .rounded_t(px(12.))
+            .bg(a(BLACK, 0.35))
+            .rounded(px(THUMB_R))
             .overflow_hidden()
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| this.hover_card(&hover_name, *hovered, cx)))
-            .child(thumbnail(item, probed_image, Corners::Top(12.)))
+            .child(thumbnail(item, probed_image, Corners::All(THUMB_R)))
             .children(preview.map(|frame| {
-                img(frame).absolute().inset_0().size_full().object_fit(ObjectFit::Cover).rounded_t(px(12.))
+                img(frame).absolute().inset_0().size_full().object_fit(ObjectFit::Cover).rounded(px(THUMB_R))
             }))
             .child(
                 div()
                     .absolute()
                     .inset_0()
+                    .rounded(px(THUMB_R))
                     .flex()
                     .items_center()
                     .justify_center()
                     .when(drive_only, |s| s.bg(a(BLACK, 0.35)))
-                    .when(!drive_only, |s| s.group_hover("card", |s| s.bg(a(BLACK, 0.25))))
+                    .when(!drive_only, |s| s.group_hover("card", |s| s.bg(a(BLACK, 0.2))))
                     .child(
                         div()
-                            .size(px(44.))
+                            .size(px(46.))
                             .flex()
                             .items_center()
                             .justify_center()
                             .rounded_full()
-                            .bg(a(WHITE, 0.9))
+                            .bg(a(0x101014, 0.55))
+                            .border_1()
+                            .border_color(a(WHITE, 0.3))
+                            .shadow_lg()
                             .when(!drive_only, |s| s.opacity(0.).group_hover("card", |s| s.opacity(1.)))
                             .child(if drive_only {
-                                icon("cloud", 18., STONE_900).into_any_element()
+                                icon("cloud", 18., WHITE).into_any_element()
                             } else {
-                                div().ml(px(2.)).child(icon("play", 18., STONE_900)).into_any_element()
+                                div().ml(px(2.)).child(icon("play", 18., WHITE)).into_any_element()
                             }),
                     ),
             )
-            .when_some(transfer, |s, (direction, fraction)| {
-                let tint = if direction == Direction::Upload { ACCENT_400 } else { SKY_400 };
-                s.child(
-                    div()
-                        .absolute()
-                        .left(px(8.))
-                        .bottom(px(8.))
-                        .flex()
-                        .items_center()
-                        .gap(px(4.))
-                        .rounded(px(4.))
-                        .bg(a(BLACK, 0.75))
-                        .px(px(6.))
-                        .py(px(4.))
-                        .text_size(px(10.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(c(tint))
-                        .child(icon(if direction == Direction::Upload { "cloud-upload" } else { "download" }, 11., tint))
-                        .when_some(fraction, |s, f| s.child(format!("{}%", (f * 100.).round() as u32))),
-                )
-                .child(
-                    div().absolute().left_0().right_0().bottom_0().h(px(4.)).bg(a(BLACK, 0.4)).child(
-                        div()
-                            .h_full()
-                            .bg(c(tint))
-                            .map(|s| match fraction {
-                                Some(f) => s.w(gpui::relative(f)),
-                                None => s.w_full().opacity(0.5),
-                            }),
-                    ),
-                )
-            })
-            .when(transfer.is_none() && item.hosted.is_none() && item.drive_id.is_some(), |s| {
-                s.child(
-                    div()
-                        .absolute()
-                        .left(px(8.))
-                        .bottom(px(8.))
-                        .rounded(px(4.))
-                        .bg(a(BLACK, 0.75))
-                        .p(px(4.))
-                        .child(icon("cloud", 11., EMERALD_400)),
-                )
-            })
-            .when_some(duration, |s, secs| {
-                s.child(
-                    div()
-                        .absolute()
-                        .bottom(px(8.))
-                        .right(px(8.))
-                        .rounded(px(4.))
-                        .bg(a(BLACK, 0.75))
-                        .px(px(6.))
-                        .py(px(2.))
-                        .text_size(px(11.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(c(WHITE))
-                        .child(format::duration(secs)),
-                )
-            })
-            .when(item.kind == Kind::Clip, |s| {
-                s.child(
-                    div()
-                        .absolute()
-                        .left(px(8.))
-                        .top(px(8.))
-                        .rounded(px(4.))
-                        .bg(a(ACCENT_500, 0.9))
-                        .px(px(6.))
-                        .py(px(2.))
-                        .text_size(px(9.))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(c(STONE_950))
-                        .child(upper(t("Clip"))),
-                )
-            })
-            .when(item.hosted == Some(Hosted::Live), |s| {
-                s.child(
-                    div()
-                        .absolute()
-                        .left(px(8.))
-                        .top(px(8.))
-                        .flex()
-                        .items_center()
-                        .gap(px(4.))
-                        .rounded(px(4.))
-                        .bg(a(RED_600, 0.9))
-                        .px(px(6.))
-                        .py(px(2.))
-                        .text_size(px(9.))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(c(WHITE))
-                        .child(icon("youtube", 9., WHITE))
-                        .child(upper(t("YouTube Live"))),
-                )
-            })
+            // Top left: selection.
             .child({
                 let name = name.clone();
                 div()
-                    .id(SharedString::from(format!("check:{}", item.name)))
                     .absolute()
                     .left(px(8.))
                     .top(px(8.))
-                    .size(px(20.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(4.))
-                    .border_1()
-                    .when(selected, |s| s.border_color(c(ACCENT_400)).bg(c(ACCENT_400)))
-                    .when(!selected, |s| {
-                        s.border_color(c(STONE_500))
-                            .bg(a(STONE_950, 0.6))
-                            .opacity(0.)
-                            .group_hover("card", |s| s.opacity(1.))
-                    })
-                    .when(selected, |s| s.child(icon("check", 11., STONE_950)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        if !this.selected.remove(&name) {
-                            this.selected.insert(name.clone());
-                        }
-                        cx.notify();
-                    }))
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("check:{}", item.name)))
+                            .size(px(22.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_full()
+                            .border_1()
+                            .when(selected, |s| s.border_color(c(ACCENT_300)).bg(c(ACCENT_400)))
+                            .when(!selected, |s| {
+                                s.border_color(a(WHITE, 0.35)).bg(a(0x101014, 0.55)).hover(|s| s.border_color(c(WHITE)))
+                            })
+                            .when(!selected && !has_selection, |s| s.opacity(0.).group_hover("card", |s| s.opacity(1.)))
+                            .when(selected, |s| s.child(icon("check", 12., STONE_950)))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                if !this.selected.remove(&name) {
+                                    this.selected.insert(name.clone());
+                                }
+                                cx.notify();
+                            })),
+                    )
             })
+            // Top right: favorite and YouTube.
             .child(
                 div()
                     .absolute()
                     .right(px(8.))
                     .top(px(8.))
                     .flex()
-                    .flex_col()
-                    .items_end()
-                    .gap(px(4.))
+                    .items_center()
+                    .gap(px(6.))
+                    .when(item.youtube_id.is_some() && item.hosted != Some(Hosted::Live), |s| {
+                        s.child(badge(RED_400).py(px(4.)).child(icon("youtube", 11., RED_500)))
+                    })
                     .child(
                         favorite_button(item, cx)
-                            .size(px(20.))
-                            .rounded(px(4.))
-                            .bg(a(BLACK, 0.6)),
-                    )
-                    .when(item.youtube_id.is_some() && item.hosted != Some(Hosted::Live), |s| {
-                        s.child(
-                            div()
-                                .rounded(px(4.))
-                                .bg(a(BLACK, 0.75))
-                                .px(px(6.))
-                                .py(px(2.))
-                                .child(icon("youtube", 10., RED_500)),
-                        )
-                    }),
-            );
+                            .size(px(24.))
+                            .rounded_full()
+                            .bg(a(0x101014, 0.55))
+                            .border_1()
+                            .border_color(a(WHITE, 0.16)),
+                    ),
+            )
+            // Bottom: kind, sync state and length.
+            .child(
+                div()
+                    .absolute()
+                    .left(px(8.))
+                    .right(px(8.))
+                    .bottom(px(8.))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .when(item.hosted == Some(Hosted::Live), |s| {
+                        s.child(badge(RED_400).child(icon("youtube", 10., RED_400)).child(upper(t("YouTube Live"))))
+                    })
+                    .when(item.kind == Kind::Clip && item.hosted != Some(Hosted::Live), |s| {
+                        s.child(badge(ACCENT_300).child(upper(t("Clip"))))
+                    })
+                    .child(match transfer {
+                        Some((direction, fraction)) => {
+                            let tint = if direction == Direction::Upload { ACCENT_300 } else { SKY_400 };
+                            badge(tint)
+                                .child(icon(if direction == Direction::Upload { "cloud-upload" } else { "download" }, 11., tint))
+                                .when_some(fraction, |s, f| s.child(format!("{}%", (f * 100.).round() as u32)))
+                                .into_any_element()
+                        }
+                        None if item.hosted.is_none() && item.drive_id.is_some() => {
+                            badge(EMERALD_400).py(px(4.)).child(icon("cloud", 11., EMERALD_400)).into_any_element()
+                        }
+                        None => div().into_any_element(),
+                    })
+                    .child(div().flex_1())
+                    .when_some(duration, |s, secs| s.child(badge(WHITE).child(format::duration(secs)))),
+            )
+            .when_some(transfer, |s, (direction, fraction)| {
+                let tint = if direction == Direction::Upload { ACCENT_400 } else { SKY_400 };
+                s.child(
+                    div().absolute().left_0().right_0().bottom_0().h(px(3.)).bg(a(BLACK, 0.4)).child(
+                        div().h_full().bg(c(tint)).map(|s| match fraction {
+                            Some(f) => s.w(gpui::relative(f)),
+                            None => s.w_full().opacity(0.5),
+                        }),
+                    ),
+                )
+            });
 
         let meta = (!compact).then(|| {
             let mut parts: Vec<AnyElement> = Vec::new();
@@ -741,8 +709,8 @@ impl CapcoveApp {
                 .items_center()
                 .gap_x(px(6.))
                 .gap_y(px(2.))
-                .text_size(px(11.))
-                .text_color(c(STONE_500))
+                .text_size(px(11.5))
+                .text_color(c(STONE_400))
                 .whitespace_nowrap()
                 .children(parts)
         });
@@ -825,20 +793,20 @@ impl CapcoveApp {
             .relative()
             .w(px(card_w))
             .flex_none()
-            .rounded(px(12.))
+            .rounded(px(CARD_R))
             .bg(glass::card())
             .shadow_md()
             .cursor_pointer()
-            .hover(|s| s.bg(glass::card_hover()))
+            .hover(|s| s.bg(glass::card_hover()).shadow_lg())
             .when(selected, |s| s.bg(glass::lit()))
             .when(self.deleting.contains(&item.name), |s| s.opacity(0.4))
-            .child(thumb)
+            .child(div().p(px(CARD_PAD)).pb(px(0.)).child(thumb))
             .child(info)
             .child(
                 div()
                     .absolute()
                     .inset_0()
-                    .rounded(px(12.))
+                    .rounded(px(CARD_R))
                     .map(|s| if selected { s.border_2().border_color(c(ACCENT_400)) } else { s.border_1().border_color(glass::edge()) })
                     .when(!selected, |s| s.group_hover("card", |s| s.border_color(a(WHITE, 0.2)))),
             )
@@ -979,7 +947,6 @@ impl CapcoveApp {
 }
 
 enum Corners {
-    Top(f32),
     All(f32),
 }
 
@@ -1007,7 +974,6 @@ fn thumbnail(item: &VideoItem, probed: Option<Arc<RenderImage>>, corners: Corner
         .object_fit(ObjectFit::Cover)
         .when(item.hosted == Some(Hosted::Drive), |s| s.opacity(0.6));
     match corners {
-        Corners::Top(radius) => image.rounded_t(px(radius)),
         Corners::All(radius) => image.rounded(px(radius)),
     }
     .into_any_element()

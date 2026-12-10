@@ -164,7 +164,7 @@ impl CapcoveApp {
             .w(px(width))
             .h(px(height))
             .flex_none()
-            .rounded(px(12.))
+            .rounded(px(16.))
             .overflow_hidden()
             .bg(glass::card())
             .border_1()
@@ -197,7 +197,7 @@ impl CapcoveApp {
                     .px(px(12.))
                     .pb(px(8.))
                     .pt(px(24.))
-                    .rounded_b(px(12.))
+                    .rounded_b(px(16.))
                     .bg(linear_gradient(
                         0.,
                         linear_color_stop(a(STONE_950, 0.95), 0.),
@@ -502,7 +502,7 @@ const BOTTOM_RIGHT: Corners = Corners { tl: false, tr: false, bl: false, br: tru
 
 /// Images ignore a parent's rounded clip, so each collage cell rounds its own outer corners.
 fn rounded<E: Styled + FluentBuilder>(element: E, corners: Corners) -> E {
-    let radius = px(12.);
+    let radius = px(16.);
     element
         .when(corners.tl, |s| s.rounded_tl(radius))
         .when(corners.tr, |s| s.rounded_tr(radius))

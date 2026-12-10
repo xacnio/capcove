@@ -136,9 +136,9 @@ impl CapcoveApp {
             RecordTarget::Area { w, h, .. } => format!("{} · {w}×{h}", t("Area")),
         };
         let tint = if paused { AMBER_400 } else { RED_500 };
-        let thumb_h = (width * 9. / 16.).round();
+        let thumb_h = ((width - 12.) * 9. / 16.).round();
         let picture = match &self.live.thumb {
-            Some(image) => img(image.clone()).size_full().object_fit(ObjectFit::Cover).into_any_element(),
+            Some(image) => img(image.clone()).size_full().object_fit(ObjectFit::Cover).rounded(px(10.)).into_any_element(),
             None => div()
                 .size_full()
                 .flex()
@@ -159,17 +159,20 @@ impl CapcoveApp {
                 .flex_none()
                 .flex()
                 .flex_col()
-                .rounded(px(12.))
+                .rounded(px(16.))
                 .border_1()
                 .border_color(a(tint, 0.5))
-                .bg(c(STONE_900))
+                .bg(super::glass::card())
+                .shadow_md()
+                .p(px(6.))
+                .pb(px(0.))
                 .child(
                     div()
                         .relative()
                         .w_full()
                         .h(px(thumb_h))
-                        .bg(c(STONE_950))
-                        .rounded_t(px(12.))
+                        .bg(a(BLACK, 0.35))
+                        .rounded(px(10.))
                         .overflow_hidden()
                         .child(picture)
                         .child(
@@ -180,11 +183,13 @@ impl CapcoveApp {
                                 .flex()
                                 .items_center()
                                 .gap(px(5.))
-                                .rounded(px(4.))
-                                .bg(a(BLACK, 0.75))
-                                .px(px(6.))
+                                .rounded_full()
+                                .bg(a(0x101014, 0.62))
+                                .border_1()
+                                .border_color(a(WHITE, 0.14))
+                                .px(px(7.))
                                 .py(px(2.))
-                                .text_size(px(9.))
+                                .text_size(px(10.5))
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(c(WHITE))
                                 .child(div().size(px(7.)).rounded_full().bg(c(tint)))
@@ -196,11 +201,13 @@ impl CapcoveApp {
                                 .absolute()
                                 .bottom(px(8.))
                                 .right(px(8.))
-                                .rounded(px(4.))
-                                .bg(a(BLACK, 0.75))
-                                .px(px(6.))
+                                .rounded_full()
+                                .bg(a(0x101014, 0.62))
+                                .border_1()
+                                .border_color(a(WHITE, 0.14))
+                                .px(px(7.))
                                 .py(px(2.))
-                                .text_size(px(11.))
+                                .text_size(px(10.5))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(c(WHITE))
                                 .child(elapsed),
@@ -211,7 +218,7 @@ impl CapcoveApp {
                         .flex()
                         .items_center()
                         .gap(px(8.))
-                        .px(px(12.))
+                        .px(px(6.))
                         .py(px(10.))
                         .child(
                             div()
