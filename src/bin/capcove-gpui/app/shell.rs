@@ -20,7 +20,7 @@ thread_local! {
 }
 
 pub struct Shell {
-    app: Entity<CapcoveApp>,
+    pub(super) app: Entity<CapcoveApp>,
     _activation: gpui::Subscription,
 }
 
@@ -51,6 +51,12 @@ pub fn start(visible: bool, cx: &mut App) {
 
 pub fn is_open() -> bool {
     MAIN.with(|main| main.borrow().is_some())
+}
+
+/// The main window, while it is open.
+#[cfg(debug_assertions)]
+pub(super) fn main_window() -> Option<WindowHandle<Shell>> {
+    MAIN.with(|main| *main.borrow())
 }
 
 /// Opens the window, or brings it to the front.

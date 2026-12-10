@@ -524,6 +524,10 @@ fn tile_icon(tile: &Tile, size: f32, color: u32) -> AnyElement {
 }
 
 fn root_display(root: &std::path::Path) -> String {
+    #[cfg(debug_assertions)]
+    if super::store_shots::demo_storage_path().is_some() {
+        return "~/Videos/Capcove/".into();
+    }
     let text = root.display().to_string();
     let home = std::env::var("USERPROFILE").unwrap_or_default();
     let text = match text.strip_prefix(&home) {

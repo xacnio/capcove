@@ -173,13 +173,20 @@ impl Snapshot {
         let games = engine.state::<Arc<GamesDb>>();
         let game = games.current_game();
         let overrides = game.as_deref().and_then(|name| games.overrides_for(name)).unwrap_or_default();
-        Some(Snapshot {
+        #[allow(unused_mut)]
+        let mut snapshot = Snapshot {
             settings: Settings::load(),
             recording: engine.state::<Arc<RecordingManager>>().current_session(),
             buffer: engine.state::<Arc<ReplayBufferManager>>().status(),
             game,
             overrides,
-        })
+        };
+        #[cfg(debug_assertions)]
+        if let Some(buffer) = super::store_shots::demo_buffer() {
+            snapshot.game = buffer.app.clone();
+            snapshot.buffer = buffer;
+        }
+        Some(snapshot)
     }
 
     fn video(&self, key: &str) -> Option<&Value> {
@@ -876,6 +883,8 @@ impl Render for Wheel {
         }
 
         let hover = self.hover.filter(|i| actions.get(*i).is_some_and(|a| !a.disabled));
+        #[cfg(debug_assertions)]
+        let hover = super::store_shots::demo_hover().and_then(|id| actions.iter().position(|a| a.id == id)).or(hover);
         let fills: Vec<(f32, f32, Background)> = actions
             .iter()
             .enumerate()

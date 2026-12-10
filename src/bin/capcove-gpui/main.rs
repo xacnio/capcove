@@ -44,6 +44,13 @@ mod updater;
 fn main() {
     use gpui::Application;
 
+    #[cfg(debug_assertions)]
+    let shots = app::store_shots::requested();
+    #[cfg(debug_assertions)]
+    if shots {
+        app::store_shots::prepare();
+    }
+
     // Started with Windows, or set not to open the gallery: stay in the tray.
     let to_tray = std::env::args().any(|a| a == "--autostart")
         || !settings::Settings::load().bool(&["start_with_gallery"], true);
@@ -64,6 +71,10 @@ fn main() {
         cx.on_app_quit(|_| async { engine::shutdown() }).detach();
         let hidden = engine::handle().is_some() && to_tray;
         app::start(!hidden, cx);
+        #[cfg(debug_assertions)]
+        if shots {
+            app::store_shots::run(cx);
+        }
     });
 }
 

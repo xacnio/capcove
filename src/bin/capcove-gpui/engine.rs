@@ -15,7 +15,9 @@ pub static LAUNCHED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLo
 /// over to that instance and returns false; a debug build runs the UI alone.
 pub fn start(splash: bool) -> bool {
     LAUNCHED.get_or_init(std::time::Instant::now);
-    let alone = capcove_engine::win_util::acquire_single_instance_with(!cfg!(debug_assertions));
+    // Screenshot runs keep to their own temp data, so they may run beside the installed app.
+    let shots = cfg!(debug_assertions) && std::env::var_os("CAPCOVE_STORE_SCREENSHOTS").is_some();
+    let alone = shots || capcove_engine::win_util::acquire_single_instance_with(!cfg!(debug_assertions));
     if !alone {
         return cfg!(debug_assertions);
     }

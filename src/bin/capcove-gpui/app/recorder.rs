@@ -58,6 +58,18 @@ fn set_mode(mode: Option<Mode>) {
     *MODE.lock().unwrap() = mode;
 }
 
+/// Closes the bar and the frame without asking.
+#[cfg(debug_assertions)]
+pub(super) fn close_all(cx: &mut App) {
+    if let Some(engine) = crate::engine::handle() {
+        frame::close(engine);
+    }
+    if let Some(handle) = BAR.with(|bar| bar.borrow_mut().take()) {
+        let _ = handle.update(cx, |_, window, _| window.remove_window());
+    }
+    set_mode(None);
+}
+
 /// The gallery toolbar's entry point. Window mode picks first and opens the
 /// bar only once a window is chosen.
 pub fn open_mode(mode: Mode, cx: &mut App) {

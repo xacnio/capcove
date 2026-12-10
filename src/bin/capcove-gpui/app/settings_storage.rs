@@ -224,7 +224,12 @@ impl CapcoveApp {
     }
 
     fn local_storage_card(&self, cx: &mut Context<Self>) -> AnyElement {
-        let root = self.library.as_ref().map(|library| library.root.clone());
+        #[allow(unused_mut)]
+        let mut root = self.library.as_ref().map(|library| library.root.clone());
+        #[cfg(debug_assertions)]
+        if let Some(path) = super::store_shots::demo_storage_path() {
+            root = Some(path.into());
+        }
         let folder = div()
             .py(px(12.))
             .child(div().mb(px(4.)).text_size(px(14.)).text_color(c(STONE_200)).child(t("Recordings folder")))

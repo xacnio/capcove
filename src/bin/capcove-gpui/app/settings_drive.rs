@@ -150,6 +150,10 @@ impl CapcoveApp {
         let state = &mut self.drive;
         state.loaded = true;
         state.account = drive::account();
+        #[cfg(debug_assertions)]
+        if let Some(account) = super::store_shots::demo_account() {
+            state.account = Some(account);
+        }
         state.photo = state
             .account
             .as_ref()

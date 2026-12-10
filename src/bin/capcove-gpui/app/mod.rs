@@ -33,6 +33,8 @@ mod settings_quality;
 mod settings_shortcuts;
 mod settings_storage;
 mod settings_youtube;
+#[cfg(debug_assertions)]
+pub(crate) mod store_shots;
 mod size_calculator;
 mod storage_summary;
 mod tag_manage;

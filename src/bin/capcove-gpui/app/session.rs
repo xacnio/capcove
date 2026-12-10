@@ -74,13 +74,19 @@ impl CapcoveApp {
         crate::engine::handle()?;
         Some(cx.spawn(async move |this, cx| loop {
             let Some(engine) = crate::engine::handle() else { return };
-            let live = Live {
+            #[allow(unused_mut)]
+            let mut live = Live {
                 recording: engine.state::<Arc<RecordingManager>>().current_session(),
                 paused: engine.state::<Arc<RecordingManager>>().is_paused(),
                 buffer: Some(engine.state::<Arc<ReplayBufferManager>>().status()).filter(|s| s.running),
                 playing: engine.state::<Arc<capcove_engine::games_db::GamesDb>>().current_game(),
                 ..Default::default()
             };
+            #[cfg(debug_assertions)]
+            if let Some(buffer) = super::store_shots::demo_buffer() {
+                live.playing = buffer.app.clone();
+                live.buffer = Some(buffer);
+            }
             let alive = this.update(cx, |this, cx| {
                 let mut changed = false;
                 if this.prompt.is_none() {

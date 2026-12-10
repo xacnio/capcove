@@ -326,6 +326,13 @@ pub fn hide(app: &AppHandle) {
     });
 }
 
+/// Lets screen captures see the frame, for screenshots of the app itself.
+pub fn reveal() {
+    if let Some(hwnd) = hwnd() {
+        crate::win_util::set_capture_hidden(hwnd.0 as usize as u32, false);
+    }
+}
+
 pub fn close(app: &AppHandle) {
     EPOCH.fetch_add(1, Ordering::SeqCst);
     let _ = app.run_on_main_thread(|| {
