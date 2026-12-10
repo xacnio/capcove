@@ -27,7 +27,7 @@ const BITRATE_TABLE: [(&str, u32, u32, u32); 8] = [
     ("240p-720p @30fps", 3, 8, 4),
 ];
 
-/// Whole numbers stay integers in the JSON, like the web settings write them.
+/// Whole numbers stay integers in the JSON.
 fn number(value: f64) -> Value {
     if value.fract() == 0. { Value::from(value as i64) } else { Value::from(value) }
 }

@@ -1,4 +1,4 @@
-//! Colors from the web gallery's Tailwind theme (`src/styles.css`).
+//! Color palette and helpers.
 
 use gpui::{rgb, Hsla};
 

@@ -32,9 +32,7 @@ unicode-normalization = "0.1"
 zeroize = { version = "1", features = ["derive"] }
 regex = "1"
 trash = "5.2.6"
-# Sound-effect playback for recording/replay-buffer state changes (short
-# synthesized preset tones, or a user-picked audio file). Default features
-# already cover wav/mp3/ogg/flac decoding.
+# Sound effects for recording and replay buffer events.
 rodio = "0.19"
 
 [target.'cfg(windows)'.dependencies]
@@ -44,14 +42,10 @@ windows-core = "0.58"
 # The capture crate's own windows-rs version, to hand its textures over.
 windows-core-capture = { package = "windows-core", version = "0.61" }
 windows-capture = "1"
-# Rasterizes the HUD's SVG badge icons (`hudIcons.js`'s exact path data) to
-# bitmaps for `hud_native` — real path/arc support without hand-writing an
-# SVG parser for the ~24 icon choices.
+# Rasterizes the HUD badge icons.
 resvg = "0.44"
 
 [target."cfg(not(windows))".dependencies]
 mouse_position = "0.1.4"
-# Real OS-backed credential storage for the Drive token store (macOS Keychain,
-# Linux Secret Service via zbus). Windows keeps its own CredWriteW-based path
-# in drive/mod.rs.
+# Drive token storage outside Windows.
 keyring = "4"

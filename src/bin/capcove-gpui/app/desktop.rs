@@ -81,7 +81,7 @@ pub fn init(cx: &mut Context<CapcoveApp>) -> Option<Desktop> {
 }
 
 impl Desktop {
-    /// Re-reads shortcuts and rebuilds the tray menu.
+    /// Re-reads the global shortcuts.
     pub fn reload(&mut self, engine: &capcove_engine::AppHandle) {
         if let Some(hotkeys) = &mut self.hotkeys {
             hotkeys.reload(engine);

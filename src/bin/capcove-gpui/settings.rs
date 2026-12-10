@@ -24,7 +24,7 @@ fn read(path: &PathBuf) -> Map<String, Value> {
 }
 
 /// Writes `value` at `path`, creating intermediate objects as needed.
-/// `null` removes the key, matching how the desktop app omits unset options.
+/// `null` removes the key, as unset options are omitted.
 fn insert(map: &mut Map<String, Value>, path: &[&str], value: Value) {
     let Some((last, parents)) = path.split_last() else { return };
     let mut node = map;
@@ -65,7 +65,7 @@ impl Settings {
     }
 
     /// Patches one value on top of the file's current contents so keys
-    /// written meanwhile by the desktop app are kept.
+    /// written meanwhile by the engine are kept.
     pub fn set(&mut self, path: &[&str], value: Value) -> std::io::Result<()> {
         if path == ["language"] {
             crate::i18n::set_language(value.as_str().unwrap_or("en"));

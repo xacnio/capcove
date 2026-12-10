@@ -1,4 +1,4 @@
-//! Read-only view of the Tauri app's recordings, metadata and caches.
+//! Recordings, their metadata and caches, as the gallery shows them.
 
 use std::path::{Path, PathBuf};
 

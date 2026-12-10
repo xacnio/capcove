@@ -85,7 +85,7 @@ fn hud_icon(key: &str) -> SharedString {
     SharedString::from(format!("hud-{}", key.replace('_', "-")))
 }
 
-/// Settings value for one sound event, with the desktop app's defaults filled in.
+/// Settings value for one sound event, with the defaults filled in.
 fn sound_setting(value: Option<&Value>) -> Value {
     let mut setting = value.cloned().unwrap_or_else(|| json!({}));
     if !setting.is_object() {
