@@ -90,7 +90,7 @@ Copy-Item $ExeSrc (Join-Path $VfsExeDir "capcove.exe")
 
 # ffmpeg/ffprobe sidecars are found by bare name next to the exe, so drop the
 # target suffix on copy the same way the installer bundler does.
-$BinariesSrcDir = Join-Path $RepoRoot "packaginginaries"
+$BinariesSrcDir = Join-Path $RepoRoot "packaging\binaries"
 foreach ($tool in @("ffmpeg", "ffprobe")) {
     $toolSrc = Join-Path $BinariesSrcDir "$tool-$($RustTarget[$Arch]).exe"
     if (-not (Test-Path $toolSrc)) {
