@@ -171,14 +171,14 @@ impl CapcoveApp {
                     .hover(|s| s.bg(a(WHITE, 0.08)))
                     .child(icon(icon_name, 14., if icon_name == "youtube" { RED_500 } else { color }))
                     .child(div().flex_1().min_w(px(0.)).truncate().child(t(label)))
-                    .when(is_tags, |s| {
-                        s.child(icon("chevron-right", 13., STONE_500)).on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                            if let Some(menu) = this.card_menu.as_mut().filter(|_| *hovered) {
-                                menu.tags_open = true;
-                                cx.notify();
-                            }
-                        }))
-                    })
+                    .when(is_tags, |s| s.child(icon("chevron-right", 13., STONE_500)))
+                    // Hovering Tags opens its flyout; any other row closes it.
+                    .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                        if let Some(menu) = this.card_menu.as_mut().filter(|menu| *hovered && menu.tags_open != is_tags) {
+                            menu.tags_open = is_tags;
+                            cx.notify();
+                        }
+                    }))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if let Action::Tags = action {
                             if let Some(menu) = &mut this.card_menu {
