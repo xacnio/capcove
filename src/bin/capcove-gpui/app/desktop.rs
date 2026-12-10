@@ -124,7 +124,9 @@ impl CapcoveApp {
                 super::shell::toggle(cx);
             }
             Command::TrayPopup(x, y, w, h) => {
-                super::tray_popup::toggle((x, y, w, h), cx.entity().downgrade(), self.logo.clone(), cx);
+                // Deferred: the popup reads this entity while it renders.
+                let (app, logo) = (cx.entity().downgrade(), self.logo.clone());
+                cx.defer(move |cx| super::tray_popup::toggle((x, y, w, h), app, logo, cx));
             }
             Command::TrayMenu(x, y) => {
                 let buffering = self.desktop.as_ref().is_some_and(|desktop| desktop.buffering);
