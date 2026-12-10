@@ -249,9 +249,8 @@ impl TrayPopup {
                 )
                 .into_any_element();
         }
-        let cell_w = (WIDTH - 20. - 12.) / 3.;
-        let cell_h = (cell_w * 9. / 16.).round();
-        let cells: Vec<AnyElement> = items
+        let cell_h = ((WIDTH - 20. - 12.) / 3. * 9. / 16.).round();
+        let mut cells: Vec<AnyElement> = items
             .into_iter()
             .enumerate()
             .map(|(ix, item)| {
@@ -272,9 +271,9 @@ impl TrayPopup {
                 div()
                     .id(("popup-recent", ix))
                     .relative()
-                    .w(px(cell_w))
+                    .flex_1()
+                    .min_w(px(0.))
                     .h(px(cell_h))
-                    .flex_none()
                     .rounded(px(10.))
                     .bg(a(BLACK, 0.3))
                     .cursor_pointer()
@@ -307,8 +306,17 @@ impl TrayPopup {
                     .into_any_element()
             })
             .collect();
+        // Rows of three that stretch to the full width.
+        let mut rows = Vec::new();
+        while !cells.is_empty() {
+            let mut row: Vec<AnyElement> = cells.drain(..cells.len().min(3)).collect();
+            while row.len() < 3 {
+                row.push(div().flex_1().into_any_element());
+            }
+            rows.push(div().flex().gap(px(6.)).children(row));
+        }
         section
-            .child(div().flex().flex_wrap().gap(px(6.)).children(cells))
+            .child(div().flex().flex_col().gap(px(6.)).children(rows))
             .into_any_element()
     }
 
