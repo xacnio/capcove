@@ -506,7 +506,7 @@ impl CapcoveApp {
                     if !this.check_onboarding() && !this.check_legal_update() {
                         this.check_whats_new(cx);
                     }
-                    if this.settings.bool(&["auto_update"], true) {
+                    if this.settings.bool(&["auto_update"], true) && !capcove_engine::win_util::is_packaged() {
                         this.check_for_update(true, cx);
                     }
                 }

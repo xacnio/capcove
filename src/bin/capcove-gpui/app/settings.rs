@@ -815,8 +815,15 @@ impl CapcoveApp {
             .child(support)
             .into_any_element();
 
-        let updates = card(
-            Some("Updates"),
+        let store = capcove_engine::win_util::is_packaged();
+        let mut update_rows = if store {
+            vec![div()
+                .py(px(12.))
+                .text_size(px(13.))
+                .text_color(c(STONE_400))
+                .child(t("Updates are managed by the Microsoft Store."))
+                .into_any_element()]
+        } else {
             vec![
                 row(
                     "Check for updates automatically",
@@ -824,6 +831,9 @@ impl CapcoveApp {
                     vec![self.toggle(&["auto_update"], true, cx)],
                 ),
                 div().py(px(12.)).child(self.update_section(cx)).into_any_element(),
+            ]
+        };
+        update_rows.push(
                 div()
                     .py(px(10.))
                     .child(
@@ -843,8 +853,8 @@ impl CapcoveApp {
                             .on_click(cx.listener(|this, _, _, cx| this.open_release_history(cx))),
                     )
                     .into_any_element(),
-            ],
         );
+        let updates = card(Some("Updates"), update_rows);
 
         let license = div()
             .id("license")

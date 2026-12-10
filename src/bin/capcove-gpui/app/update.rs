@@ -72,7 +72,8 @@ fn check_button(cx: &mut Context<CapcoveApp>) -> AnyElement {
 impl CapcoveApp {
     /// `startup` shows the modal when a newer version exists.
     pub(super) fn check_for_update(&mut self, startup: bool, cx: &mut Context<Self>) {
-        if self.update_status.busy() {
+        // Store installs are updated by the Store.
+        if self.update_status.busy() || capcove_engine::win_util::is_packaged() {
             return;
         }
         self.update_status = UpdateStatus::Checking;
