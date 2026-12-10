@@ -657,7 +657,7 @@ impl Render for CapcoveApp {
                     ),
             )
             .when(matches!(self.view, View::Folders | View::Gallery), |s| s.children(self.selection_bar(cx)))
-            .children(self.card_menu_overlay(cx))
+            .children(self.card_menu_overlay(window, cx))
             .children(self.bulk_menu_overlay(cx))
             .children(self.details_overlay(cx))
             .children(self.size_calculator_overlay(window, cx))

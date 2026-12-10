@@ -3,7 +3,7 @@
 use crate::i18n::t;
 use gpui::{
     anchored, deferred, div, img, prelude::*, px, AnyElement, ClipboardItem, Context, ElementId, FontWeight,
-    KeyDownEvent, ObjectFit, Pixels, Point, SharedString, Window,
+    KeyDownEvent, MouseDownEvent, ObjectFit, Pixels, Point, SharedString, Window,
 };
 
 use super::bulk::DeleteTarget;
@@ -21,6 +21,11 @@ pub(super) struct CardMenu {
 
 const ITEM_H: f32 = 32.;
 const SEPARATOR_H: f32 = 9.;
+const MENU_W: f32 = 224.;
+const FLYOUT_W: f32 = 200.;
+const FLYOUT_MAX_H: f32 = 260.;
+const GAP: f32 = 4.;
+const MARGIN: f32 = 8.;
 
 enum Action {
     OpenUrl(String),
@@ -52,7 +57,7 @@ impl CapcoveApp {
         self.library.as_ref()?.items.iter().find(|item| item.name == name)
     }
 
-    pub(super) fn card_menu_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn card_menu_overlay(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let menu = self.card_menu.as_ref()?;
         let item = self.item(&menu.name)?;
 
@@ -124,8 +129,29 @@ impl CapcoveApp {
                 .map(|entry| if entry.is_some() { ITEM_H } else { SEPARATOR_H })
                 .sum::<f32>();
         let tags_open = menu.tags_open;
+        // Where the menu lands once kept inside the window, so the flyout can be placed
+        // without resizing the menu (which would move it).
+        let viewport = window.viewport_size();
+        let (vw, vh) = (f32::from(viewport.width), f32::from(viewport.height));
+        let menu_h = 12.
+            + entries.iter().map(|entry| if entry.is_some() { ITEM_H } else { SEPARATOR_H }).sum::<f32>();
+        let menu_x = f32::from(menu.position.x).min(vw - MARGIN - MENU_W).max(MARGIN);
+        let menu_y = f32::from(menu.position.y).min(vh - MARGIN - menu_h).max(MARGIN);
+        let tag_count = self.library.as_ref().map_or(0, |library| library.tags.len()).max(1);
+        let flyout_h = (12. + (tag_count + 1) as f32 * ITEM_H + SEPARATOR_H).min(FLYOUT_MAX_H);
+        let flyout_left = menu_x + MENU_W + GAP + FLYOUT_W > vw - MARGIN;
+        let flyout_top = (menu_y + tags_top - 6.).min(vh - MARGIN - flyout_h).max(MARGIN) - menu_y;
+        let flyout_x = if flyout_left { menu_x - GAP - FLYOUT_W } else { menu_x + MENU_W + GAP };
+        let in_flyout = move |at: Point<Pixels>| {
+            let (x, y) = (f32::from(at.x), f32::from(at.y));
+            tags_open
+                && x >= flyout_x - GAP
+                && x <= flyout_x + FLYOUT_W
+                && y >= menu_y + flyout_top
+                && y <= menu_y + flyout_top + flyout_h
+        };
         let rows = entries.into_iter().enumerate().map(|(ix, entry)| match entry {
-            None => div().my(px(4.)).h(px(1.)).bg(c(STONE_800)).into_any_element(),
+            None => div().my(px(4.)).h(px(1.)).bg(a(WHITE, 0.08)).into_any_element(),
             Some((icon_name, label, color, action)) => {
                 let name = item.name.clone();
                 let is_tags = matches!(action, Action::Tags);
@@ -137,12 +163,12 @@ impl CapcoveApp {
                     .items_center()
                     .gap(px(10.))
                     .px(px(14.))
-                    .when(is_tags && tags_open, |s| s.bg(c(STONE_800)))
+                    .when(is_tags && tags_open, |s| s.bg(a(WHITE, 0.08)))
                     .text_size(px(13.))
                     .text_color(c(color))
                     .when(color == ACCENT_300, |s| s.font_weight(FontWeight::MEDIUM))
                     .cursor_pointer()
-                    .hover(|s| s.bg(c(STONE_800)))
+                    .hover(|s| s.bg(a(WHITE, 0.08)))
                     .child(icon(icon_name, 14., if icon_name == "youtube" { RED_500 } else { color }))
                     .child(div().flex_1().min_w(px(0.)).truncate().child(t(label)))
                     .when(is_tags, |s| {
@@ -172,29 +198,40 @@ impl CapcoveApp {
             deferred(
                 anchored()
                     .position(menu.position)
-                    .snap_to_window_with_margin(px(8.))
+                    .snap_to_window_with_margin(px(MARGIN))
                     .child(
-                        div()
-                            .id("card-menu-wrap")
-                            .flex()
-                            .items_start()
-                            .gap(px(4.))
-                            .child(
                         div()
                             .id("card-menu")
                             .occlude()
-                            .w(px(224.))
+                            .relative()
+                            .w(px(MENU_W))
                             .rounded(px(12.))
                             .border_1()
-                            .border_color(c(STONE_800))
-                            .bg(c(STONE_900))
+                            .border_color(a(WHITE, 0.14))
+                            .bg(super::glass::sheet())
+                            .shadow_xl()
                             .py(px(6.))
-                            .children(rows),
-                            )
-                            .when(tags_open, |s| s.child(self.tags_flyout(item, tags_top, cx)))
-                            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                                this.card_menu = None;
-                                cx.notify();
+                            .children(rows)
+                            .when(tags_open, |s| {
+                                s.child(
+                                    div()
+                                        .absolute()
+                                        .top(px(flyout_top))
+                                        .map(|s| {
+                                            if flyout_left {
+                                                s.right(px(MENU_W + GAP))
+                                            } else {
+                                                s.left(px(MENU_W + GAP))
+                                            }
+                                        })
+                                        .child(self.tags_flyout(item, cx)),
+                                )
+                            })
+                            .on_mouse_down_out(cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                                if !in_flyout(event.position) {
+                                    this.card_menu = None;
+                                    cx.notify();
+                                }
                             })),
                     ),
             )
@@ -231,20 +268,20 @@ impl CapcoveApp {
         }
     }
 
-    fn tags_flyout(&self, item: &VideoItem, top: f32, cx: &mut Context<Self>) -> AnyElement {
+    fn tags_flyout(&self, item: &VideoItem, cx: &mut Context<Self>) -> AnyElement {
         let tags = self.library.as_ref().map(|library| library.tags.clone()).unwrap_or_default();
         let empty = tags.is_empty();
         div()
             .id("card-tags")
             .occlude()
-            .mt(px(top - 6.))
-            .w(px(200.))
-            .max_h(px(260.))
+            .w(px(FLYOUT_W))
+            .max_h(px(FLYOUT_MAX_H))
             .overflow_y_scroll()
             .rounded(px(12.))
             .border_1()
-            .border_color(c(STONE_800))
-            .bg(c(STONE_900))
+            .border_color(a(WHITE, 0.14))
+            .bg(super::glass::sheet())
+            .shadow_xl()
             .py(px(6.))
             .children(tags.into_iter().map(|tag| {
                 let assigned = item.tags.contains(&tag.id);
@@ -259,7 +296,7 @@ impl CapcoveApp {
                     .text_size(px(13.))
                     .text_color(c(STONE_200))
                     .cursor_pointer()
-                    .hover(|s| s.bg(c(STONE_800)))
+                    .hover(|s| s.bg(a(WHITE, 0.08)))
                     .child(div().size(px(10.)).flex_none().rounded_full().bg(c(tag.color.unwrap_or(STONE_500))))
                     .child(div().flex_1().min_w(px(0.)).truncate().child(tag.name))
                     .when(assigned, |s| s.child(icon("check", 13., ACCENT_400)))
@@ -271,7 +308,7 @@ impl CapcoveApp {
             .when(empty, |s| {
                 s.child(div().px(px(14.)).py(px(8.)).text_size(px(12.)).text_color(c(STONE_500)).child(t("No tags yet")))
             })
-            .child(div().my(px(4.)).h(px(1.)).bg(c(STONE_800)))
+            .child(div().my(px(4.)).h(px(1.)).bg(a(WHITE, 0.08)))
             .child(
                 div()
                     .id("card-tags-manage")
@@ -283,7 +320,7 @@ impl CapcoveApp {
                     .text_size(px(13.))
                     .text_color(c(STONE_400))
                     .cursor_pointer()
-                    .hover(|s| s.bg(c(STONE_800)).text_color(c(STONE_200)))
+                    .hover(|s| s.bg(a(WHITE, 0.08)).text_color(c(STONE_200)))
                     .child(icon("pencil", 13., STONE_500))
                     .child(t("Manage Tags"))
                     .on_click(cx.listener(|this, _, window, cx| {
@@ -491,7 +528,7 @@ impl CapcoveApp {
                             .p(px(4.))
                             .rounded(px(4.))
                             .cursor_pointer()
-                            .hover(|s| s.bg(c(STONE_800)))
+                            .hover(|s| s.bg(a(WHITE, 0.08)))
                             .child(
                                 icon("x", 16., STONE_500)
                                     .group_hover("details-close", |s| s.text_color(c(STONE_200))),
