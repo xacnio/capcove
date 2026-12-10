@@ -11,13 +11,13 @@ mod win {
 
     // Pinned to the ffmpeg build the release workflow downloads; update both together.
     #[cfg(target_arch = "x86_64")]
-    const FFMPEG_SHA256: &str = "b6e37c0e4bf1c18bd019e8926c5809ecf734249bd48c227efacf019bd6528b92";
+    const FFMPEG_SHA256: &str = "b4072916713151c485cd4cb7cdb51687f0ad58c8d20638988019ee0597c20ade";
     #[cfg(target_arch = "x86_64")]
-    const FFPROBE_SHA256: &str = "fa86ff8d675b24b31979d65da1f569a9f0418e69db184ec6688f3c6d7f9ffa14";
+    const FFPROBE_SHA256: &str = "5744232691dde37c2429d90ad56edf221791b401166b5085586ec7948bd24a01";
     #[cfg(target_arch = "aarch64")]
-    const FFMPEG_SHA256: &str = "dcb8e91a5dc0ed2cd29e8a4bf33fc5cf074996094818b0acc1bb2616b52381f9";
+    const FFMPEG_SHA256: &str = "19e67e71ad1e89a1380aba7c26078e33128844902cd991d77a3042a24540e60f";
     #[cfg(target_arch = "aarch64")]
-    const FFPROBE_SHA256: &str = "0fdb93d7771e8db63ddc0469cf4e151e53a0ffb9f2dfe1e50a9654da6fa5d680";
+    const FFPROBE_SHA256: &str = "30a19b01def556acf571ed52137b868ded952b2731254d1a69f67261b387a24e";
 
     fn sha256_hex(bytes: &[u8]) -> String {
         let digest = Sha256::digest(bytes);
