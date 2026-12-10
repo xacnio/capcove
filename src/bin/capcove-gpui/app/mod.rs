@@ -9,6 +9,7 @@ mod session;
 mod shell;
 mod wheel;
 mod tray_menu;
+mod tray_popup;
 mod drive_sync;
 mod folder_edit;
 mod folders;

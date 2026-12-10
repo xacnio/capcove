@@ -1,8 +1,8 @@
 //! The main window. It is opened on demand and closed to the tray, so a
 //! hidden app keeps no window, swap chain or image caches around.
 
-use std::cell::RefCell;
-use std::time::Duration;
+use std::cell::{Cell, RefCell};
+use std::time::{Duration, Instant};
 
 use gpui::{
     point, prelude::*, px, size, App, Bounds, Context, Entity, TitlebarOptions, Window, WindowBounds,
@@ -14,10 +14,14 @@ use super::CapcoveApp;
 thread_local! {
     static APP: RefCell<Option<Entity<CapcoveApp>>> = const { RefCell::new(None) };
     static MAIN: RefCell<Option<WindowHandle<Shell>>> = const { RefCell::new(None) };
+    /// Whether the window is in front, and when it last stopped being.
+    static ACTIVE: Cell<bool> = const { Cell::new(false) };
+    static LEFT: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
 pub struct Shell {
     app: Entity<CapcoveApp>,
+    _activation: gpui::Subscription,
 }
 
 impl Render for Shell {
@@ -54,6 +58,21 @@ pub fn show(cx: &mut App) {
     cx.defer(open);
 }
 
+/// Closes the window to the tray when it was in front (a tray click takes the
+/// focus first), else shows it.
+pub fn toggle(cx: &mut App) {
+    cx.defer(|cx| {
+        let front = ACTIVE.get() || LEFT.get().is_some_and(|at| at.elapsed() < Duration::from_millis(900));
+        if let Some(handle) = MAIN.with(|main| *main.borrow()).filter(|_| front) {
+            if handle.update(cx, |_, window, _| window.remove_window()).is_ok() {
+                closed(cx);
+                return;
+            }
+        }
+        open(cx);
+    });
+}
+
 fn open(cx: &mut App) {
     if let Some(handle) = MAIN.with(|main| *main.borrow()) {
         if handle.update(cx, |_, window, cx| super::desktop::reveal(window, cx)).is_ok() {
@@ -80,7 +99,15 @@ fn open(cx: &mut App) {
             closed(cx);
             true
         });
-        cx.new(|_| Shell { app: app.clone() })
+        cx.new(|cx| {
+            let activation = cx.observe_window_activation(window, |_, window, _| {
+                let active = window.is_window_active();
+                if ACTIVE.replace(active) && !active {
+                    LEFT.set(Some(Instant::now()));
+                }
+            });
+            Shell { app: app.clone(), _activation: activation }
+        })
     });
     match opened {
         Ok(handle) => {
@@ -96,6 +123,8 @@ fn open(cx: &mut App) {
 
 fn closed(cx: &mut App) {
     MAIN.with(|main| *main.borrow_mut() = None);
+    ACTIVE.set(false);
+    LEFT.set(None);
     cx.defer(|cx| {
         if let Some(app) = APP.with(|slot| slot.borrow().clone()) {
             app.update(cx, |app, _| app.window_closed());

@@ -130,6 +130,16 @@ fn close(window: &mut Window) {
     window.remove_window();
 }
 
+/// Status dot color and text: recording time, replay buffer, or ready.
+pub(super) fn status(buffering: bool) -> (u32, SharedString) {
+    let recording = crate::engine::handle().and_then(|engine| rows(engine).1);
+    match recording {
+        Some(label) => (RED_500, label.into()),
+        None if buffering => (EMERALD_400, t("Replay Buffer").into()),
+        None => (STONE_500, t("Ready").into()),
+    }
+}
+
 /// The engine's tray entries, plus the recording line split off as a status.
 fn rows(engine: &capcove_engine::AppHandle) -> (Vec<Row>, Option<String>) {
     let config = crate::engine::store::<capcove_engine::config::ConfigStore>().map(|store| store.get());
@@ -198,7 +208,7 @@ fn place(at: (i32, i32), width: f32, height: f32) -> (i32, i32, f32) {
 }
 
 /// Exact physical position, rounded corners, and the foreground.
-fn settle(window: &mut Window, x: i32, y: i32, cx: &mut App) {
+pub(super) fn settle(window: &mut Window, x: i32, y: i32, cx: &mut App) {
     window.defer(cx, move |window, _| {
         use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
         use windows::Win32::UI::WindowsAndMessaging::{

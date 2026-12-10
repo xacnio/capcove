@@ -68,5 +68,9 @@
  "Plays and seeks videos on the GPU. Turn it off if videos show glitches or green frames.": "Videoları ekran kartıyla oynatır ve sarar. Videolarda bozulma veya yeşil kare görürsen kapat.",
  "Links": "Bağlantılar",
  "Open source credits": "Açık kaynak bileşenler",
- "Ready": "Hazır"
+ "Ready": "Hazır",
+ "Queued": "Sırada",
+ "Drive not connected": "Drive bağlı değil",
+ "Transfers": "Aktarımlar",
+ "No active transfers": "Aktif aktarım yok"
 }

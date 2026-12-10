@@ -18,7 +18,6 @@ const ICON_PNG: &[u8] = include_bytes!("../../../../assets/app/32x32.png");
 
 #[derive(Clone, Debug)]
 pub enum Command {
-    Show,
     Menu(String),
     Hotkey(String),
     Play(String),
@@ -26,6 +25,9 @@ pub enum Command {
     Pick(bool),
     /// Tray icon right click at this physical screen point.
     TrayMenu(i32, i32),
+    /// Tray icon left click; physical icon rect.
+    TrayPopup(i32, i32, i32, i32),
+    ToggleGallery,
 }
 
 thread_local! {
@@ -45,7 +47,7 @@ pub fn send(command: Command) {
 pub struct Desktop {
     hotkeys: Option<Hotkeys>,
     recording: bool,
-    buffering: bool,
+    pub(super) buffering: bool,
 }
 
 /// Sets up the tray and shortcuts when this process runs the engine.
@@ -110,7 +112,6 @@ impl CapcoveApp {
     fn run_desktop(&mut self, command: Command, cx: &mut Context<Self>) {
         let Some(engine) = crate::engine::handle() else { return };
         match command {
-            Command::Show => super::shell::show(cx),
             Command::Hotkey(id) => self.run_shortcut(&id, cx),
             Command::Play(name) => {
                 self.view = View::Gallery;
@@ -118,6 +119,13 @@ impl CapcoveApp {
                 super::shell::show(cx);
             }
             Command::Pick(windows) => self.pick(windows, windows, cx),
+            Command::ToggleGallery => {
+                super::tray_popup::dismiss(cx);
+                super::shell::toggle(cx);
+            }
+            Command::TrayPopup(x, y, w, h) => {
+                super::tray_popup::toggle((x, y, w, h), cx.entity().downgrade(), self.logo.clone(), cx);
+            }
             Command::TrayMenu(x, y) => {
                 let buffering = self.desktop.as_ref().is_some_and(|desktop| desktop.buffering);
                 super::tray_menu::toggle((x, y), buffering, self.logo.clone(), cx);
@@ -257,16 +265,19 @@ fn make_tray(clicks: Sender<Command>) -> Result<TrayIcon, String> {
         if matches!(event, TrayIconEvent::Enter { .. }) {
             gpui::warm_gpu();
         }
-        let show = matches!(
-            event,
-            TrayIconEvent::DoubleClick { button: MouseButton::Left, .. }
-                | TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. }
-        );
-        if show {
-            let _ = clicks.send(Command::Show);
-        }
-        if let TrayIconEvent::Click { button: MouseButton::Right, button_state: MouseButtonState::Up, position, .. } = event {
-            let _ = clicks.send(Command::TrayMenu(position.x as i32, position.y as i32));
+        let command = match event {
+            TrayIconEvent::DoubleClick { button: MouseButton::Left, .. } => Some(Command::ToggleGallery),
+            TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, rect, .. } => {
+                let (x, y) = (rect.position.x as i32, rect.position.y as i32);
+                Some(Command::TrayPopup(x, y, rect.size.width as i32, rect.size.height as i32))
+            }
+            TrayIconEvent::Click { button: MouseButton::Right, button_state: MouseButtonState::Up, position, .. } => {
+                Some(Command::TrayMenu(position.x as i32, position.y as i32))
+            }
+            _ => None,
+        };
+        if let Some(command) = command {
+            let _ = clicks.send(command);
         }
     }));
     TrayIconBuilder::new()
