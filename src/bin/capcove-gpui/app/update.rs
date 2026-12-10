@@ -54,16 +54,16 @@ fn check_button(cx: &mut Context<CapcoveApp>) -> AnyElement {
         .w_full()
         .flex()
         .justify_center()
-        .rounded(px(8.))
+        .rounded(px(10.))
         .border_1()
-        .border_color(c(STONE_700))
-        .bg(a(STONE_800, 0.6))
+        .border_color(a(WHITE, 0.12))
+        .bg(a(WHITE, 0.06))
         .px(px(12.))
-        .py(px(8.))
-        .text_size(px(12.))
-        .text_color(c(STONE_300))
+        .py(px(9.))
+        .text_size(px(13.))
+        .text_color(c(STONE_200))
         .cursor_pointer()
-        .hover(|s| s.bg(a(STONE_700, 0.6)).text_color(c(STONE_100)))
+        .hover(|s| s.bg(a(WHITE, 0.12)).text_color(c(STONE_100)))
         .child(t("Check for updates"))
         .on_click(cx.listener(|this, _, _, cx| this.check_for_update(false, cx)))
         .into_any_element()
@@ -212,7 +212,7 @@ impl CapcoveApp {
                     .into_any_element()
             }
         };
-        div().px(px(16.)).py(px(12.)).border_b_1().border_color(c(STONE_800)).child(body).into_any_element()
+        body
     }
 
     pub(super) fn update_modal_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

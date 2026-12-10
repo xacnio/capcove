@@ -65,5 +65,7 @@
  "Failed": "Başarısız",
  "Playback": "Oynatma",
  "Hardware video decoding": "Donanımla video çözme",
- "Plays and seeks videos on the GPU. Turn it off if videos show glitches or green frames.": "Videoları ekran kartıyla oynatır ve sarar. Videolarda bozulma veya yeşil kare görürsen kapat."
+ "Plays and seeks videos on the GPU. Turn it off if videos show glitches or green frames.": "Videoları ekran kartıyla oynatır ve sarar. Videolarda bozulma veya yeşil kare görürsen kapat.",
+ "Links": "Bağlantılar",
+ "Open source credits": "Açık kaynak bileşenler"
 }

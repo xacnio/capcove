@@ -727,107 +727,176 @@ impl CapcoveApp {
         let link = |id: &'static str, icon_name: Option<&'static str>, label: &'static str, url: &'static str| {
             outline_button(id, icon_name, label).on_click(move |_, _, cx| cx.open_url(url))
         };
-        let info_row = |label: &'static str, value: AnyElement, last: bool| {
+        let fact = |label: &'static str, value: AnyElement| {
             div()
                 .flex()
                 .items_center()
                 .justify_between()
-                .px(px(16.))
-                .py(px(10.))
-                .when(!last, |s| s.border_b_1().border_color(a(WHITE, 0.07)))
-                .child(div().text_size(px(12.)).text_color(c(STONE_500)).child(t(label)))
+                .gap(px(12.))
+                .py(px(12.))
+                .child(div().text_size(px(13.)).text_color(c(STONE_400)).child(t(label)))
                 .child(value)
+                .into_any_element()
         };
-        let value = |text: &'static str| {
-            div().text_size(px(12.)).text_color(c(STONE_300)).child(text).into_any_element()
-        };
-        let panel = || {
-            div()
-                .w_full()
-                .rounded(px(12.))
-                .border_1()
-                .border_color(super::glass::edge())
-                .bg(super::glass::card())
-                .overflow_hidden()
-        };
+        let value = |text: &'static str| div().text_size(px(13.)).text_color(c(STONE_200)).child(text).into_any_element();
 
-        let updates = panel()
+        let support = div()
+            .id("support")
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .rounded_full()
+            .border_1()
+            .border_color(a(AMBER_500, 0.4))
+            .bg(a(AMBER_500, 0.12))
+            .px(px(14.))
+            .py(px(8.))
+            .text_size(px(13.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(c(AMBER_400))
+            .cursor_pointer()
+            .hover(|s| s.bg(a(AMBER_500, 0.2)))
+            .child("☕")
+            .child(t("Support the developer"))
+            .on_click(|_, _, cx| cx.open_url("https://buymeacoffee.com/xacnio"));
+
+        let hero = div()
+            .flex()
+            .items_center()
+            .gap(px(18.))
+            .rounded(px(20.))
+            .border_1()
+            .border_color(super::glass::edge())
+            .bg(super::glass::gradient(a(ACCENT_400, 0.14), a(WHITE, 0.03)))
+            .shadow_md()
+            .px(px(22.))
+            .py(px(20.))
+            .child(img(self.logo.clone()).size(px(64.)).flex_none())
             .child(
                 div()
+                    .flex_1()
+                    .min_w(px(0.))
                     .flex()
-                    .items_center()
-                    .justify_between()
-                    .px(px(16.))
-                    .py(px(10.))
-                    .border_b_1()
-                    .border_color(a(WHITE, 0.07))
+                    .flex_col()
+                    .gap(px(4.))
                     .child(
                         div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
                             .child(
                                 div()
-                                    .text_size(px(12.))
-                                    .text_color(c(STONE_300))
-                                    .child(t("Check for updates automatically")),
+                                    .text_size(px(24.))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(c(STONE_100))
+                                    .child("Capcove"),
                             )
                             .child(
                                 div()
-                                    .text_size(px(11.))
-                                    .text_color(c(STONE_600))
-                                    .child(t("Looks for a new version on startup")),
+                                    .rounded_full()
+                                    .bg(a(ACCENT_400, 0.16))
+                                    .border_1()
+                                    .border_color(a(ACCENT_400, 0.35))
+                                    .px(px(8.))
+                                    .py(px(2.))
+                                    .text_size(px(12.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(c(ACCENT_300))
+                                    .child(concat!("v", env!("CARGO_PKG_VERSION"))),
                             ),
                     )
-                    .child(self.toggle(&["auto_update"], true, cx)),
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(c(STONE_400))
+                            .child(t("Screenshot capture, editing and cloud backup tool.")),
+                    ),
             )
-            .child(self.update_section(cx))
-            .child(
+            .child(support)
+            .into_any_element();
+
+        let updates = card(
+            Some("Updates"),
+            vec![
+                row(
+                    "Check for updates automatically",
+                    Some("Looks for a new version on startup"),
+                    vec![self.toggle(&["auto_update"], true, cx)],
+                ),
+                div().py(px(12.)).child(self.update_section(cx)).into_any_element(),
                 div()
-                    .id("release-history")
-                    .px(px(16.))
                     .py(px(10.))
-                    .flex()
-                    .justify_center()
-                    .text_size(px(12.))
-                    .text_color(c(STONE_400))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(a(WHITE, 0.07)).text_color(c(STONE_200)))
-                    .child(if self.release_history_loading { t("Loading history…") } else { t("Release history") })
-                    .on_click(cx.listener(|this, _, _, cx| this.open_release_history(cx))),
-            );
+                    .child(
+                        div()
+                            .id("release-history")
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .gap(px(6.))
+                            .rounded(px(10.))
+                            .py(px(8.))
+                            .text_size(px(13.))
+                            .text_color(c(STONE_300))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(a(WHITE, 0.07)).text_color(c(STONE_100)))
+                            .child(if self.release_history_loading { t("Loading history…") } else { t("Release history") })
+                            .on_click(cx.listener(|this, _, _, cx| this.open_release_history(cx))),
+                    )
+                    .into_any_element(),
+            ],
+        );
 
         let license = div()
             .id("license")
-            .text_size(px(12.))
-            .text_color(c(STONE_300))
-            .underline()
+            .text_size(px(13.))
+            .text_color(c(ACCENT_300))
             .cursor_pointer()
-            .hover(|s| s.text_color(c(STONE_100)))
+            .hover(|s| s.underline())
             .child("MIT")
             .on_click(cx.listener(|this, _, window, cx| this.open_legal_doc(LegalDoc::License, window, cx)))
             .into_any_element();
-        let facts = panel()
-            .child(info_row(t("Developer"), value("Alperen Çetin (xacnio)"), false))
-            .child(info_row(t("Platform"), value("Windows (GPUI)"), false))
-            .child(info_row(t("License"), license, true));
+        let facts = card(
+            Some("About"),
+            vec![
+                fact("Developer", value("Alperen Çetin (xacnio)")),
+                fact("Platform", value("Windows")),
+                fact("License", license),
+            ],
+        );
 
-        let credits = div()
-            .w_full()
-            .child(
-                div()
-                    .mb(px(8.))
-                    .px(px(2.))
-                    .text_size(px(12.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(c(STONE_400))
-                    .child("OPEN SOURCE CREDITS"),
-            )
-            .child(
-                div()
-                    .mb(px(12.))
-                    .text_size(px(12.))
-                    .text_color(c(STONE_600))
-                    .child(t("Capcove is built on top of these open source projects.")),
-            )
-            .child(panel().children(CREDITS.iter().enumerate().map(|(ix, &(name, license, url))| {
+        let links = card(
+            Some("Links"),
+            vec![div()
+                .py(px(14.))
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(8.))
+                        .child(link("github", Some("github"), "GitHub", "https://github.com/xacnio"))
+                        .child(link("repo", Some("repo"), t("Repository"), REPO))
+                        .child(link("issues", Some("issue"), t("Issues"), "https://github.com/xacnio/capcove/issues")),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(8.))
+                        .child(outline_button("terms", None, t("Terms of Service")).on_click(cx.listener(
+                            |this, _, window, cx| this.open_legal_doc(LegalDoc::Terms, window, cx),
+                        )))
+                        .child(outline_button("privacy", None, t("Privacy Policy")).on_click(cx.listener(
+                            |this, _, window, cx| this.open_legal_doc(LegalDoc::Privacy, window, cx),
+                        ))),
+                )
+                .into_any_element()],
+        );
+
+        let credit_rows = CREDITS
+            .iter()
+            .enumerate()
+            .map(|(ix, &(name, license, url))| {
                 let id = SharedString::from(format!("credit-{ix}"));
                 div()
                     .id(id.clone())
@@ -835,126 +904,75 @@ impl CapcoveApp {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .px(px(16.))
-                    .py(px(8.))
+                    .gap(px(12.))
+                    .rounded(px(10.))
+                    .px(px(12.))
+                    .py(px(9.))
                     .cursor_pointer()
-                    .when(ix > 0, |s| s.border_t_1().border_color(a(WHITE, 0.07)))
                     .hover(|s| s.bg(a(WHITE, 0.07)))
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .truncate()
+                            .text_size(px(13.))
                             .text_color(c(STONE_300))
                             .group_hover(id.clone(), |s| s.text_color(c(STONE_100)))
                             .child(name),
                     )
                     .child(
                         div()
-                            .text_size(px(10.))
+                            .flex_none()
+                            .rounded_full()
+                            .bg(a(WHITE, 0.06))
+                            .px(px(8.))
+                            .py(px(2.))
+                            .text_size(px(11.))
                             .font_family("Consolas")
-                            .text_color(c(STONE_600))
-                            .group_hover(id, |s| s.text_color(c(STONE_500)))
+                            .text_color(c(STONE_400))
                             .child(license),
                     )
                     .on_click(cx.listener(move |_, _, _, cx| cx.open_url(url)))
-            })));
+                    .into_any_element()
+            })
+            .collect::<Vec<_>>();
+        let mut columns = [Vec::new(), Vec::new()];
+        for (ix, row) in credit_rows.into_iter().enumerate() {
+            columns[ix % 2].push(row);
+        }
+        let [left, right] = columns;
+        let credits = card(
+            Some("Open source credits"),
+            vec![div()
+                .py(px(12.))
+                .child(
+                    div()
+                        .mb(px(8.))
+                        .px(px(2.))
+                        .text_size(px(12.5))
+                        .text_color(c(STONE_400))
+                        .child(t("Capcove is built on top of these open source projects.")),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(8.))
+                        .child(div().flex_1().min_w(px(0.)).flex().flex_col().gap(px(2.)).children(left))
+                        .child(div().flex_1().min_w(px(0.)).flex().flex_col().gap(px(2.)).children(right)),
+                )
+                .into_any_element()],
+        );
 
-        vec![div()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(px(20.))
-            .pt(px(8.))
-            .pb(px(24.))
-            .child(img(self.logo.clone()).size(px(80.)))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(4.))
-                    .child(
-                        div()
-                            .text_size(px(20.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(c(STONE_100))
-                            .child("Capcove"),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(14.))
-                            .text_color(c(STONE_500))
-                            .child(format!("{} {}", t("Version"), env!("CARGO_PKG_VERSION"))),
-                    ),
-            )
-            .child(
-                div()
-                    .max_w(px(320.))
-                    .text_center()
-                    .text_size(px(14.))
-                    .line_height(px(22.))
-                    .text_color(c(STONE_400))
-                    .child(t("Screenshot capture, editing and cloud backup tool.")),
-            )
-            .child(updates)
-            .child(facts)
-            .child(
-                div()
-                    .w_full()
-                    .flex()
-                    .gap(px(8.))
-                    .child(outline_button("terms", None, t("Terms of Service")).on_click(cx.listener(|this, _, window, cx| {
-                        this.open_legal_doc(LegalDoc::Terms, window, cx)
-                    })))
-                    .child(outline_button("privacy", None, t("Privacy Policy")).on_click(cx.listener(|this, _, window, cx| {
-                        this.open_legal_doc(LegalDoc::Privacy, window, cx)
-                    }))),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(8.))
-                            .child(link("github", Some("github"), "GitHub", "https://github.com/xacnio"))
-                            .child(
-                                div()
-                                    .id("support")
-                                    .flex_1()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .gap(px(8.))
-                                    .rounded(px(8.))
-                                    .border_1()
-                                    .border_color(a(AMBER_500, 0.4))
-                                    .bg(a(AMBER_500, 0.1))
-                                    .px(px(12.))
-                                    .py(px(8.))
-                                    .text_size(px(12.))
-                                    .text_color(c(AMBER_400))
-                                    .cursor_pointer()
-                                    .hover(|s| s.bg(a(AMBER_500, 0.18)))
-                                    .child("☕")
-                                    .child(t("Support the developer"))
-                                    .on_click(cx.listener(|_, _, _, cx| {
-                                        cx.open_url("https://buymeacoffee.com/xacnio")
-                                    })),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(8.))
-                            .child(link("repo", Some("repo"), t("Repository"), REPO))
-                            .child(link("issues", Some("issue"), t("Issues"), "https://github.com/xacnio/capcove/issues")),
-                    ),
-            )
-            .child(credits)
-            .into_any_element()]
+        vec![
+            hero,
+            div()
+                .flex()
+                .items_start()
+                .gap(px(20.))
+                .child(div().flex_1().min_w(px(0.)).child(updates))
+                .child(div().flex_1().min_w(px(0.)).child(facts))
+                .into_any_element(),
+            links.into_any_element(),
+            div().pb(px(24.)).child(credits).into_any_element(),
+        ]
     }
 }
 
