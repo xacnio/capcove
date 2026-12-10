@@ -8,6 +8,7 @@ mod recorder;
 mod session;
 mod shell;
 mod wheel;
+mod tray_menu;
 mod drive_sync;
 mod folder_edit;
 mod folders;

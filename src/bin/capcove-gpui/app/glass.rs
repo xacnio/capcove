@@ -33,19 +33,21 @@ pub(super) fn transparency_enabled() -> bool {
     status.is_ok() && value != 0
 }
 
-/// Puts the system acrylic behind the window. Windows 11 only; elsewhere the backdrop stays solid.
+/// Puts the system acrylic behind the main window. Windows 11 only; elsewhere the backdrop stays solid.
 pub(super) fn frost(window: &Window) {
+    FROSTED.store(acrylic(window), Ordering::Relaxed);
+}
+
+/// Puts the system acrylic behind a window; false where unsupported or turned off.
+pub(super) fn acrylic(window: &Window) -> bool {
     use windows::Win32::Graphics::Dwm::{
         DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE,
     };
     use windows::Win32::UI::Controls::MARGINS;
-    let Some(hwnd) = super::desktop::hwnd(window).filter(|_| transparency_enabled()) else {
-        FROSTED.store(false, Ordering::Relaxed);
-        return;
-    };
+    let Some(hwnd) = super::desktop::hwnd(window).filter(|_| transparency_enabled()) else { return false };
     let backdrop = DWMSBT_TRANSIENTWINDOW;
     let everywhere = MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 };
-    let frosted = unsafe {
+    unsafe {
         DwmExtendFrameIntoClientArea(hwnd, &everywhere).is_ok()
             && DwmSetWindowAttribute(
                 hwnd,
@@ -54,8 +56,7 @@ pub(super) fn frost(window: &Window) {
                 std::mem::size_of_val(&backdrop) as u32,
             )
             .is_ok()
-    };
-    FROSTED.store(frosted, Ordering::Relaxed);
+    }
 }
 
 pub(super) fn gradient(top: Hsla, bottom: Hsla) -> Background {

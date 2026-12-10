@@ -211,7 +211,7 @@ pub(super) fn cover(window: &mut Window, info: &MonitorInfo, cx: &mut App) {
     });
 }
 
-fn take_foreground(hwnd: windows::Win32::Foundation::HWND) {
+pub(super) fn take_foreground(hwnd: windows::Win32::Foundation::HWND) {
     use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
     use windows::Win32::UI::WindowsAndMessaging::{
         BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, SetForegroundWindow,

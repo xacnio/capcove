@@ -6,11 +6,10 @@ use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use capcove_engine::shortcuts::{self, MenuEntry, Request};
+use capcove_engine::shortcuts::{self, Request};
 use global_hotkey::hotkey::HotKey;
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use gpui::{Context, Window};
-use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 use super::{CapcoveApp, View};
@@ -25,6 +24,8 @@ pub enum Command {
     Play(String),
     /// Window picker when true, area picker otherwise.
     Pick(bool),
+    /// Tray icon right click at this physical screen point.
+    TrayMenu(i32, i32),
 }
 
 thread_local! {
@@ -59,7 +60,7 @@ pub fn init(cx: &mut Context<CapcoveApp>) -> Option<Desktop> {
             None
         }
     };
-    match make_tray(sender, engine) {
+    match make_tray(sender) {
         Ok(tray) => TRAY.with(|slot| *slot.borrow_mut() = Some(tray)),
         Err(e) => log::warn!("tray icon unavailable: {e}"),
     }
@@ -83,7 +84,6 @@ impl Desktop {
         if let Some(hotkeys) = &mut self.hotkeys {
             hotkeys.reload(engine);
         }
-        refresh_menu(engine);
     }
 
     pub fn set_recording(&mut self, on: bool) {
@@ -118,6 +118,10 @@ impl CapcoveApp {
                 super::shell::show(cx);
             }
             Command::Pick(windows) => self.pick(windows, windows, cx),
+            Command::TrayMenu(x, y) => {
+                let buffering = self.desktop.as_ref().is_some_and(|desktop| desktop.buffering);
+                super::tray_menu::toggle((x, y), buffering, self.logo.clone(), cx);
+            }
             Command::Menu(id) => match id.as_str() {
                 "gallery" => {
                     self.view = View::Gallery;
@@ -190,12 +194,8 @@ impl CapcoveApp {
         let (Some(engine), Some(desktop)) = (crate::engine::handle(), self.desktop.as_mut()) else { return };
         let on = || event.payload() == "true";
         match event.name.as_str() {
-            "tray-refresh" => refresh_menu(engine),
             "settings-changed" => desktop.reload(engine),
-            "tray-recording" => {
-                desktop.set_recording(on());
-                refresh_menu(engine);
-            }
+            "tray-recording" => desktop.set_recording(on()),
             "tray-buffering" => desktop.set_buffering(on()),
             _ => {}
         }
@@ -251,33 +251,8 @@ fn draw_dot(img: &mut image::RgbaImage, w: u32, h: u32, right: bool, color: [u8;
     }
 }
 
-fn build_menu(engine: &capcove_engine::AppHandle) -> Menu {
-    let menu = Menu::new();
-    for entry in shortcuts::tray_menu(engine) {
-        let _ = match entry {
-            MenuEntry::Item { id, label, accelerator, enabled } => {
-                let accel = accelerator.parse().ok();
-                menu.append(&MenuItem::with_id(id, label, enabled, accel))
-            }
-            MenuEntry::Check { id, label, checked } => menu.append(&CheckMenuItem::with_id(id, label, true, checked, None)),
-            MenuEntry::Separator => menu.append(&PredefinedMenuItem::separator()),
-        };
-    }
-    menu
-}
-
-fn refresh_menu(engine: &capcove_engine::AppHandle) {
-    let menu = build_menu(engine);
-    TRAY.with(|tray| {
-        if let Some(tray) = tray.borrow().as_ref() {
-            tray.set_menu(Some(Box::new(menu)));
-        }
-    });
-}
-
-fn make_tray(sender: Sender<Command>, engine: &capcove_engine::AppHandle) -> Result<TrayIcon, String> {
+fn make_tray(clicks: Sender<Command>) -> Result<TrayIcon, String> {
     let icon = base_image().and_then(to_icon).ok_or("icon")?;
-    let clicks = sender.clone();
     TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
         if matches!(event, TrayIconEvent::Enter { .. }) {
             gpui::warm_gpu();
@@ -290,16 +265,14 @@ fn make_tray(sender: Sender<Command>, engine: &capcove_engine::AppHandle) -> Res
         if show {
             let _ = clicks.send(Command::Show);
         }
-    }));
-    MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
-        let _ = sender.send(Command::Menu(event.id().as_ref().to_owned()));
+        if let TrayIconEvent::Click { button: MouseButton::Right, button_state: MouseButtonState::Up, position, .. } = event {
+            let _ = clicks.send(Command::TrayMenu(position.x as i32, position.y as i32));
+        }
     }));
     TrayIconBuilder::new()
         .with_id("main")
         .with_tooltip("Capcove")
         .with_icon(icon)
-        .with_menu(Box::new(build_menu(engine)))
-        .with_menu_on_left_click(false)
         .build()
         .map_err(|e| e.to_string())
 }
