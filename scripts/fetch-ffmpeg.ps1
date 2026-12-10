@@ -1,9 +1,9 @@
 <#
 .SYNOPSIS
-    Downloads the pinned ffmpeg/ffprobe build into src-tauri/binaries/ — the
+    Downloads the pinned ffmpeg/ffprobe build into packaging/binaries/ — the
     same one release.yml/build-artifacts.yml fetch in CI. Not committed to
     git (~137MB each, over GitHub's 100MB per-file push limit), so this is a
-    one-time step before `npm run tauri dev`/`build` will work.
+    one-time step before recording or packaging works.
 
 .PARAMETER Arch
     "x64" or "arm64". Default: x64.
@@ -20,11 +20,11 @@ param(
 $ErrorActionPreference = "Stop"
 
 $RepoRoot = Split-Path -Parent $PSScriptRoot
-$BinariesDir = Join-Path $RepoRoot "src-tauri\binaries"
+$BinariesDir = Join-Path $RepoRoot "packaging\binaries"
 
 # Pinned BtbN/FFmpeg-Builds release — a dated tag, not the rolling `latest`
 # one (which gets its assets overwritten in place). Bump alongside
-# src-tauri/src/integrity.rs's hash pins and release.yml/build-artifacts.yml's
+# capcove-engine/src/integrity.rs's hash pins and build.yml's
 # download step when upgrading.
 $Tag = "autobuild-2026-07-12-13-16"
 $Build = "N-125551-ga09be9b91e"

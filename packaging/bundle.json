@@ -1,0 +1,42 @@
+{
+    "$schema": "https://schema.tauri.app/config/2",
+    "productName": "Capcove",
+    "mainBinaryName": "capcove",
+    "identifier": "dev.xacnio.capcove",
+    "bundle": {
+        "active": true,
+        "createUpdaterArtifacts": true,
+        "targets": ["nsis", "msi"],
+        "homepage": "https://github.com/xacnio/capcove",
+        "licenseFile": "LICENSE",
+        "externalBin": [
+            "packaging/binaries/ffmpeg",
+            "packaging/binaries/ffprobe"
+        ],
+        "resources": {
+            "resources/game_covers.pack": "resources/game_covers.pack",
+            "resources/game_icons.pack": "resources/game_icons.pack"
+        },
+        "icon": [
+            "assets/app/32x32.png",
+            "assets/app/128x128.png",
+            "assets/app/128x128@2x.png",
+            "assets/app/icon.icns",
+            "assets/app/icon.ico"
+        ],
+        "windows": {
+            "nsis": {
+                "headerImage": "packaging/installer/header.bmp",
+                "sidebarImage": "packaging/installer/sidebar.bmp",
+                "installerIcon": "assets/app/icon.ico",
+                "languages": ["English", "Turkish"],
+                "displayLanguageSelector": true
+            }
+        }
+    },
+    "plugins": {
+        "updater": {
+            "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IERGOUUxMEZBN0ExMEVCRTAKUldUZzZ4QjYraENlMy92cXRPTVQ0MUV5ZE5NK1ZudGFzdWJ0R0QvelNjRlhFOVVTZFlXUTBUc20K"
+        }
+    }
+}

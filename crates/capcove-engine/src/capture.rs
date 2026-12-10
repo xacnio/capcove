@@ -1,0 +1,496 @@
+use anyhow::{anyhow, Context, Result};
+use image::RgbaImage;
+use xcap::Monitor;
+
+/// Monitor image for the picker backdrop only, so plain `xcap` is fine everywhere.
+fn monitor_capture_image(monitor: &Monitor) -> Result<RgbaImage> {
+    monitor.capture_image().context("failed to capture monitor image")
+}
+
+/// Full image of a monitor plus position and scale.
+#[allow(dead_code)]
+pub struct MonitorShot {
+    pub image: RgbaImage,
+    pub scale: f32,
+    /// Position in screen coordinates (physical pixels).
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+pub fn capture_monitor_at(px: i32, py: i32) -> Result<MonitorShot> {
+    let monitor = monitor_at(px, py)?;
+    let image = monitor_capture_image(&monitor)?;
+    let scale = monitor.scale_factor().unwrap_or(1.0);
+    let x = monitor.x().unwrap_or(0);
+    let y = monitor.y().unwrap_or(0);
+    let width = monitor.width().unwrap_or_else(|_| image.width());
+    let height = monitor.height().unwrap_or_else(|_| image.height());
+    Ok(MonitorShot {
+        image,
+        scale,
+        x,
+        y,
+        width,
+        height,
+    })
+}
+
+pub fn list_monitors() -> Vec<crate::MonitorInfo> {
+    let mut monitors: Vec<crate::MonitorInfo> = Monitor::all().unwrap_or_default().into_iter().map(|m| crate::MonitorInfo {
+        x: m.x().unwrap_or(0),
+        y: m.y().unwrap_or(0),
+        w: m.width().unwrap_or(1920),
+        h: m.height().unwrap_or(1080),
+        scale: m.scale_factor().unwrap_or(1.0),
+    }).collect();
+    // Left-to-right, top-to-bottom, so monitor 1 is the leftmost.
+    monitors.sort_by_key(|m| (m.x, m.y));
+    monitors
+}
+
+pub fn monitor_at(px: i32, py: i32) -> Result<Monitor> {
+    if let Ok(m) = Monitor::from_point(px, py) {
+        return Ok(m);
+    }
+    Monitor::all()
+        .context("failed to list monitors")?
+        .into_iter()
+        .next()
+        .ok_or_else(|| anyhow!("no monitor found"))
+}
+
+/// A visible top-level window (physical pixel coordinates).
+#[derive(Clone)]
+pub struct WinInfo {
+    pub id: u32,
+    pub title: String,
+    pub app: String,
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+}
+
+/// Executable name (without extension) for a process id.
+#[cfg(windows)]
+pub fn exe_for_pid(pid: u32) -> Option<String> {
+    let path = exe_path_for_pid(pid)?;
+    std::path::Path::new(&path)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_string())
+}
+
+/// Full image path of a process; game detection matches path-qualified catalog entries against it.
+#[cfg(windows)]
+pub fn exe_path_for_pid(pid: u32) -> Option<String> {
+    use windows::core::PWSTR;
+    use windows::Win32::Foundation::{CloseHandle, FALSE};
+    use windows::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    if pid == 0 {
+        return None;
+    }
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid).ok()?;
+        let mut buf = [0u16; 512];
+        let mut size = buf.len() as u32;
+        let res = QueryFullProcessImageNameW(handle, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut size);
+        let _ = CloseHandle(handle);
+        res.ok()?;
+        Some(String::from_utf16_lossy(&buf[..size as usize]))
+    }
+}
+
+/// Full image path of a window's owning process.
+#[cfg(windows)]
+pub fn window_exe_path(hwnd_u32: u32) -> Option<String> {
+    exe_path_for_pid(pid_for_hwnd(hwnd_u32)?)
+}
+
+/// Owning process id of a window.
+#[cfg(windows)]
+pub fn pid_for_hwnd(hwnd_u32: u32) -> Option<u32> {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+    unsafe {
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(HWND(hwnd_u32 as usize as *mut _), Some(&mut pid));
+        (pid != 0).then_some(pid)
+    }
+}
+
+/// The process behind `hwnd_u32`: its owner, or for a UWP window hosted by `ApplicationFrameHost.exe`,
+/// the app process behind the inner `CoreWindow` child.
+#[cfg(windows)]
+pub fn app_pid_for_hwnd(hwnd_u32: u32) -> Option<u32> {
+    let direct_pid = pid_for_hwnd(hwnd_u32)?;
+    if exe_for_pid(direct_pid).as_deref() != Some("ApplicationFrameHost") {
+        return Some(direct_pid);
+    }
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::FindWindowExW;
+    unsafe {
+        let hwnd = HWND(hwnd_u32 as usize as *mut _);
+        let core_window = FindWindowExW(hwnd, None, windows::core::w!("Windows.UI.Core.CoreWindow"), None).ok()?;
+        pid_for_hwnd(core_window.0 as usize as u32).or(Some(direct_pid))
+    }
+}
+
+#[cfg(not(windows))]
+pub fn app_pid_for_hwnd(hwnd_u32: u32) -> Option<u32> {
+    pid_for_hwnd(hwnd_u32)
+}
+
+/// Alias of `app_pid_for_hwnd` for audio capture.
+pub fn audio_pid_for_hwnd(hwnd_u32: u32) -> Option<u32> {
+    app_pid_for_hwnd(hwnd_u32)
+}
+
+/// Executable name (without extension) of a window.
+#[cfg(windows)]
+fn window_exe(hwnd: windows::Win32::Foundation::HWND) -> Option<String> {
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+    unsafe {
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        exe_for_pid(pid)
+    }
+}
+
+#[cfg(windows)]
+fn window_title(hwnd: windows::Win32::Foundation::HWND) -> Option<String> {
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowTextLengthW, GetWindowTextW};
+    unsafe {
+        let len = GetWindowTextLengthW(hwnd);
+        if len <= 0 {
+            return None;
+        }
+        let mut buf = vec![0u16; len as usize + 1];
+        let n = GetWindowTextW(hwnd, &mut buf);
+        let t = String::from_utf16_lossy(&buf[..n as usize]);
+        if t.trim().is_empty() {
+            None
+        } else {
+            Some(t)
+        }
+    }
+}
+
+/// (title, exe-derived app name) for a raw HWND.
+#[cfg(windows)]
+pub fn window_info(hwnd_u32: u32) -> (Option<String>, Option<String>) {
+    let hwnd = windows::Win32::Foundation::HWND(hwnd_u32 as usize as *mut _);
+    (window_title(hwnd), window_exe(hwnd))
+}
+
+/// Whether the window is minimized. The writer loops use it to pick between repeating the last frame
+/// (WGC only delivers frames on change) and the minimized card.
+#[cfg(windows)]
+pub fn is_window_minimized(hwnd_u32: u32) -> bool {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::IsIconic;
+    unsafe { IsIconic(HWND(hwnd_u32 as usize as *mut _)).as_bool() }
+}
+
+/// Whether the window is in the foreground; drives the alt-tab privacy card.
+#[cfg(windows)]
+pub fn is_window_foreground(hwnd_u32: u32) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    unsafe { GetForegroundWindow().0 as usize as u32 == hwnd_u32 }
+}
+
+/// Whether the foreground window belongs to this app, so its own overlays don't count as alt-tabbing.
+#[cfg(windows)]
+pub fn is_foreground_own_process() -> bool {
+    use windows::Win32::System::Threading::GetCurrentProcessId;
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.is_invalid() {
+            return false;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        pid == GetCurrentProcessId()
+    }
+}
+
+/// Visual bounds (x, y, width, height) in physical pixels, from DWM extended frame bounds
+/// to exclude the invisible shadow margin `GetWindowRect` includes.
+#[cfg(windows)]
+pub fn window_frame_rect(hwnd: u32) -> Option<(i32, i32, u32, u32)> {
+    use windows::Win32::Foundation::{HWND, RECT};
+    use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
+    let hwnd = HWND(hwnd as usize as *mut _);
+    let mut rect = RECT::default();
+    unsafe {
+        DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_EXTENDED_FRAME_BOUNDS,
+            &mut rect as *mut _ as *mut _,
+            std::mem::size_of::<RECT>() as u32,
+        )
+        .ok()?;
+    }
+    Some((rect.left, rect.top, (rect.right - rect.left) as u32, (rect.bottom - rect.top) as u32))
+}
+
+/// Snapshot of a window's on-screen content for the window picker. `xcap::Window::id()` is the raw HWND.
+/// `PrintWindow` can return solid black for occluded GPU-accelerated windows, so a near-black result
+/// is treated as a failure.
+pub fn capture_window_thumbnail(hwnd_u32: u32) -> Option<RgbaImage> {
+    let windows = xcap::Window::all().ok()?;
+    let win = windows.into_iter().find(|w| w.id().ok() == Some(hwnd_u32))?;
+    let img = win.capture_image().ok()?;
+    if is_blank_capture(&img) {
+        return None;
+    }
+    Some(img)
+}
+
+/// Whether `img` is near-solid black, from a sampled subset of pixels.
+pub(crate) fn is_blank_capture(img: &RgbaImage) -> bool {
+    let (w, h) = img.dimensions();
+    if w == 0 || h == 0 {
+        return true;
+    }
+    let total = (w as u64) * (h as u64);
+    let step = (total / 2000).max(1) as usize;
+    for (i, p) in img.pixels().enumerate() {
+        if i % step != 0 {
+            continue;
+        }
+        let [r, g, b, _] = p.0;
+        if r.max(g).max(b) >= 6 {
+            return false; // real content
+        }
+    }
+    true
+}
+
+/// Visible top-level windows in z-order, topmost first.
+pub fn list_windows() -> Vec<WinInfo> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::{BOOL, HWND, LPARAM, RECT, TRUE};
+        use windows::Win32::System::Threading::GetCurrentProcessId;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            EnumWindows, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible, GWL_EXSTYLE,
+        };
+
+        extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+            unsafe {
+                let out = &mut *(lparam.0 as *mut Vec<WinInfo>);
+                if !IsWindowVisible(hwnd).as_bool() {
+                    return TRUE;
+                }
+                // Minimized windows keep WS_VISIBLE and stay pickable, but their rect is a meaningless
+                // off-screen placeholder, so they skip the size filter below.
+                let minimized = IsIconic(hwnd).as_bool();
+                // Skip this app's own windows.
+                let mut owner_pid = 0u32;
+                GetWindowThreadProcessId(hwnd, Some(&mut owner_pid));
+                if owner_pid == GetCurrentProcessId() {
+                    return TRUE;
+                }
+                let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+                // Skip floating toolbars and non-activatable system UI.
+                use windows::Win32::UI::WindowsAndMessaging::{WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW};
+                if ex & WS_EX_TOOLWINDOW.0 != 0 || ex & WS_EX_NOACTIVATE.0 != 0 {
+                    return TRUE;
+                }
+                // Keep windows with an empty title; app-mode browser windows blank it while loading.
+                // The UI falls back to the app name.
+                let title = window_title(hwnd).unwrap_or_default();
+                let mut rect = RECT::default();
+                if GetWindowRect(hwnd, &mut rect).is_err() {
+                    return TRUE;
+                }
+                use windows::Win32::Graphics::Dwm::{
+                    DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
+                };
+                // Skip cloaked windows (other virtual desktops, shell-hidden windows).
+                let mut cloaked: u32 = 0;
+                let _ = DwmGetWindowAttribute(
+                    hwnd,
+                    DWMWA_CLOAKED,
+                    &mut cloaked as *mut _ as *mut _,
+                    std::mem::size_of::<u32>() as u32,
+                );
+                if cloaked != 0 {
+                    return TRUE;
+                }
+                // DWM frame bounds exclude the invisible shadow margin.
+                let mut frame = rect;
+                let _ = DwmGetWindowAttribute(
+                    hwnd,
+                    DWMWA_EXTENDED_FRAME_BOUNDS,
+                    &mut frame as *mut _ as *mut _,
+                    std::mem::size_of::<RECT>() as u32,
+                );
+                let (w, h) = (frame.right - frame.left, frame.bottom - frame.top);
+                if !minimized && (w < 48 || h < 48) {
+                    return TRUE;
+                }
+                out.push(WinInfo {
+                    id: hwnd.0 as u32,
+                    title,
+                    app: window_exe(hwnd).unwrap_or_default(),
+                    x: frame.left,
+                    y: frame.top,
+                    w,
+                    h,
+                });
+                TRUE
+            }
+        }
+
+        let mut out: Vec<WinInfo> = Vec::new();
+        unsafe {
+            let _ = EnumWindows(Some(cb), LPARAM(&mut out as *mut _ as isize));
+        }
+        return out;
+    }
+    #[cfg(not(windows))]
+    {
+        return list_windows_xcap();
+    }
+    #[allow(unreachable_code)]
+    Vec::new()
+}
+
+/// Window enumeration via `xcap::Window`. Empty on native Wayland, where callers should fall back
+/// to monitor capture.
+#[cfg(not(windows))]
+fn list_windows_xcap() -> Vec<WinInfo> {
+    /// System and desktop windows that never appear in the picker.
+    fn is_system_window(title: &str, app: &str) -> bool {
+        // Desktop icon layers.
+        let title_lc = title.to_lowercase();
+        let app_lc   = app.to_lowercase();
+        if title_lc.starts_with("desktop icons") {
+            return true;
+        }
+        // Taskbars, panels, docks.
+        if app_lc.contains("panel")
+            || app_lc.contains("plank")
+            || app_lc.contains("xfce4-panel")
+            || app_lc.contains("lxpanel")
+            || app_lc.contains("tint2")
+            || app_lc.contains("polybar")
+            || app_lc.contains("waybar")
+        {
+            return true;
+        }
+        // macOS system chrome that isn't a real window.
+        if app_lc == "dock"
+            || app_lc == "window server"
+            || app_lc == "control center"
+            || app_lc == "control centre"
+            || app_lc == "notification center"
+            || app_lc == "notification centre"
+            || app_lc == "spotlight"
+            || app_lc == "loginwindow"
+        {
+            return true;
+        }
+        false
+    }
+
+    let Ok(windows) = xcap::Window::all() else { return Vec::new() };
+    windows
+        .into_iter()
+        .filter_map(|w| {
+            if w.is_minimized().unwrap_or(false) {
+                return None;
+            }
+            let id = w.id().ok()?;
+            let mut x = w.x().ok()?;
+            let mut y = w.y().ok()?;
+            let mut width  = w.width().ok()? as i32;
+            let mut height = w.height().ok()? as i32;
+            if width < 48 || height < 48 {
+                return None;
+            }
+            if let Some((left, right, top, bottom)) = gtk_frame_extents(id) {
+                x += left;
+                y += top;
+                width -= left + right;
+                height -= top + bottom;
+            }
+            let app_name = w.app_name().unwrap_or_default();
+            // Many macOS apps have no window name; fall back to the app name.
+            let title = w.title().ok().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| app_name.clone());
+            if title.is_empty() && app_name.is_empty() {
+                return None;
+            }
+            if is_system_window(&title, &app_name) {
+                return None;
+            }
+            Some(WinInfo {
+                id,
+                title,
+                app: app_name,
+                x,
+                y,
+                w: width,
+                h: height,
+            })
+        })
+        .collect()
+}
+
+#[cfg(windows)]
+fn cursor_position_fallback() -> (i32, i32) {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    let mut p = POINT::default();
+    unsafe {
+        let _ = GetCursorPos(&mut p);
+    }
+    (p.x, p.y)
+}
+
+#[cfg(not(windows))]
+fn cursor_position_fallback() -> (i32, i32) {
+    use mouse_position::mouse_position::Mouse;
+    match Mouse::get_mouse_position() {
+        Mouse::Position { x, y } => (x, y),
+        Mouse::Error => (0, 0),
+    }
+}
+
+pub fn cursor_position() -> (i32, i32) {
+    cursor_position_fallback()
+}
+
+#[cfg(not(windows))]
+fn gtk_frame_extents(window_id: u32) -> Option<(i32, i32, i32, i32)> {
+    let output = std::process::Command::new("xprop")
+        .args(&["-id", &window_id.to_string(), "_GTK_FRAME_EXTENTS"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let parts: Vec<&str> = stdout.split('=').collect();
+    if parts.len() < 2 {
+        return None;
+    }
+    let values_str = parts[1].trim();
+    let values: Vec<i32> = values_str
+        .split(',')
+        .map(|s| s.trim().parse::<i32>().unwrap_or(0))
+        .collect();
+    if values.len() == 4 {
+        Some((values[0], values[1], values[2], values[3]))
+    } else {
+        None
+    }
+}

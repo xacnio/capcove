@@ -39,8 +39,8 @@ param(
 $ErrorActionPreference = "Stop"
 
 $RepoRoot = Split-Path -Parent $PSScriptRoot
-$OutDir = Join-Path $RepoRoot "src-tauri\target\msix-out"
-$ZipPath = Join-Path $RepoRoot "src-tauri\target\msix-out\store-submission.zip"
+$OutDir = Join-Path $RepoRoot "target\msix-out"
+$ZipPath = Join-Path $RepoRoot "target\msix-out\store-submission.zip"
 if (-not $ReleaseNotesFile) { $ReleaseNotesFile = Join-Path $PSScriptRoot "release-notes.json" }
 
 function Get-RequiredEnv([string]$Name) {
@@ -77,8 +77,8 @@ if (-not $SkipBuild) {
     }
 }
 
-$TauriConf = Get-Content (Join-Path $RepoRoot "src-tauri\tauri.conf.json") -Raw | ConvertFrom-Json
-$MsixVersion = "$($TauriConf.version).0"
+$Version = (Select-String -Path (Join-Path $RepoRoot "Cargo.toml") -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+$MsixVersion = "$Version.0"
 
 $PackageFiles = Get-ChildItem $OutDir -Filter "*_${MsixVersion}_*.msix" | Sort-Object Name
 if ($PackageFiles.Count -eq 0) { throw "No v$MsixVersion .msix files found in $OutDir. Build first or drop -SkipBuild." }

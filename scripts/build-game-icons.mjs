@@ -1,4 +1,4 @@
-// Builds src-tauri/resources/game_icons.pack: downloads each catalog game's icon,
+// Builds resources/game_icons.pack: downloads each catalog game's icon,
 // converts to 64px WebP, and packs into one ~13MB file read lazily from disk (bundled
 // as a resource, not include_bytes!-embedded — see games_db.rs's ArtPack).
 // Format: [u32 LE index length][index JSON][blob bytes].
@@ -12,12 +12,12 @@ import { promisify } from "node:util";
 const execFileP = promisify(execFile);
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, "$1")), "..");
-const CATALOG = path.join(ROOT, "src-tauri", "resources", "games_catalog.json");
-const OUT = path.join(ROOT, "src-tauri", "resources", "game_icons.pack");
+const CATALOG = path.join(ROOT, "crates", "capcove-engine", "resources", "games_catalog.json");
+const OUT = path.join(ROOT, "resources", "game_icons.pack");
 // Not committed to git (see .gitignore — ~137MB, over GitHub's push limit),
 // so a fresh clone won't have this until you download it yourself; this
 // script only runs locally, on demand, never in CI.
-const FFMPEG = path.join(ROOT, "src-tauri", "binaries", "ffmpeg-x86_64-pc-windows-msvc.exe");
+const FFMPEG = path.join(ROOT, "packaging", "binaries", "ffmpeg-x86_64-pc-windows-msvc.exe");
 if (!fs.existsSync(FFMPEG)) {
   console.error(`ffmpeg not found at ${FFMPEG}`);
   console.error("This binary isn't committed to git (see .gitignore) — download the pinned build");
