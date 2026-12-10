@@ -25,7 +25,7 @@ use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetDpiForWindow, GetSystemMetri
 use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetSystemMetrics, IsIconic, IsWindow, IsZoomed,
-    LoadIconW, RegisterClassW, SetWindowPos, ShowWindow, CS_HREDRAW, CS_VREDRAW, HTCAPTION, HTCLIENT, HTCLOSE,
+    DispatchMessageW, LoadCursorW, LoadIconW, PeekMessageW, RegisterClassW, TranslateMessage, IDC_ARROW, MSG, PM_REMOVE, SetWindowPos, ShowWindow, CS_HREDRAW, CS_VREDRAW, HTCAPTION, HTCLIENT, HTCLOSE,
     HTMAXBUTTON, HTMINBUTTON, HTTOP, MINMAXINFO, NCCALCSIZE_PARAMS, SM_CXPADDEDBORDER, SM_CXSCREEN, SM_CXSIZEFRAME,
     SM_CYSCREEN, SWP_FRAMECHANGED, SWP_NOZORDER, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOWNORMAL, WM_CLOSE,
     WM_DESTROY, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN,
@@ -296,6 +296,7 @@ unsafe fn run() {
         style: CS_HREDRAW | CS_VREDRAW,
         // Resource 1 is the app icon embedded by build.rs.
         hIcon: LoadIconW(module, PCWSTR(std::ptr::without_provenance(1))).unwrap_or_default(),
+        hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
         ..Default::default()
     };
     if RegisterClassW(&wc) == 0 {
@@ -329,6 +330,12 @@ unsafe fn run() {
     let _ = SetWindowPos(hwnd, None, (sw - w) / 2, (sh - h) / 2, w, h, SWP_FRAMECHANGED | SWP_NOZORDER);
     let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
     let _ = windows::Win32::Graphics::Gdi::UpdateWindow(hwnd);
+    // Reading the queue ends the "app starting" cursor Windows shows after a launch.
+    let mut msg = MSG::default();
+    while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+        let _ = TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
 
     let raw = hwnd.0 as isize;
     let _ = std::thread::Builder::new().name("Splash".into()).spawn(move || animate(HWND(raw as *mut _), scale));
