@@ -65,6 +65,11 @@ pub fn start(paths: host::Paths) -> AppHandle {
     let config_dir = app.path().app_config_dir().expect("config dir");
     let store = Arc::new(config::ConfigStore::load(config_dir.clone()));
     app.manage(store.clone());
+    // The Store shortcut cannot carry a "run as administrator" flag, so ask here.
+    #[cfg(not(debug_assertions))]
+    if win_util::is_packaged() && store.get().run_as_admin && !win_util::is_elevated() {
+        win_util::restart_as_admin();
+    }
     #[cfg(debug_assertions)]
     let drive = Arc::new(if app.paths().isolated {
         drive::DriveClient::new_isolated(config_dir.clone())
