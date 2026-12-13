@@ -1020,23 +1020,9 @@ fn flag_image(flag: &Arc<Image>) -> AnyElement {
 }
 
 fn restart_elevated(cx: &mut Context<CapcoveApp>) {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-    let Ok(exe) = std::env::current_exe() else { return };
-    let script = format!(
-        "Start-Process -FilePath '{}' -Verb RunAs",
-        exe.display().to_string().replace('\'', "''")
-    );
     cx.spawn(async move |_, cx| {
         let started = cx
-            .background_spawn(async move {
-                std::process::Command::new("powershell")
-                    .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-                    .creation_flags(CREATE_NO_WINDOW)
-                    .status()
-                    .is_ok_and(|status| status.success())
-            })
+            .background_spawn(async { capcove_engine::win_util::start_elevated() })
             .await;
         if started {
             cx.update(|cx| cx.quit()).ok();

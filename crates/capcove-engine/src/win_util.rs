@@ -287,23 +287,24 @@ pub fn is_elevated() -> bool {
     false
 }
 
-/// Relaunches the current exe with UAC elevation ("runas"), then exits.
+/// Starts an elevated copy of the app ("runas"). True once the new process is
+/// running; false when the prompt was refused or nothing could be started.
 #[cfg(windows)]
-pub fn restart_as_admin() {
+pub fn start_elevated() -> bool {
     use windows::Win32::UI::Shell::ShellExecuteW;
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
     // A packaged exe cannot be elevated by path; its app entry can.
     let target = if is_packaged() {
         match package_family_name() {
             Some(family) => format!("shell:AppsFolder\\{family}!CAPCOVE"),
-            None => return,
+            None => return false,
         }
     } else {
         std::env::current_exe().unwrap_or_default().to_string_lossy().into_owned()
     };
     let exe_wide: Vec<u16> = target.encode_utf16().chain([0u16]).collect();
     let verb: Vec<u16> = "runas".encode_utf16().chain([0u16]).collect();
-    unsafe {
+    let started = unsafe {
         ShellExecuteW(
             None,
             windows::core::PCWSTR(verb.as_ptr()),
@@ -311,13 +312,24 @@ pub fn restart_as_admin() {
             windows::core::PCWSTR(std::ptr::null()),
             windows::core::PCWSTR(std::ptr::null()),
             SW_SHOWNORMAL,
-        );
-    }
-    std::process::exit(0);
+        )
+    };
+    // Values above 32 mean the new process was started.
+    started.0 as usize > 32
 }
 
 #[cfg(not(windows))]
-pub fn restart_as_admin() {}
+pub fn start_elevated() -> bool {
+    false
+}
+
+/// Relaunches with UAC elevation, then exits; stays when the prompt is refused.
+pub fn restart_as_admin() {
+    if start_elevated() {
+        std::process::exit(0);
+    }
+}
+
 
 /// Creates a logon task that launches the app with highest privileges.
 /// The caller must already be elevated.
