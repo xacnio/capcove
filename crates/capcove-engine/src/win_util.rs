@@ -292,8 +292,16 @@ pub fn is_elevated() -> bool {
 pub fn restart_as_admin() {
     use windows::Win32::UI::Shell::ShellExecuteW;
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-    let exe = std::env::current_exe().unwrap_or_default();
-    let exe_wide: Vec<u16> = exe.to_string_lossy().encode_utf16().chain([0u16]).collect();
+    // A packaged exe cannot be elevated by path; its app entry can.
+    let target = if is_packaged() {
+        match package_family_name() {
+            Some(family) => format!("shell:AppsFolder\\{family}!CAPCOVE"),
+            None => return,
+        }
+    } else {
+        std::env::current_exe().unwrap_or_default().to_string_lossy().into_owned()
+    };
+    let exe_wide: Vec<u16> = target.encode_utf16().chain([0u16]).collect();
     let verb: Vec<u16> = "runas".encode_utf16().chain([0u16]).collect();
     unsafe {
         ShellExecuteW(
@@ -317,8 +325,18 @@ pub fn restart_as_admin() {}
 pub fn create_admin_autostart() -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let exe_str = exe.to_string_lossy();
+    // Same flag as the Run value, so a logon start stays in the tray.
+    let command = if is_packaged() {
+        // The exe inside the package cannot be started by path; the app entry can,
+        // and RunAs from this elevated task keeps it elevated.
+        let family = package_family_name().ok_or("no package family name")?;
+        format!(
+            "powershell -NoProfile -WindowStyle Hidden -Command Start-Process 'shell:AppsFolder\\{family}!CAPCOVE' -ArgumentList '--autostart' -Verb RunAs"
+        )
+    } else {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        format!("\"{}\" --autostart", exe.to_string_lossy())
+    };
     let status = std::process::Command::new("schtasks")
         .args([
             "/create",
@@ -326,8 +344,7 @@ pub fn create_admin_autostart() -> Result<(), String> {
             "/tn",
             "Capcove",
             "/tr",
-            // Same flag as the Run value, so a logon start stays in the tray.
-            &format!("\"{}\" --autostart", exe_str),
+            &command,
             "/sc",
             "onlogon",
             "/rl",
