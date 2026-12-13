@@ -3,3 +3,7 @@ linker = "rust-lld"
 
 [build]
 rustc-wrapper = "sccache"
+
+# The C runtime lives inside the exe: no VCRUNTIME140.dll needed on the user's machine.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]
