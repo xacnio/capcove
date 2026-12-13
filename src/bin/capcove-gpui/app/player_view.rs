@@ -61,6 +61,7 @@ pub struct PlayerView {
     saving: Option<Arc<Mutex<f32>>>,
     save_error: Option<SharedString>,
     save_menu_open: bool,
+    audio_menu_open: bool,
     _open: Task<()>,
     _save: Task<()>,
     _ticker: Task<()>,
@@ -120,6 +121,7 @@ impl PlayerView {
             saving: None,
             save_error: None,
             save_menu_open: false,
+            audio_menu_open: false,
             _open: Task::ready(()),
             _save: Task::ready(()),
             _ticker: ticker,
@@ -147,6 +149,7 @@ impl PlayerView {
         self.trim_end = None;
         self.play_selection = false;
         self.save_error = None;
+        self.audio_menu_open = false;
         let path = self.item().path.clone();
         let volume = self.effective_volume();
         let hardware = crate::settings::Settings::load().bool(&["hardware_video_decoding"], true);
@@ -183,6 +186,10 @@ impl PlayerView {
 
     fn player(&self) -> Option<&Player> {
         self.player.as_ref().and_then(|p| p.as_ref().ok())
+    }
+
+    fn player_mut(&mut self) -> Option<&mut Player> {
+        self.player.as_mut().and_then(|p| p.as_mut().ok())
     }
 
     fn toggle_play(&mut self, cx: &mut Context<Self>) {
@@ -925,6 +932,7 @@ impl PlayerView {
                             .text_color(a(WHITE, 0.8))
                             .child(format!("{} / {}", format::clock(position), format::clock(duration))),
                     )
+                    .children(self.audio_track_button(cx))
                     .child(div().flex_1())
                     .child(bracket("trim-set-start", "[").on_click(cx.listener(|this, _, _, cx| {
                         let now = this.player().map_or(0., |p| p.position().as_secs_f32());
@@ -1002,6 +1010,99 @@ impl PlayerView {
                     ),
             )
             .into_any_element()
+    }
+
+    /// Picks which audio track plays; only shown for files with more than one.
+    fn audio_track_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let player = self.player()?;
+        let names: Vec<String> = player
+            .audio_tracks()
+            .enumerate()
+            .map(|(ix, name)| match name {
+                Some(name) => format!("{}. {name}", ix + 1),
+                None => t("Track {}").replace("{}", &(ix + 1).to_string()),
+            })
+            .collect();
+        if names.len() < 2 {
+            return None;
+        }
+        let current = player.audio_track();
+        let menu = self.audio_menu_open.then(|| {
+            deferred(
+                anchored().anchor(Corner::BottomLeft).snap_to_window_with_margin(px(8.)).child(
+                    div()
+                        .id("audio-track-menu")
+                        .occlude()
+                        .mb(px(6.))
+                        .min_w(px(176.))
+                        .rounded(px(12.))
+                        .border_1()
+                        .border_color(a(WHITE, 0.14))
+                        .bg(super::glass::sheet())
+                        .p(px(4.))
+                        .shadow_xl()
+                        .children(names.iter().enumerate().map(|(ix, name)| {
+                            div()
+                                .id(("audio-track", ix))
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .rounded(px(8.))
+                                .px(px(10.))
+                                .py(px(8.))
+                                .text_size(px(12.))
+                                .text_color(c(WHITE))
+                                .cursor_pointer()
+                                .hover(|s| s.bg(a(WHITE, 0.1)))
+                                .child(div().size(px(15.)).flex_none().when(ix == current, |s| {
+                                    s.child(icon("check", 15., AMBER_400))
+                                }))
+                                .child(name.clone())
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.audio_menu_open = false;
+                                    if let Some(player) = this.player_mut() {
+                                        player.set_audio_track(ix);
+                                    }
+                                    cx.notify();
+                                }))
+                        }))
+                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                            this.audio_menu_open = false;
+                            cx.notify();
+                        })),
+                ),
+            )
+            .with_priority(2)
+        });
+        Some(
+            div()
+                .relative()
+                .flex_none()
+                .ml(px(6.))
+                .child(
+                    div()
+                        .id("audio-track-button")
+                        .h(px(32.))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .px(px(10.))
+                        .rounded_full()
+                        .cursor_pointer()
+                        .text_size(px(12.))
+                        .text_color(a(WHITE, 0.8))
+                        .hover(|s| s.bg(a(WHITE, 0.1)))
+                        .child(icon("graphic-eq", 16., WHITE))
+                        .child(names[current].clone())
+                        .child(icon("chevron-down", 14., WHITE))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.audio_menu_open = !this.audio_menu_open;
+                            cx.notify();
+                        })),
+                )
+                .children(menu.map(|menu| div().absolute().top_0().left_0().child(menu)))
+                .into_any_element(),
+        )
     }
 
     fn save_button(&self, trimmed: bool, cx: &mut Context<Self>) -> AnyElement {
