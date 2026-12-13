@@ -1,4 +1,4 @@
-//! Video playback: a decoder thread for frames and one for the first audio track.
+//! Video playback: a decoder thread for frames and one for the selected audio track.
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -42,12 +42,18 @@ struct Shared {
     seek_fast: AtomicBool,
     /// f32 bits; already includes mute.
     volume: AtomicU32,
+    /// Bumped on a track switch; the old audio thread stops when it no longer matches.
+    audio_seq: AtomicU64,
     stop: AtomicBool,
 }
 
 pub struct Player {
     shared: Arc<Shared>,
     pub size: (u32, u32),
+    path: PathBuf,
+    /// Audio streams in container order.
+    tracks: Vec<AudioTrack>,
+    track: usize,
 }
 
 impl Player {
@@ -74,9 +80,10 @@ impl Player {
                 seek_target: Mutex::new(Duration::ZERO),
                 seek_fast: AtomicBool::new(false),
                 volume: AtomicU32::new(volume.to_bits()),
+                audio_seq: AtomicU64::new(0),
                 stop: AtomicBool::new(false),
             });
-            let found = ((info.width, info.height), main_audio(&info.audio_tracks), shared.clone());
+            let found = ((info.width, info.height), info.audio_tracks.clone(), shared.clone());
             if info_tx.send(Ok(found)).is_err() {
                 return;
             }
@@ -84,17 +91,37 @@ impl Player {
                 eprintln!("video playback stopped: {err:#}");
             }
         });
-        let (size, audio_track, shared) = info_rx.recv().context("Video decoder stopped")??;
-        if let Some(stream) = audio_track {
-            let audio_path: PathBuf = path.to_path_buf();
-            let audio_shared = shared.clone();
-            thread::spawn(move || {
-                if let Err(err) = audio_loop(&audio_path, stream, &audio_shared) {
-                    eprintln!("audio playback stopped: {err:#}");
-                }
-            });
+        let (size, tracks, shared) = info_rx.recv().context("Video decoder stopped")??;
+        let player = Self { shared, size, path: path.to_path_buf(), tracks, track: 0 };
+        player.start_audio();
+        Ok(player)
+    }
+
+    /// Track titles for a picker, in container order.
+    pub fn audio_tracks(&self) -> impl Iterator<Item = Option<&str>> {
+        self.tracks.iter().map(|track| track.name.as_deref())
+    }
+
+    pub fn audio_track(&self) -> usize {
+        self.track
+    }
+
+    pub fn set_audio_track(&mut self, track: usize) {
+        if track != self.track && track < self.tracks.len() {
+            self.track = track;
+            self.start_audio();
         }
-        Ok(Self { shared, size })
+    }
+
+    fn start_audio(&self) {
+        let Some(stream) = self.tracks.get(self.track).map(|track| track.stream_index) else { return };
+        let seq = self.shared.audio_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let (path, shared) = (self.path.clone(), self.shared.clone());
+        thread::spawn(move || {
+            if let Err(err) = audio_loop(&path, stream, seq, &shared) {
+                eprintln!("audio playback stopped: {err:#}");
+            }
+        });
     }
 
     pub fn duration(&self) -> Duration {
@@ -318,7 +345,7 @@ impl Drop for Device {
     }
 }
 
-fn audio_loop(path: &Path, stream: u32, shared: &Shared) -> anyhow::Result<()> {
+fn audio_loop(path: &Path, stream: u32, seq: u64, shared: &Shared) -> anyhow::Result<()> {
     let mut reader = AudioReader::open(path, stream)?;
     let Some(first) = reader.next_frame()? else { return Ok(()) };
     let (channels, rate) = (first.channels, first.sample_rate);
@@ -326,12 +353,19 @@ fn audio_loop(path: &Path, stream: u32, shared: &Shared) -> anyhow::Result<()> {
     let chunk = (rate / 25 * channels) as usize;
     let mut pending: VecDeque<f32> = first.samples.into();
     let mut skip_until: Option<Duration> = None;
-    let mut seen_seek = 0;
+    // A track switched in mid-playback starts where the video is.
+    let mut seen_seek = shared.seek_seq.load(Ordering::SeqCst);
+    let start = shared.clock.lock().unwrap().position().min(shared.duration);
+    if !start.is_zero() {
+        pending.clear();
+        reader.seek(start)?;
+        skip_until = Some(start);
+    }
     let mut ended = false;
     unsafe { waveOutPause(device.handle) };
     let mut device_paused = true;
 
-    while !shared.stop.load(Ordering::Relaxed) {
+    while !shared.stop.load(Ordering::Relaxed) && shared.audio_seq.load(Ordering::SeqCst) == seq {
         let seek = shared.seek_seq.load(Ordering::SeqCst);
         if seek != seen_seek {
             seen_seek = seek;
@@ -439,7 +473,7 @@ impl Drop for Preview {
 pub fn waveform(path: &Path, columns: usize) -> anyhow::Result<Vec<f32>> {
     let reader = VideoReader::open(path)?;
     let duration = reader.info().duration.unwrap_or_default().as_secs_f64();
-    let Some(stream) = main_audio(&reader.info().audio_tracks) else {
+    let Some(stream) = reader.info().audio_tracks.first().map(|track| track.stream_index) else {
         return Ok(Vec::new());
     };
     drop(reader);
@@ -462,8 +496,4 @@ pub fn waveform(path: &Path, columns: usize) -> anyhow::Result<Vec<f32>> {
         peaks.iter_mut().for_each(|peak| *peak = (*peak / max).sqrt());
     }
     Ok(peaks)
-}
-
-fn main_audio(tracks: &[AudioTrack]) -> Option<u32> {
-    tracks.iter().find(|track| track.default).or(tracks.first()).map(|track| track.stream_index)
 }

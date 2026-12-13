@@ -30,13 +30,13 @@ pub struct VideoInfo {
     pub audio_tracks: Vec<AudioTrack>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct AudioTrack {
     pub stream_index: u32,
     pub channels: Option<u32>,
     pub sample_rate: Option<u32>,
-    /// Selected by default in the container.
-    pub default: bool,
+    /// Track title from the container, if any.
+    pub name: Option<String>,
 }
 
 pub struct VideoFrame {
@@ -114,7 +114,7 @@ impl VideoReader {
                 .ok()
                 .and_then(|value| u64::try_from(&value).ok())
                 .map(duration_from_ticks);
-            let audio_tracks = audio_tracks(&source.reader)?;
+            let audio_tracks = audio_tracks(&source.reader, path)?;
             source
                 .select_format(VIDEO, &MFMediaType_Video, &MFVideoFormat_RGB32)
                 .context("Decoding video to RGB32")?;
@@ -317,7 +317,10 @@ fn gpu_manager() -> Result<IMFDXGIDeviceManager> {
     }
 }
 
-unsafe fn audio_tracks(source: &IMFSourceReader) -> Result<Vec<AudioTrack>> {
+/// Audio tracks in container order. Media Foundation lists the streams of an MP4 in reverse,
+/// so its order is checked against the file's own track list.
+unsafe fn audio_tracks(source: &IMFSourceReader, path: &Path) -> Result<Vec<AudioTrack>> {
+    let mut kinds = Vec::new();
     let mut tracks = Vec::new();
     for stream_index in 0.. {
         let format = match unsafe { source.GetNativeMediaType(stream_index, 0) } {
@@ -325,16 +328,113 @@ unsafe fn audio_tracks(source: &IMFSourceReader) -> Result<Vec<AudioTrack>> {
             Err(error) if error.code() == MF_E_INVALIDSTREAMNUMBER => break,
             Err(error) => return Err(error).context("Enumerating media streams"),
         };
-        if unsafe { format.GetGUID(&MF_MT_MAJOR_TYPE)? } == MFMediaType_Audio {
+        let kind = unsafe { format.GetGUID(&MF_MT_MAJOR_TYPE)? };
+        kinds.push(kind);
+        if kind == MFMediaType_Audio {
+            let name = unsafe { source.GetPresentationAttribute(stream_index, &MF_SD_STREAM_NAME) }
+                .ok()
+                .and_then(|value| windows::core::BSTR::try_from(&value).ok().map(|name| name.to_string()))
+                .filter(|name| !name.trim().is_empty());
             tracks.push(AudioTrack {
                 stream_index,
                 channels: unsafe { format.GetUINT32(&MF_MT_AUDIO_NUM_CHANNELS) }.ok(),
                 sample_rate: unsafe { format.GetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND) }.ok(),
-                default: unsafe { source.GetStreamSelection(stream_index) }.is_ok_and(|on| on.as_bool()),
+                name,
             });
         }
     }
+    if let Some(mp4) = mp4_tracks(path) {
+        let order: Vec<GUID> = mp4
+            .iter()
+            .map(|(handler, _)| match handler {
+                b"soun" => MFMediaType_Audio,
+                b"vide" => MFMediaType_Video,
+                _ => GUID::zeroed(),
+            })
+            .collect();
+        let reversed: Vec<GUID> = order.iter().rev().copied().collect();
+        if kinds != order && kinds == reversed {
+            tracks.reverse();
+        }
+        // Media Foundation only reads the older `name` box, not the `titl` newer muxers write.
+        let names = mp4.into_iter().filter(|(handler, _)| handler == b"soun").map(|(_, name)| name);
+        if kinds == order || kinds == reversed {
+            for (track, name) in tracks.iter_mut().zip(names) {
+                if name.is_some() {
+                    track.name = name;
+                }
+            }
+        }
+    }
     Ok(tracks)
+}
+
+/// Handler type (`vide`, `soun`, ...) and title of an MP4/MOV's tracks in file order.
+fn mp4_tracks(path: &Path) -> Option<Vec<([u8; 4], Option<String>)>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    let mut offset = 0;
+    let moov = loop {
+        if offset + 8 > len {
+            return None;
+        }
+        file.seek(SeekFrom::Start(offset)).ok()?;
+        let mut header = [0; 16];
+        file.read_exact(&mut header[..8]).ok()?;
+        let (mut size, mut header_len) = (u32::from_be_bytes(header[..4].try_into().ok()?) as u64, 8);
+        if size == 1 {
+            file.read_exact(&mut header[8..]).ok()?;
+            size = u64::from_be_bytes(header[8..].try_into().ok()?);
+            header_len = 16;
+        } else if size == 0 {
+            size = len - offset;
+        }
+        if size < header_len {
+            return None;
+        }
+        if &header[4..8] == b"moov" {
+            // The track list is small; anything bigger is not a sane header.
+            let body = usize::try_from(size - header_len).ok().filter(|&n| n <= 64 << 20)?;
+            let mut moov = vec![0; body];
+            file.read_exact(&mut moov).ok()?;
+            break moov;
+        }
+        offset += size;
+    };
+    let tracks: Vec<_> = boxes(&moov)
+        .filter(|(kind, _)| kind == b"trak")
+        .filter_map(|(_, trak)| {
+            let (_, mdia) = boxes(trak).find(|(kind, _)| kind == b"mdia")?;
+            let (_, hdlr) = boxes(mdia).find(|(kind, _)| kind == b"hdlr")?;
+            Some((hdlr.get(8..12)?.try_into().ok()?, track_title(trak)))
+        })
+        .collect();
+    (!tracks.is_empty()).then_some(tracks)
+}
+
+/// `udta/titl` (version, flags and a language code before the text) or `udta/name`.
+fn track_title(trak: &[u8]) -> Option<String> {
+    let (_, udta) = boxes(trak).find(|(kind, _)| kind == b"udta")?;
+    let text = boxes(udta).find_map(|(kind, body)| match &kind {
+        b"titl" => body.get(6..),
+        b"name" => Some(body),
+        _ => None,
+    })?;
+    let text = text.split(|&b| b == 0).next()?;
+    let title = String::from_utf8_lossy(text).trim().to_string();
+    (!title.is_empty()).then_some(title)
+}
+
+/// Child boxes of an in-memory MP4 box body.
+fn boxes(mut data: &[u8]) -> impl Iterator<Item = ([u8; 4], &[u8])> {
+    std::iter::from_fn(move || {
+        let size = u32::from_be_bytes(data.get(..4)?.try_into().ok()?) as usize;
+        let kind: [u8; 4] = data.get(4..8)?.try_into().ok()?;
+        let body = data.get(8..size.max(8))?;
+        data = &data[size.max(8)..];
+        Some((kind, body))
+    })
 }
 
 struct MediaRuntime(std::marker::PhantomData<Rc<()>>);
