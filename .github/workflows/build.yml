@@ -16,42 +16,34 @@ jobs:
       matrix:
         include:
           - target: x86_64-pc-windows-msvc
-            ffmpeg: win64
             name: win-x64
           - target: aarch64-pc-windows-msvc
-            ffmpeg: winarm64
             name: win-arm64
     steps:
       - uses: actions/checkout@v4
-      # ffmpeg/ffprobe are too big for the repo. Both the zip and the exes are
-      # hash-checked; bump these pins together with capcove-engine/src/integrity.rs.
+      # ffmpeg/ffprobe are too big for the repo. BtbN prunes old autobuilds, so the pinned exes are
+      # mirrored on this repo's ffmpeg-<build> release; bump the pins with capcove-engine/src/integrity.rs.
       - name: Download ffmpeg/ffprobe sidecars
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          TAG=autobuild-2026-12-09-12-43
-          BUILD=N-129746-g840e827cc0
+          TAG=ffmpeg-N-129746-g840e827cc0
           case "${{ matrix.target }}" in
             x86_64-pc-windows-msvc)
-              ZIP_SHA256=f1bfd24b6396e5a0ca00d2eb6740aee2d742a63dd10b7e96eb193be449bb2d78
               FFMPEG_SHA256=b4072916713151c485cd4cb7cdb51687f0ad58c8d20638988019ee0597c20ade
               FFPROBE_SHA256=5744232691dde37c2429d90ad56edf221791b401166b5085586ec7948bd24a01
               ;;
             aarch64-pc-windows-msvc)
-              ZIP_SHA256=dcda7d5ed1b8957c10e3f2bc88547a756c860272803b41893e697f5c8eb5e5a7
               FFMPEG_SHA256=19e67e71ad1e89a1380aba7c26078e33128844902cd991d77a3042a24540e60f
               FFPROBE_SHA256=30a19b01def556acf571ed52137b868ded952b2731254d1a69f67261b387a24e
               ;;
           esac
           BIN=packaging/binaries
-          curl -fL "https://github.com/BtbN/FFmpeg-Builds/releases/download/$TAG/ffmpeg-$BUILD-${{ matrix.ffmpeg }}-gpl.zip" -o ffmpeg.zip
-          echo "$ZIP_SHA256  ffmpeg.zip" | sha256sum -c -
-          7z x ffmpeg.zip -offmpeg_extract -y >/dev/null
-          DIR=$(dirname "$(find ffmpeg_extract -iname ffmpeg.exe)")
-          cp "$DIR/ffmpeg.exe" "$BIN/ffmpeg-${{ matrix.target }}.exe"
-          cp "$DIR/ffprobe.exe" "$BIN/ffprobe-${{ matrix.target }}.exe"
+          gh release download "$TAG" --repo "${{ github.repository }}" --dir "$BIN" \
+            --pattern "ffmpeg-${{ matrix.target }}.exe" --pattern "ffprobe-${{ matrix.target }}.exe"
           echo "$FFMPEG_SHA256  $BIN/ffmpeg-${{ matrix.target }}.exe" | sha256sum -c -
           echo "$FFPROBE_SHA256  $BIN/ffprobe-${{ matrix.target }}.exe" | sha256sum -c -
-          rm -rf ffmpeg.zip ffmpeg_extract
       - uses: actions/setup-node@v4
         with:
           node-version: lts/*

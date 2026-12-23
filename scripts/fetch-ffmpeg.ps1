@@ -22,16 +22,14 @@ $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $BinariesDir = Join-Path $RepoRoot "packaging\binaries"
 
-# Pinned BtbN/FFmpeg-Builds release — a dated tag, not the rolling `latest`
-# one (which gets its assets overwritten in place). Bump alongside
-# capcove-engine/src/integrity.rs's hash pins and build.yml's
-# download step when upgrading.
-$Tag = "autobuild-2026-12-09-12-43"
-$Build = "N-129746-g840e827cc0"
+# Pinned BtbN/FFmpeg-Builds exes, mirrored on this repo's release since BtbN prunes old autobuilds.
+# Bump alongside capcove-engine/src/integrity.rs's hash pins and build.yml's download step.
+$Tag = "ffmpeg-N-129746-g840e827cc0"
+$Repository = "xacnio/capcove"
 
 $ArchInfo = @{
-    x64   = @{ Name = "win64";    Target = "x86_64-pc-windows-msvc";  ZipSha256 = "f1bfd24b6396e5a0ca00d2eb6740aee2d742a63dd10b7e96eb193be449bb2d78"; FfmpegSha256 = "b4072916713151c485cd4cb7cdb51687f0ad58c8d20638988019ee0597c20ade"; FfprobeSha256 = "5744232691dde37c2429d90ad56edf221791b401166b5085586ec7948bd24a01" }
-    arm64 = @{ Name = "winarm64"; Target = "aarch64-pc-windows-msvc"; ZipSha256 = "dcda7d5ed1b8957c10e3f2bc88547a756c860272803b41893e697f5c8eb5e5a7"; FfmpegSha256 = "19e67e71ad1e89a1380aba7c26078e33128844902cd991d77a3042a24540e60f"; FfprobeSha256 = "30a19b01def556acf571ed52137b868ded952b2731254d1a69f67261b387a24e" }
+    x64   = @{ Target = "x86_64-pc-windows-msvc";  FfmpegSha256 = "b4072916713151c485cd4cb7cdb51687f0ad58c8d20638988019ee0597c20ade"; FfprobeSha256 = "5744232691dde37c2429d90ad56edf221791b401166b5085586ec7948bd24a01" }
+    arm64 = @{ Target = "aarch64-pc-windows-msvc"; FfmpegSha256 = "19e67e71ad1e89a1380aba7c26078e33128844902cd991d77a3042a24540e60f"; FfprobeSha256 = "30a19b01def556acf571ed52137b868ded952b2731254d1a69f67261b387a24e" }
 }
 $Info = $ArchInfo[$Arch]
 
@@ -42,36 +40,12 @@ function Assert-Sha256([string]$Path, [string]$Expected) {
     }
 }
 
-$TempDir = Join-Path ([System.IO.Path]::GetTempPath()) "capcove-ffmpeg-fetch"
-if (Test-Path $TempDir) { Remove-Item $TempDir -Recurse -Force }
-New-Item -ItemType Directory -Path $TempDir -Force | Out-Null
-
-try {
-    $ZipName = "ffmpeg-$Build-$($Info.Name)-gpl.zip"
-    $ZipPath = Join-Path $TempDir $ZipName
-    Write-Host "==> Downloading $ZipName ($Arch)" -ForegroundColor Cyan
-    Invoke-WebRequest "https://github.com/BtbN/FFmpeg-Builds/releases/download/$Tag/$ZipName" -OutFile $ZipPath
-
-    Write-Host "==> Verifying archive checksum" -ForegroundColor Cyan
-    Assert-Sha256 $ZipPath $Info.ZipSha256
-
-    Write-Host "==> Extracting" -ForegroundColor Cyan
-    $ExtractDir = Join-Path $TempDir "extracted"
-    Expand-Archive $ZipPath -DestinationPath $ExtractDir -Force
-    $BinDir = Split-Path (Get-ChildItem $ExtractDir -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1).FullName
-
-    New-Item -ItemType Directory -Path $BinariesDir -Force | Out-Null
-    $FfmpegDest = Join-Path $BinariesDir "ffmpeg-$($Info.Target).exe"
-    $FfprobeDest = Join-Path $BinariesDir "ffprobe-$($Info.Target).exe"
-    Copy-Item (Join-Path $BinDir "ffmpeg.exe") $FfmpegDest -Force
-    Copy-Item (Join-Path $BinDir "ffprobe.exe") $FfprobeDest -Force
-
-    Write-Host "==> Verifying extracted binaries" -ForegroundColor Cyan
-    Assert-Sha256 $FfmpegDest $Info.FfmpegSha256
-    Assert-Sha256 $FfprobeDest $Info.FfprobeSha256
-
-    Write-Host "==> Done: $FfmpegDest" -ForegroundColor Green
-    Write-Host "==> Done: $FfprobeDest" -ForegroundColor Green
-} finally {
-    Remove-Item $TempDir -Recurse -Force -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Path $BinariesDir -Force | Out-Null
+foreach ($tool in @("ffmpeg", "ffprobe")) {
+    $name = "$tool-$($Info.Target).exe"
+    $dest = Join-Path $BinariesDir $name
+    Write-Host "==> Downloading $name" -ForegroundColor Cyan
+    Invoke-WebRequest "https://github.com/$Repository/releases/download/$Tag/$name" -OutFile $dest
+    Assert-Sha256 $dest $(if ($tool -eq "ffmpeg") { $Info.FfmpegSha256 } else { $Info.FfprobeSha256 })
+    Write-Host "==> Done: $dest" -ForegroundColor Green
 }

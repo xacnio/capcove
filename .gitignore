@@ -27,7 +27,7 @@ dist-ssr
 /store-screenshots/
 
 # ffmpeg/ffprobe sidecars — ~137MB each, over GitHub's 100MB per-file push
-# limit without Git LFS. CI fetches a pinned BtbN/FFmpeg-Builds release
+# limit without Git LFS. CI fetches a pinned BtbN/FFmpeg-Builds build
 # instead (see release.yml/build-artifacts.yml, and capcove-engine/src/
 # integrity.rs for the hash pins); for local dev, grab the same build
 # yourself and place it here (path/name must match `bundle.externalBin` in

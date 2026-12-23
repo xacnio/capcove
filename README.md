@@ -116,7 +116,7 @@ cd capcove
 
 ffmpeg/ffprobe aren't committed to the repo (~137MB each, over GitHub's
 100MB per-file push limit) — CI fetches a pinned [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds)
-release instead (see `.github/workflows/build.yml`), and building locally
+build mirrored on this repo's `ffmpeg-*` release instead (see `.github/workflows/build.yml`), and building locally
 needs the same one-time step:
 
 ```powershell
