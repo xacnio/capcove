@@ -5,6 +5,7 @@ mod chrome;
 mod desktop;
 mod picker;
 mod recorder;
+mod pending_clip;
 mod session;
 mod shell;
 mod wheel;

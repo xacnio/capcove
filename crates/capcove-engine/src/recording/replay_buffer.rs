@@ -934,8 +934,6 @@ fn report_pending_clip(app: &AppHandle, game: Option<String>) {
         *state.0.lock().unwrap() = Some(payload.clone());
     }
     let _ = app.emit("replay-buffer-pending-clip", payload);
-    // Show the gallery now so the keep-clip prompt is seen right after the game closes.
-    crate::tray::show_main(app);
 }
 
 /// Keeps the clip pending after the game closed. Disk mode only, like `recover_replay_buffer_crash`.

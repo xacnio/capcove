@@ -1,5 +1,6 @@
 //! Live recording and replay buffer badges in the title bar, plus the
-//! prompts the engine leaves after a crash or a closed game.
+//! prompts the engine leaves after a crash, and the corner window it asks
+//! with after a game closed.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -38,7 +39,6 @@ impl Live {
 pub(super) enum Prompt {
     Crash { name: String, path: PathBuf, outcome: String },
     ReplayCrash { segments: u64 },
-    PendingClip { game: Option<String> },
 }
 
 #[derive(Default)]
@@ -57,15 +57,11 @@ fn take_prompt(engine: &capcove_engine::AppHandle) -> Option<Prompt> {
     if let Some(v) = commands::get_replay_crash_recovery_result(engine.clone()) {
         return Some(Prompt::ReplayCrash { segments: v["segment_count"].as_u64().unwrap_or_default() });
     }
-    if let Some(v) = commands::get_crash_recovery_result(engine.clone()) {
-        return Some(Prompt::Crash {
-            name: v["name"].as_str().unwrap_or_default().to_owned(),
-            path: PathBuf::from(v["path"].as_str().unwrap_or_default()),
-            outcome: v["outcome"].as_str().unwrap_or("durable").to_owned(),
-        });
-    }
-    commands::get_pending_clip_result(engine.clone())
-        .map(|v: Value| Prompt::PendingClip { game: v["game"].as_str().map(str::to_owned) })
+    commands::get_crash_recovery_result(engine.clone()).map(|v: Value| Prompt::Crash {
+        name: v["name"].as_str().unwrap_or_default().to_owned(),
+        path: PathBuf::from(v["path"].as_str().unwrap_or_default()),
+        outcome: v["outcome"].as_str().unwrap_or("durable").to_owned(),
+    })
 }
 
 impl CapcoveApp {
@@ -89,6 +85,10 @@ impl CapcoveApp {
             }
             let alive = this.update(cx, |this, cx| {
                 let mut changed = false;
+                if let Some(v) = commands::get_pending_clip_result(engine.clone()) {
+                    let game = v["game"].as_str().map(str::to_owned);
+                    cx.defer(move |cx| super::pending_clip::open(game, cx));
+                }
                 if this.prompt.is_none() {
                     if let Some(prompt) = take_prompt(engine) {
                         this.prompt = Some(prompt);
@@ -334,9 +334,7 @@ impl CapcoveApp {
         let job = cx.background_executor().spawn(async move {
             match action {
                 "recover" => async_runtime::block_on(commands::recover_replay_buffer_crash(engine)).map(drop),
-                "discard_replay" => commands::discard_replay_buffer_crash(engine),
-                "save_clip" => async_runtime::block_on(commands::confirm_pending_clip(engine)).map(drop),
-                _ => commands::discard_pending_clip(engine),
+                _ => commands::discard_replay_buffer_crash(engine),
             }
         });
         cx.spawn(async move |this, cx| {
@@ -344,7 +342,7 @@ impl CapcoveApp {
             let _ = this.update(cx, |this, cx| {
                 match result {
                     // A failed discard still closes; there is nothing else to do.
-                    Err(e) if action == "recover" || action == "save_clip" => {
+                    Err(e) if action == "recover" => {
                         this.prompt_state = PromptState { busy: None, error: Some(e) };
                     }
                     _ => {
@@ -386,15 +384,6 @@ impl CapcoveApp {
                 icon("videocam", 26., ACCENT_400).into_any_element(),
                 t("Buffered footage found"),
                 tf("Capcove closed unexpectedly while the replay buffer was running. There are still {} buffered segments on disk — recover it as a clip, or discard it.", &[segments]),
-                None,
-            ),
-            Prompt::PendingClip { game } => (
-                icon("videocam", 26., ACCENT_400).into_any_element(),
-                t("Save the last few minutes?"),
-                match game {
-                    Some(game) => tf("{} just closed. Do you want to save the buffered footage as a clip, or discard it?", &[game]),
-                    None => t("The game just closed. Do you want to save the buffered footage as a clip, or discard it?").to_owned(),
-                },
                 None,
             ),
         };
@@ -461,11 +450,6 @@ impl CapcoveApp {
                     .when(busy.is_none(), |s| s.on_click(cx.listener(|this, _, _, cx| this.answer("discard_replay", cx)))))
                 .child(choice("replay-recover", if busy == Some("recover") { "Recovering…" } else { "Recover & Save" }, true, busy.is_some())
                     .when(busy.is_none(), |s| s.on_click(cx.listener(|this, _, _, cx| this.answer("recover", cx))))),
-            Prompt::PendingClip { .. } => footer
-                .child(choice("clip-discard", if busy == Some("discard_clip") { "Discarding…" } else { "Discard" }, false, busy.is_some())
-                    .when(busy.is_none(), |s| s.on_click(cx.listener(|this, _, _, cx| this.answer("discard_clip", cx)))))
-                .child(choice("clip-save", if busy == Some("save_clip") { "Saving…" } else { "Save" }, true, busy.is_some())
-                    .when(busy.is_none(), |s| s.on_click(cx.listener(|this, _, _, cx| this.answer("save_clip", cx))))),
         };
 
         let wide = matches!(prompt, Prompt::Crash { .. });
