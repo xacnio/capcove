@@ -70,37 +70,6 @@ pub async fn list_available_encoders(app: &AppHandle) -> Vec<EncoderInfo> {
     out
 }
 
-/// Rotating-segment container for the disk replay buffer. Both keep the open segment readable
-/// without a finalized index; the codec decides which one is legal.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum SegmentContainer {
-    /// MPEG-TS, the default for H.264/HEVC.
-    MpegTs,
-    /// Fragmented MP4, for AV1, which MPEG-TS only carries as opaque private data.
-    FragMp4,
-}
-
-impl SegmentContainer {
-    pub fn ext(self) -> &'static str {
-        match self {
-            SegmentContainer::MpegTs => "ts",
-            SegmentContainer::FragMp4 => "mp4",
-        }
-    }
-}
-
-/// AV1 needs fragmented MP4; everything else uses MPEG-TS.
-pub fn segment_container_for(encoder: &EncoderChoice) -> SegmentContainer {
-    match encoder {
-        EncoderChoice::NvencAv1
-        | EncoderChoice::AmfAv1
-        | EncoderChoice::QsvAv1
-        | EncoderChoice::SvtAv1
-        | EncoderChoice::AomAv1 => SegmentContainer::FragMp4,
-        _ => SegmentContainer::MpegTs,
-    }
-}
-
 pub(crate) fn encoder_args(choice: &EncoderChoice, bitrate_kbps: u32, rate_control: crate::config::RateControl, quality: u32) -> (&'static str, Vec<String>) {
     let (codec, mut args): (&'static str, Vec<String>) = match choice {
         EncoderChoice::NvencH264 => ("h264_nvenc", vec!["-preset".into(), "p4".into()]),
@@ -489,7 +458,7 @@ fn amix_filter(audio: &[AudioStreamSpec], indices: &[usize], out: &str, rebase: 
 /// Maps audio inputs to output tracks: with 2+ mix sources, track 1 is their `amix`, then each
 /// source verbatim. Returns the track count.
 /// `rebase` zero-bases audio for the wallclock-stamped buffer paths, whose epoch timestamps
-/// overflow MPEG-TS's 33 bits and break the save concat.
+/// would break joining the segments.
 fn push_audio_track_maps(args: &mut Vec<String>, audio: &[AudioStreamSpec], rebase: bool) -> usize {
     if audio.is_empty() {
         return 0;
@@ -556,8 +525,8 @@ fn push_audio_track_maps(args: &mut Vec<String>, audio: &[AudioStreamSpec], reba
     audio.len()
 }
 
-/// Track titles in the same order as `push_audio_track_maps` (keep in sync). MPEG-TS drops
-/// per-stream title tags, so the replay save reapplies these on the final concat.
+/// Track titles in the same order as `push_audio_track_maps` (keep in sync). The replay save
+/// reapplies these when ffmpeg joins the segments.
 pub fn audio_track_titles(audio: &[AudioStreamSpec]) -> Vec<String> {
     if audio.is_empty() {
         return Vec::new();
@@ -819,9 +788,7 @@ pub fn spawn_segmented(
 ) -> Result<(EncodeJob, crate::host::async_runtime::Receiver<CommandEvent>), String> {
     let (codec, mut rate_args) = encoder_args(encoder, bitrate_kbps, rate_control, quality);
     let (even_w, even_h) = even_dims(width, height);
-    let container = segment_container_for(encoder);
-
-    let pattern = segment_dir.join(format!("seg_%Y%m%d_%H%M%S.{}", container.ext()));
+    let pattern = segment_dir.join("seg_%Y%m%d_%H%M%S.mp4");
     let mut args: Vec<String> = vec![
         "-y".into(),
         "-f".into(), "rawvideo".into(),
@@ -857,19 +824,12 @@ pub fn spawn_segmented(
 
     args.push("-f".into());
     args.push("segment".into());
-    // Chosen per codec by `segment_container_for`: MPEG-TS can't carry AV1 in a decodable form.
-    match container {
-        SegmentContainer::MpegTs => {
-            args.push("-segment_format".into());
-            args.push("mpegts".into());
-        }
-        SegmentContainer::FragMp4 => {
-            args.push("-segment_format".into());
-            args.push("mp4".into());
-            args.push("-segment_format_options".into());
-            args.push("movflags=+frag_keyframe+empty_moov+default_base_moof".into());
-        }
-    }
+    // Fragmented MP4 keeps the open segment readable, carries every codec and track title,
+    // and is joined without ffmpeg (see `replay_buffer::join_segment_files`).
+    args.push("-segment_format".into());
+    args.push("mp4".into());
+    args.push("-segment_format_options".into());
+    args.push("movflags=+frag_keyframe+empty_moov+default_base_moof".into());
     args.push("-segment_time".into());
     args.push(segment_seconds.to_string());
     args.push("-reset_timestamps".into());

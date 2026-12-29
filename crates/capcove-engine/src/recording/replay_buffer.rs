@@ -732,8 +732,8 @@ pub async fn start_replay_buffer_with_target(app: &AppHandle, override_target: O
     .await
     .map_err(|e| e.to_string())?;
 
-    // MPEG-TS segments drop track titles, so the labels are saved alongside and reapplied
-    // by every save path, including recovery.
+    // Saved alongside for when ffmpeg joins the segments, including MPEG-TS ones from older
+    // versions, which carry no track titles.
     write_audio_track_titles(&segment_dir, &encoder::audio_track_titles(&audio_specs));
 
     let writer_thread = spawn_segment_writer(app.clone(), mailbox.clone(), video.fps, encoder.clone(), video.bitrate_kbps, video.rate_control, video.quality, audio_specs, video.audio_codec, video.resolution, segment_dir.clone(), window_hwnd, rb.alt_tab_privacy, video.minimized_behavior, capture_paused, encoder_open.clone(), paused_ms.clone(), mem_ring.clone(), capture.clone(), restart_capture);
@@ -975,31 +975,7 @@ pub async fn confirm_pending_clip(app: &AppHandle) -> Result<PathBuf, String> {
     }
     let output_path = crate::recording::make_video_save_path(&dir, container.extension(), "Clip_").map_err(|e| e.to_string())?;
 
-    let list_path = staging.join("concat_list.txt");
-    let list_body = entries.iter()
-        .map(|p| format!("file '{}'", p.to_string_lossy().replace('\'', "'\\''")))
-        .collect::<Vec<_>>()
-        .join("\n");
-    std::fs::write(&list_path, list_body).map_err(|e| e.to_string())?;
-
-    let mut args: Vec<String> = vec![
-        "-y".into(), "-f".into(), "concat".into(), "-safe".into(), "0".into(),
-        "-i".into(), list_path.to_string_lossy().into_owned(),
-        // -map 0 keeps every stream; default selection drops all but one audio track.
-        "-map".into(), "0".into(), "-c".into(), "copy".into(),
-    ];
-    let from_ts = push_segment_audio_bsf(&mut args, &entries);
-    push_audio_title_metadata(&mut args, &read_audio_track_titles(&staging));
-    if let Some(flags) = clip_movflags(&container, from_ts) {
-        args.push("-movflags".into());
-        args.push(flags.into());
-    }
-    args.push(output_path.to_string_lossy().into_owned());
-
-    let sidecar = crate::integrity::ffmpeg_sidecar(app).map_err(|e| e.to_string())?;
-    let output = sidecar.args(args).output().await.map_err(|e| e.to_string())?;
-    let _ = std::fs::remove_dir_all(&staging);
-    check_clip_output(output.status.success(), &output.stderr, "concat", &output_path)?;
+    join_staged_segments(app, entries, &staging, container, &output_path).await?;
 
     let file_name = output_path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
     let _ = filetime::set_file_mtime(&output_path, filetime::FileTime::now());
@@ -1068,19 +1044,68 @@ pub fn discard_pending_clip(app: &AppHandle) -> Result<(), String> {
     })
 }
 
-/// Appends `-bsf:a aac_adtstoasc` when the segments are MPEG-TS, whose ADTS AAC must be converted
-/// for MP4/MKV. Fragmented-MP4 segments must not get it. The first file decides; returns whether they're TS.
-fn push_segment_audio_bsf(args: &mut Vec<String>, segments: &[PathBuf]) -> bool {
-    let is_ts = segments
-        .first()
-        .and_then(|p| p.extension())
-        .and_then(|x| x.to_str())
-        == Some("ts");
-    if is_ts {
+/// Joins disk-mode segments into a clip at `output_path`. Fragmented MP4 segments are joined
+/// in-process; MPEG-TS ones left by older versions, or segments the join refuses, go through ffmpeg.
+/// `dir` holds the segments' audio track titles.
+fn join_segment_files(
+    app: &AppHandle,
+    segments: &[PathBuf],
+    dir: &std::path::Path,
+    container: &VideoContainer,
+    output_path: &std::path::Path,
+) -> Result<(), String> {
+    let from_ts = segments.iter().any(|p| p.extension().and_then(|x| x.to_str()) == Some("ts"));
+    if !from_ts {
+        match super::builtin::join_segments(segments, output_path, container) {
+            Ok(()) => return Ok(()),
+            Err(e) => log::warn!("joining replay segments failed, trying ffmpeg: {e}"),
+        }
+    }
+    let list_path = dir.join("concat_list.txt");
+    let list_body = segments
+        .iter()
+        .map(|p| format!("file '{}'", p.to_string_lossy().replace('\'', "'\\''")))
+        .collect::<Vec<_>>()
+        .join("\n");
+    std::fs::write(&list_path, list_body).map_err(|e| e.to_string())?;
+    let mut args: Vec<String> = vec![
+        "-y".into(), "-f".into(), "concat".into(), "-safe".into(), "0".into(),
+        "-i".into(), list_path.to_string_lossy().into_owned(),
+        // -map 0 keeps every stream; default selection drops all but one audio track.
+        "-map".into(), "0".into(), "-c".into(), "copy".into(),
+    ];
+    // MPEG-TS carries ADTS AAC, which MP4/MKV need converted.
+    if from_ts {
         args.push("-bsf:a".into());
         args.push("aac_adtstoasc".into());
     }
-    is_ts
+    push_audio_title_metadata(&mut args, &read_audio_track_titles(dir));
+    if let Some(flags) = clip_movflags(container, from_ts) {
+        args.push("-movflags".into());
+        args.push(flags.into());
+    }
+    args.push(output_path.to_string_lossy().into_owned());
+    let sidecar = crate::integrity::ffmpeg_sidecar(app).map_err(|e| e.to_string())?;
+    let output = crate::host::async_runtime::block_on(sidecar.args(args).output()).map_err(|e| e.to_string());
+    let _ = std::fs::remove_file(&list_path);
+    let output = output?;
+    check_clip_output(output.status.success(), &output.stderr, "concat", output_path)
+}
+
+/// `join_segment_files` for segments staged after a crash or a closed game, which it deletes.
+async fn join_staged_segments(
+    app: &AppHandle,
+    segments: Vec<PathBuf>,
+    staging: &std::path::Path,
+    container: VideoContainer,
+    output_path: &std::path::Path,
+) -> Result<(), String> {
+    let (app2, dir, path) = (app.clone(), staging.to_path_buf(), output_path.to_path_buf());
+    let joined = crate::host::async_runtime::spawn_blocking(move || join_segment_files(&app2, &segments, &dir, &container, &path))
+        .await
+        .map_err(|e| e.to_string());
+    let _ = std::fs::remove_dir_all(staging);
+    joined?
 }
 
 /// Output flags for a clip joined from segments. A fragmented MP4 writes its header before
@@ -1157,14 +1182,10 @@ fn resolve_clip_dir(app: &AppHandle, settings: &crate::config::Settings, game: O
     dir
 }
 
-/// Whether disk segments are AV1: only AV1 uses `.mp4` segments, H.264/HEVC use `.ts`.
-/// Works in crash recovery, where no encoder state exists.
+/// Whether disk segments are AV1, from the first one's sample entry. MPEG-TS segments, left by
+/// older versions, were never AV1. Works in crash recovery, where no encoder state exists.
 fn segments_are_av1(segments: &[PathBuf]) -> bool {
-    segments
-        .first()
-        .and_then(|p| p.extension())
-        .and_then(|x| x.to_str())
-        == Some("mp4")
+    segments.first().is_some_and(|p| p.extension().and_then(|x| x.to_str()) == Some("mp4") && super::builtin::file_is_av1(p))
 }
 
 /// Verdict on a save's ffmpeg run. `-y` creates the output up front, so a failed or empty run
@@ -1188,8 +1209,8 @@ fn list_segment_files(segment_dir: &std::path::Path) -> Result<Vec<PathBuf>, Str
         .map_err(|e| e.to_string())?
         .flatten()
         .map(|e| e.path())
-        // A session's segments are all one container (.ts for H.264/HEVC,
-        // .mp4 for AV1), but crash recovery reads whatever's on disk.
+        // Segments are fragmented MP4; older versions wrote MPEG-TS for H.264/HEVC,
+        // which crash recovery and pending clips still read.
         .filter(|p| matches!(p.extension().and_then(|x| x.to_str()), Some("ts") | Some("mp4")))
         .collect();
     entries.sort();
@@ -1258,10 +1279,10 @@ pub fn save_replay(app: &AppHandle) -> Result<PathBuf, String> {
         container = adjusted;
     }
     let output_path = crate::recording::make_video_save_path(&dir, container.extension(), "Clip_").map_err(|e| e.to_string())?;
-    let sidecar = crate::integrity::ffmpeg_sidecar(app).map_err(|e| e.to_string())?;
 
     if let Some(ring) = mem_ring {
         // Memory mode
+        let sidecar = crate::integrity::ffmpeg_sidecar(app).map_err(|e| e.to_string())?;
         let window = Duration::from_secs(buffer_minutes as u64 * 60);
         // Cheap clone (see `snapshot_refs`); the lock isn't held for the disk write.
         let groups = {
@@ -1364,31 +1385,7 @@ pub fn save_replay(app: &AppHandle) -> Result<PathBuf, String> {
             return Err("Not enough buffered footage yet".into());
         }
 
-        let list_path = segment_dir.join("concat_list.txt");
-        let list_body = chosen
-            .iter()
-            .map(|p| format!("file '{}'", p.to_string_lossy().replace('\'', "'\\''")))
-            .collect::<Vec<_>>()
-            .join("\n");
-        std::fs::write(&list_path, list_body).map_err(|e| e.to_string())?;
-
-        let mut disk_args: Vec<String> = vec![
-            "-y".into(), "-f".into(), "concat".into(), "-safe".into(), "0".into(),
-            "-i".into(), list_path.to_string_lossy().into_owned(),
-            // -map 0 keeps every stream; default selection drops all but one audio track.
-            "-map".into(), "0".into(), "-c".into(), "copy".into(),
-        ];
-        let from_ts = push_segment_audio_bsf(&mut disk_args, &chosen);
-        push_audio_title_metadata(&mut disk_args, &read_audio_track_titles(&segment_dir));
-        if let Some(flags) = clip_movflags(&container, from_ts) {
-            disk_args.push("-movflags".into());
-            disk_args.push(flags.into());
-        }
-        disk_args.push(output_path.to_string_lossy().into_owned());
-        let output = crate::host::async_runtime::block_on(sidecar.args(disk_args).output())
-            .map_err(|e| e.to_string())?;
-        let _ = std::fs::remove_file(&list_path);
-        check_clip_output(output.status.success(), &output.stderr, "concat", &output_path)?;
+        join_segment_files(app, &chosen, &segment_dir, &container, &output_path)?;
     }
 
     announce_clip(app, &settings, &output_path, game);
@@ -1519,31 +1516,7 @@ pub async fn recover_replay_buffer_crash(app: &AppHandle) -> Result<PathBuf, Str
     }
     let output_path = crate::recording::make_video_save_path(&dir, container.extension(), "Clip_").map_err(|e| e.to_string())?;
 
-    let list_path = staging.join("concat_list.txt");
-    let list_body = entries.iter()
-        .map(|p| format!("file '{}'", p.to_string_lossy().replace('\'', "'\\''")))
-        .collect::<Vec<_>>()
-        .join("\n");
-    std::fs::write(&list_path, list_body).map_err(|e| e.to_string())?;
-
-    let mut args: Vec<String> = vec![
-        "-y".into(), "-f".into(), "concat".into(), "-safe".into(), "0".into(),
-        "-i".into(), list_path.to_string_lossy().into_owned(),
-        // -map 0 keeps every stream; default selection drops all but one audio track.
-        "-map".into(), "0".into(), "-c".into(), "copy".into(),
-    ];
-    let from_ts = push_segment_audio_bsf(&mut args, &entries);
-    push_audio_title_metadata(&mut args, &read_audio_track_titles(&staging));
-    if let Some(flags) = clip_movflags(&container, from_ts) {
-        args.push("-movflags".into());
-        args.push(flags.into());
-    }
-    args.push(output_path.to_string_lossy().into_owned());
-
-    let sidecar = crate::integrity::ffmpeg_sidecar(app).map_err(|e| e.to_string())?;
-    let output = sidecar.args(args).output().await.map_err(|e| e.to_string())?;
-    let _ = std::fs::remove_dir_all(&staging);
-    check_clip_output(output.status.success(), &output.stderr, "concat", &output_path)?;
+    join_staged_segments(app, entries, &staging, container, &output_path).await?;
 
     let file_name = output_path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
     let _ = filetime::set_file_mtime(&output_path, filetime::FileTime::now());
@@ -1650,5 +1623,34 @@ mod tests {
         let snap = ring.snapshot_refs(Duration::from_secs(60));
         assert_eq!(snap.len(), 1);
         assert_eq!(snap[0].1.len(), 3);
+    }
+
+    /// Joins the disk-mode segments in each folder of `CAPCOVE_TEST_SEGMENTS` into
+    /// `joined.mp4` and `joined.mkv` there, and prints their lengths.
+    #[test]
+    #[ignore = "needs CAPCOVE_TEST_SEGMENTS with folders of segment files"]
+    fn joins_disk_segments() {
+        let root = PathBuf::from(std::env::var("CAPCOVE_TEST_SEGMENTS").unwrap());
+        let app = AppHandle::new(crate::host::Paths {
+            config: root.join("config"),
+            cache: root.join("cache"),
+            log: root.join("log"),
+            resources: root.clone(),
+            isolated: true,
+        });
+        for dir in std::fs::read_dir(&root).unwrap().flatten().map(|e| e.path()).filter(|p| p.is_dir()) {
+            let segments: Vec<_> = list_segment_files(&dir).unwrap().into_iter().filter(|p| !p.ends_with("joined.mp4")).collect();
+            if segments.is_empty() {
+                continue;
+            }
+            for container in [VideoContainer::Mp4, VideoContainer::Mkv] {
+                let out = dir.join(format!("joined.{}", container.extension()));
+                let _ = std::fs::remove_file(&out);
+                join_segment_files(&app, &segments, &dir, &container, &out).unwrap();
+                let info = telecine::media::probe(&out).unwrap();
+                let names: Vec<_> = info.audio.iter().map(|a| a.name.clone().unwrap_or_default()).collect();
+                eprintln!("{}: av1 {} {:.3}s, audio {names:?}", out.display(), segments_are_av1(&segments), info.duration.as_secs_f64());
+            }
+        }
     }
 }

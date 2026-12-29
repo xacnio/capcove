@@ -52,7 +52,7 @@ pub enum EncoderChoice {
 }
 
 impl EncoderChoice {
-    /// AV1 has no MPEG-TS mapping, which the memory replay buffer depends on.
+    /// Whether this encoder makes AV1, which MOV can't carry.
     pub fn is_av1(&self) -> bool {
         matches!(self, Self::NvencAv1 | Self::AmfAv1 | Self::QsvAv1 | Self::SvtAv1 | Self::AomAv1)
     }

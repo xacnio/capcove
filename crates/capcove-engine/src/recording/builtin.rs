@@ -675,10 +675,14 @@ fn segment_files(dir: &Path) -> impl Iterator<Item = PathBuf> {
 
 /// Whether the built-in buffer in `dir` recorded AV1, from its first segment's sample entry.
 pub(super) fn segments_are_av1(dir: &Path) -> bool {
+    segment_files(dir).min().is_some_and(|first| file_is_av1(&first))
+}
+
+/// Whether the MP4 file at `path` holds AV1 video, from the sample entry near its start.
+pub(super) fn file_is_av1(path: &Path) -> bool {
     use std::io::Read;
-    let Some(first) = segment_files(dir).min() else { return false };
     let mut head = Vec::new();
-    let read = std::fs::File::open(first).and_then(|f| f.take(64 * 1024).read_to_end(&mut head));
+    let read = std::fs::File::open(path).and_then(|f| f.take(64 * 1024).read_to_end(&mut head));
     read.is_ok() && head.windows(4).any(|w| w == b"av01")
 }
 
@@ -692,6 +696,20 @@ pub(super) fn save_segments(dir: &Path, path: &Path, container: &VideoContainer)
         Err(e) => {
             let _ = std::fs::remove_file(path);
             Err(save_error(e))
+        }
+    }
+}
+
+/// Joins fragmented MP4 segment files into one clip at `path` without encoding again.
+pub(super) fn join_segments(segments: &[PathBuf], path: &Path, container: &VideoContainer) -> Result<(), String> {
+    match telecine::join(segments, path, container_of(container)) {
+        Ok(length) => {
+            log::info!("joined {} replay segments, {:.1}s", segments.len(), length.as_secs_f64());
+            Ok(())
+        }
+        Err(e) => {
+            let _ = std::fs::remove_file(path);
+            Err(e.to_string())
         }
     }
 }
