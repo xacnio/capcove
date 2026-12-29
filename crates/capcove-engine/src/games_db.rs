@@ -100,6 +100,13 @@ fn cover_pack(app: &AppHandle) -> Option<&'static ArtPack> {
         .as_ref()
 }
 
+/// Cover art for a game: packed, or fetched from the catalog.
+pub fn cover_bytes(app: &AppHandle, name: &str) -> Option<Vec<u8>> {
+    cover_pack(app)
+        .and_then(|pack| read_art_pack_entry(pack, name))
+        .or_else(|| app.state::<std::sync::Arc<crate::icon_cache::IconCache>>().get_catalog_bytes(&format!("{name}__cover")))
+}
+
 /// Packed square cover art for a game, as a data URL.
 pub fn packed_cover_data_url(app: &AppHandle, name: &str) -> Option<String> {
     use base64::Engine;
