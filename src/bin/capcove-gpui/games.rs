@@ -602,9 +602,11 @@ fn render_icon(hicon: windows::Win32::UI::WindowsAndMessaging::HICON, size: i32)
         let count = (size * size) as usize;
         let bgra = if bits.is_null() { &[][..] } else { std::slice::from_raw_parts(bits as *const u8, count * 4) };
         // Legacy icons have no alpha channel at all.
-        let has_alpha = bgra.chunks_exact(4).any(|px| px[3] != 0);
+        let has_alpha = bgra.as_chunks::<4>().0.iter().any(|px| px[3] != 0);
         let rgba: Vec<u8> = bgra
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .flat_map(|px| [px[2], px[1], px[0], if has_alpha { px[3] } else { 255 }])
             .collect();
         SelectObject(dc, old);

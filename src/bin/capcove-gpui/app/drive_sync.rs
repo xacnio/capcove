@@ -116,7 +116,7 @@ impl CapcoveApp {
                 }
             }
         }
-        self.transfer_history.sort_by(|a, b| b.at.cmp(&a.at));
+        self.transfer_history.sort_by_key(|h| std::cmp::Reverse(h.at));
     }
 
     pub(super) fn clear_transfer_history(&mut self, cx: &mut Context<Self>) {

@@ -96,8 +96,8 @@ pub fn download(package: &Package, progress: &AtomicU8) -> Result<Vec<u8>, Strin
             break;
         }
         data.extend_from_slice(&chunk[..read]);
-        if total > 0 {
-            progress.store((data.len() as u64 * 100 / total).min(100) as u8, Ordering::Relaxed);
+        if let Some(percent) = (data.len() as u64 * 100).checked_div(total) {
+            progress.store(percent.min(100) as u8, Ordering::Relaxed);
         }
     }
     verify(&data, &package.signature)?;

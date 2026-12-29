@@ -95,7 +95,7 @@ impl CapcoveApp {
         }
         let summarize = |matches: &dyn Fn(&VideoItem) -> bool| {
             let mut members: Vec<&VideoItem> = library.items.iter().filter(|i| matches(i)).collect();
-            members.sort_by(|a, b| b.modified_ms.cmp(&a.modified_ms));
+            members.sort_by_key(|i| std::cmp::Reverse(i.modified_ms));
             let count = members.len();
             members.truncate(COVER_COUNT);
             (count, members)
