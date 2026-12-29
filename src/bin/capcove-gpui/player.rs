@@ -371,6 +371,8 @@ fn audio_loop(path: &Path, stream: u32, seq: u64, shared: &Shared) -> anyhow::Re
             seen_seek = seek;
             let target = *shared.seek_target.lock().unwrap();
             device.reset();
+            // A reset also resumes a paused device.
+            device_paused = false;
             pending.clear();
             reader.seek(target)?;
             skip_until = Some(target);
