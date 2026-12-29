@@ -8,10 +8,10 @@ use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     AddFontMemResourceEx, CreateCompatibleDC, CreateDIBSection, CreateFontW, DeleteDC, DeleteObject, DrawTextW,
-    GetMonitorInfoW, GetTextFaceW, MonitorFromPoint, SelectObject, SetBkMode, SetTextColor, BITMAPINFO,
+    GetMonitorInfoW, MonitorFromPoint, SelectObject, SetBkMode, SetTextColor, BITMAPINFO,
     BITMAPINFOHEADER, BI_RGB, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DIB_RGB_COLORS,
-    DRAW_TEXT_FORMAT, DT_CALCRECT, DT_CENTER, DT_EDITCONTROL, DT_END_ELLIPSIS, DT_NOPREFIX, DT_SINGLELINE,
-    DT_VCENTER, DT_WORDBREAK, HDC, HFONT, HGDIOBJ, MONITORINFO, MONITOR_DEFAULTTOPRIMARY, OUT_DEFAULT_PRECIS,
+    DRAW_TEXT_FORMAT, DT_CALCRECT, DT_EDITCONTROL, DT_END_ELLIPSIS, DT_NOPREFIX, DT_SINGLELINE,
+    DT_WORDBREAK, HDC, HFONT, HGDIOBJ, MONITORINFO, MONITOR_DEFAULTTOPRIMARY, OUT_DEFAULT_PRECIS,
     TRANSPARENT as GDI_TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -32,16 +32,18 @@ const CARD_W: f32 = 380.0;
 /// Corners away from the screen edge; the ones on it stay square.
 const RADIUS: f32 = 16.0;
 const PAD: f32 = 16.0;
-const ICON: f32 = 42.0;
-const ICON_RADIUS: f32 = 11.0;
-const ICON_GAP: f32 = 13.0;
+/// Width of the icon column; a game icon fills it.
+const ICON: f32 = 36.0;
+const ICON_RADIUS: f32 = 9.0;
+/// The category symbol drawn when there is no game icon.
+const SYMBOL: f32 = 30.0;
+const ICON_GAP: f32 = 14.0;
 const GAP: f32 = 6.0;
 const EDGE: f32 = 3.0;
 const SHADOW: f32 = 22.0;
 const TITLE_PX: f32 = 15.0;
 const TITLE_H: f32 = 21.0;
 const BODY_PX: f32 = 13.0;
-const GLYPH_PX: f32 = 18.0;
 const BAR_H: f32 = 2.0;
 
 const MAX_STACK: usize = 4;
@@ -268,18 +270,17 @@ impl ToastEntry {
         (r as f32, g as f32, b as f32)
     }
 
-    /// Icon font glyph shown when there is no game icon.
-    fn glyph(&self) -> char {
-        let code = match self.category {
-            _ if self.error() => 0xE783,
-            ToastCategory::Recording => 0xE7C8,
-            ToastCategory::Session => 0xE714,
-            ToastCategory::Stream => 0xE93E,
-            ToastCategory::Buffer => 0xE81C,
-            ToastCategory::Clip => 0xE74E,
-            ToastCategory::General => 0xE946,
-        };
-        char::from_u32(code).unwrap_or('i')
+    /// The app's icon for the category, shown when there is no game icon.
+    fn symbol(&self) -> &'static str {
+        match self.category {
+            _ if self.error() => include_str!("../../../src/bin/capcove-gpui/icons/warning.svg"),
+            ToastCategory::Recording => include_str!("../../../src/bin/capcove-gpui/icons/videocam.svg"),
+            ToastCategory::Session => include_str!("../../../src/bin/capcove-gpui/icons/sports-esports.svg"),
+            ToastCategory::Stream => include_str!("../../../src/bin/capcove-gpui/icons/live-tv.svg"),
+            ToastCategory::Buffer => include_str!("../../../src/bin/capcove-gpui/icons/replay.svg"),
+            ToastCategory::Clip => include_str!("../../../src/bin/capcove-gpui/icons/content-cut.svg"),
+            ToastCategory::General => include_str!("../../../src/bin/capcove-gpui/icons/info-fill.svg"),
+        }
     }
 
     /// The icon resized to `size`, kept until the size changes.
@@ -585,7 +586,6 @@ fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
 struct Fonts {
     title: HFONT,
     body: HFONT,
-    glyph: HFONT,
 }
 
 impl Fonts {
@@ -594,14 +594,14 @@ impl Fonts {
             true => (make_font(TITLE_PX * scale, 700, w!("Manrope")), make_font(BODY_PX * scale, 500, w!("Manrope Medium"))),
             false => (make_font(TITLE_PX * scale, 600, w!("Segoe UI")), make_font(BODY_PX * scale, 400, w!("Segoe UI"))),
         };
-        Fonts { title, body, glyph: make_font(GLYPH_PX * scale, 400, icon_face()) }
+        Fonts { title, body }
     }
 }
 
 impl Drop for Fonts {
     fn drop(&mut self) {
         unsafe {
-            for font in [self.title, self.body, self.glyph] {
+            for font in [self.title, self.body] {
                 let _ = DeleteObject(HGDIOBJ(font.0));
             }
         }
@@ -634,21 +634,13 @@ fn load_manrope() -> bool {
     })
 }
 
-/// Windows 11's icon font, or Windows 10's.
-fn icon_face() -> PCWSTR {
-    static FLUENT: OnceLock<bool> = OnceLock::new();
-    let fluent = *FLUENT.get_or_init(|| unsafe {
-        let dc = CreateCompatibleDC(None);
-        let font = make_font(16.0, 400, w!("Segoe Fluent Icons"));
-        let old = SelectObject(dc, HGDIOBJ(font.0));
-        let mut name = [0u16; 64];
-        let len = GetTextFaceW(dc, Some(&mut name)).max(1) as usize - 1;
-        SelectObject(dc, old);
-        let _ = DeleteObject(HGDIOBJ(font.0));
-        let _ = DeleteDC(dc);
-        String::from_utf16_lossy(&name[..len.min(name.len())]) == "Segoe Fluent Icons"
-    });
-    if fluent { w!("Segoe Fluent Icons") } else { w!("Segoe MDL2 Assets") }
+/// Coverage mask of an SVG icon drawn `size` pixels wide.
+fn symbol_mask(svg: &str, size: u32) -> Option<resvg::tiny_skia::Pixmap> {
+    let tree = resvg::usvg::Tree::from_str(svg, &resvg::usvg::Options::default()).ok()?;
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(size, size)?;
+    let scale = size as f32 / tree.size().width();
+    resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
+    Some(pixmap)
 }
 
 /// Card height and body text height, from GDI's own layout so wrapping matches the drawing.
@@ -838,7 +830,7 @@ unsafe fn draw_card(
         }
     }
 
-    // Game icon, or a tinted badge with the category's glyph.
+    // Game icon, or the category's symbol in the accent color.
     let icon = px(ICON).round();
     let lead = if card.edge_right { 0.0 } else { strip };
     let (ix, iy) = ((card.x + lead + px(PAD)).round(), (card.y + (card.h - icon) / 2.0).round());
@@ -854,17 +846,14 @@ unsafe fn draw_card(
             }
         }
     } else {
-        let bounds = Card { x: ix, y: iy, w: icon, h: icon, edge_right: false, edge_y: None, radius: px(ICON_RADIUS) };
-        for row in iy as i32..(iy + icon) as i32 {
-            for col in ix as i32..(ix + icon) as i32 {
-                let d = rounded_square(col as f32 + 0.5, row as f32 + 0.5, bounds);
-                let ring = coverage(d) - coverage(d + px(1.0).max(1.0));
-                canvas.over(col, row, accent, (coverage(d) * 0.18 + ring * 0.35) * alpha);
+        let side = px(SYMBOL).round();
+        let (sx, sy) = ((ix + (icon - side) / 2.0).round() as i32, (iy + (icon - side) / 2.0).round() as i32);
+        if let Some(mask) = symbol_mask(entry.symbol(), side as u32) {
+            for (index, p) in mask.pixels().iter().enumerate() {
+                let (col, row) = ((index as u32 % mask.width()) as i32, (index as u32 / mask.width()) as i32);
+                canvas.over(sx + col, sy + row, accent, p.alpha() as f32 / 255.0 * alpha);
             }
         }
-        let glyph: String = entry.glyph().into();
-        let area = (ix as i32, iy as i32, icon as i32, icon as i32);
-        text(canvas, area, &glyph, hdc, fonts.glyph, accent, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
 
     // Title and body, centered as a block beside the icon.
