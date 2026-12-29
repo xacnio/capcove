@@ -1,7 +1,7 @@
 //! Drive transfers from the gallery. They run in the engine's sync queue, so
 //! manual and automatic uploads share one queue and one upload record.
 
-use crate::i18n::{t, t_owned};
+use crate::i18n::{t, t_message};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -73,7 +73,7 @@ impl CapcoveApp {
 
     pub(super) fn toast_with(&mut self, text: SharedString, error: bool, cx: &mut Context<Self>) {
         let shown = Instant::now();
-        self.toast = Some((t_owned(&text).into(), shown, error));
+        self.toast = Some((t_message(&text).into(), shown, error));
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(TOAST_FOR).await;
             this.update(cx, |this, cx| {

@@ -28,6 +28,7 @@ pub fn start(splash: bool) -> bool {
     }
     gpui::prepare_gpu();
     capcove_engine::logging::init();
+    capcove_engine::toast::set_translator(crate::i18n::t_message);
     let app = capcove_engine::start(capcove_engine::host::Paths::standard());
     let _ = ENGINE.set(app);
     if let Some(launched) = LAUNCHED.get() {

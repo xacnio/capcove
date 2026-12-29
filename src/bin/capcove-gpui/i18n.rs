@@ -55,6 +55,21 @@ pub fn t_owned(text: &str) -> String {
     table().get(text).cloned().unwrap_or_else(|| text.to_owned())
 }
 
+/// Same as [`t_owned`] for messages built as `what: why`, where each part is
+/// looked up on its own when the whole isn't, such as `Recording failed to start: {error}`.
+pub fn t_message(text: &str) -> String {
+    if !TURKISH.load(Ordering::Relaxed) {
+        return text.to_owned();
+    }
+    if let Some(whole) = table().get(text) {
+        return whole.clone();
+    }
+    match text.split_once(": ") {
+        Some((what, why)) => format!("{}: {}", t_owned(what), t_message(why)),
+        None => text.to_owned(),
+    }
+}
+
 /// Uppercase with the Turkish dotted capital I when Turkish is active.
 pub fn upper(text: &str) -> String {
     if TURKISH.load(Ordering::Relaxed) {
@@ -72,6 +87,15 @@ mod tests {
     fn table_parses() {
         assert!(table().len() > 500);
         assert_eq!(table().get("Cancel").map(String::as_str), Some("İptal"));
+    }
+
+    #[test]
+    fn translates_messages_by_parts() {
+        set_language("tr");
+        assert_eq!(t_message("Recording failed to start: A recording is already in progress"), "Kayıt başlatılamadı: Zaten bir kayıt sürüyor");
+        assert_eq!(t_message("Auto clipping started: game.exe"), "Otomatik klip başladı: game.exe");
+        set_language("en");
+        assert_eq!(t_message("Auto clipping started: game.exe"), "Auto clipping started: game.exe");
     }
 
     #[test]

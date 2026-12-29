@@ -1,6 +1,6 @@
 //! Advanced export for the player's trim range: resolution, encoder, format and rate control for one clip.
 
-use crate::i18n::t;
+use crate::i18n::{t, t_message};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -187,7 +187,7 @@ impl CapcoveApp {
                     .update(cx, |player, cx| player.clip_saved(&export.source, path, seconds, cx))
                     .ok();
             }
-            Err(err) => export.error = Some(err.into()),
+            Err(err) => export.error = Some(t_message(&err).into()),
         }
     }
 

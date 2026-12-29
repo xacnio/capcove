@@ -41,16 +41,28 @@ pub fn apply_capture_hidden(app: &AppHandle, hidden: bool) {
     crate::toast_native::apply_capture_hidden(app, hidden);
 }
 
+static TRANSLATOR: std::sync::OnceLock<fn(&str) -> String> = std::sync::OnceLock::new();
+
+/// The UI's translation of toast text. Without one, toasts stay in English.
+pub fn set_translator(translate: fn(&str) -> String) {
+    let _ = TRANSLATOR.set(translate);
+}
+
+fn translated(text: &str) -> String {
+    TRANSLATOR.get().map_or_else(|| text.to_owned(), |translate| translate(text))
+}
+
 pub fn show(app: &AppHandle, kind: &str, category: ToastCategory, title: &str, body: &str) {
     show_with_icon(app, kind, category, title, body, None);
 }
 
 pub fn show_with_icon(app: &AppHandle, kind: &str, category: ToastCategory, title: &str, body: &str, icon: Option<String>) {
     #[cfg(windows)]
-    crate::toast_native::show_with_icon(app, kind, category, title, body, icon);
+    crate::toast_native::show_with_icon(app, kind, category, &translated(title), &translated(body), icon);
 }
 
+/// `body` is the game's name, shown as is.
 pub fn show_for_game(app: &AppHandle, kind: &str, category: ToastCategory, title: &str, body: &str, game_name: &str) {
     #[cfg(windows)]
-    crate::toast_native::show_for_game(app, kind, category, title, body, game_name);
+    crate::toast_native::show_for_game(app, kind, category, &translated(title), body, game_name);
 }
