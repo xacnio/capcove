@@ -980,8 +980,10 @@ pub async fn confirm_pending_clip(app: &AppHandle) -> Result<PathBuf, String> {
     join_staged_segments(app, entries, &staging, container, &output_path).await?;
 
     let file_name = output_path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    // Keyed like the gallery lists it: with the game folder.
+    let name = super::relative_video_name(app, &output_path);
     let _ = filetime::set_file_mtime(&output_path, filetime::FileTime::now());
-    app.state::<Arc<crate::meta::MetaStore>>().set(file_name.to_string(), crate::meta::VideoMeta {
+    app.state::<Arc<crate::meta::MetaStore>>().set(name.clone(), crate::meta::VideoMeta {
         created: Some(chrono::Utc::now().timestamp()),
         kind: Some("clip".to_string()),
         stream_info: None,
@@ -990,7 +992,7 @@ pub async fn confirm_pending_clip(app: &AppHandle) -> Result<PathBuf, String> {
     });
     let _ = app.emit("video-saved", serde_json::json!({
         "path": output_path.to_string_lossy(),
-        "name": file_name,
+        "name": name,
     }));
     crate::toast::show(app, "info", crate::toast::ToastCategory::Clip, "Clip saved", file_name);
     crate::sound::play(&settings.sound_effects.clip_saved);
@@ -1018,8 +1020,9 @@ async fn save_builtin_segments(app: &AppHandle, staging: &std::path::Path) -> Re
     let _ = std::fs::remove_dir_all(staging);
     saved?;
     let file_name = file_name_of(&output_path);
+    let name = super::relative_video_name(app, &output_path);
     let _ = filetime::set_file_mtime(&output_path, filetime::FileTime::now());
-    app.state::<Arc<crate::meta::MetaStore>>().set(file_name.clone(), crate::meta::VideoMeta {
+    app.state::<Arc<crate::meta::MetaStore>>().set(name.clone(), crate::meta::VideoMeta {
         created: Some(chrono::Utc::now().timestamp()),
         kind: Some("clip".to_string()),
         stream_info: None,
@@ -1028,7 +1031,7 @@ async fn save_builtin_segments(app: &AppHandle, staging: &std::path::Path) -> Re
     });
     let _ = app.emit("video-saved", serde_json::json!({
         "path": output_path.to_string_lossy(),
-        "name": file_name,
+        "name": name,
     }));
     log::info!("saved the built-in buffer's leftover segments as {file_name}");
     Ok(output_path)
@@ -1403,10 +1406,12 @@ enum SaveFrom {
 /// Reports a saved clip: the gallery event, toast, sound, and its metadata.
 fn announce_clip(app: &AppHandle, settings: &crate::config::Settings, output_path: &std::path::Path, game: Option<String>) {
     let file_name = output_path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    // Keyed like the gallery lists it: with the game folder.
+    let name = super::relative_video_name(app, output_path);
     // Same event as regular recordings; the gallery reloads on it.
     let _ = app.emit("video-saved", serde_json::json!({
         "path": output_path.to_string_lossy(),
-        "name": file_name,
+        "name": name,
     }));
     match &game {
         Some(game_app) => {
@@ -1430,7 +1435,7 @@ fn announce_clip(app: &AppHandle, settings: &crate::config::Settings, output_pat
         app: game,
         ..Default::default()
     };
-    app.state::<Arc<crate::meta::MetaStore>>().set(file_name.to_string(), video_meta);
+    app.state::<Arc<crate::meta::MetaStore>>().set(name, video_meta);
 
     let local_now = Local::now();
     log::info!("replay saved at {local_now}");
@@ -1521,8 +1526,10 @@ pub async fn recover_replay_buffer_crash(app: &AppHandle) -> Result<PathBuf, Str
     join_staged_segments(app, entries, &staging, container, &output_path).await?;
 
     let file_name = output_path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    // Keyed like the gallery lists it: with the game folder.
+    let name = super::relative_video_name(app, &output_path);
     let _ = filetime::set_file_mtime(&output_path, filetime::FileTime::now());
-    app.state::<Arc<crate::meta::MetaStore>>().set(file_name.to_string(), crate::meta::VideoMeta {
+    app.state::<Arc<crate::meta::MetaStore>>().set(name.clone(), crate::meta::VideoMeta {
         created: Some(chrono::Utc::now().timestamp()),
         kind: Some("clip".to_string()),
         stream_info: None,
@@ -1531,7 +1538,7 @@ pub async fn recover_replay_buffer_crash(app: &AppHandle) -> Result<PathBuf, Str
     });
     let _ = app.emit("video-saved", serde_json::json!({
         "path": output_path.to_string_lossy(),
-        "name": file_name,
+        "name": name,
     }));
     log::info!("crash recovery: recovered replay buffer footage as {file_name}");
     Ok(output_path)
