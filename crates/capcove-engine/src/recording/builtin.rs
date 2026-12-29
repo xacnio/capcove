@@ -27,6 +27,11 @@ fn hardware_encoders() -> &'static [telecine::HardwareEncoder] {
     })
 }
 
+/// The hardware encoders this machine has, as settings. Blocking on the first call.
+pub fn hardware_encoder_choices() -> Vec<EncoderChoice> {
+    hardware_encoders().iter().map(|e| choice_for(e.codec, &e.name)).collect()
+}
+
 /// The setting for a hardware encoder of `codec`, from its driver's name.
 fn choice_for(codec: VideoCodec, name: &str) -> EncoderChoice {
     let name = name.to_ascii_lowercase();

@@ -77,5 +77,5 @@
  "Track {}": "Parça {}",
  "Recording engine": "Kayıt motoru",
  "Built-in (experimental)": "Dahili (deneysel)",
- "Built-in records, streams and buffers replays in Capcove itself on the GPU, without ffmpeg. Software encoders and lossless always use ffmpeg.": "Dahili motor; kaydı, canlı yayını ve anında tekrar arabelleğini ffmpeg olmadan doğrudan Capcove içinde GPU'da işler. Yazılım kodlayıcılar ve kayıpsız kayıt her zaman ffmpeg kullanır."
+ "Built-in records, streams, buffers replays and exports clips in Capcove itself on the GPU, without ffmpeg. Software encoders and lossless always use ffmpeg.": "Dahili motor; kaydı, canlı yayını, anında tekrar arabelleğini ve klip dışa aktarmayı ffmpeg olmadan doğrudan Capcove içinde GPU'da işler. Yazılım kodlayıcılar ve kayıpsız kayıt her zaman ffmpeg kullanır."
 }

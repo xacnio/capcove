@@ -31,6 +31,8 @@ pub mod video_thumb;
 pub mod win_util;
 
 pub use host::AppHandle;
+/// The built-in recording engine, for the app's own exports.
+pub use telecine;
 
 /// Config and cache folder name, shared with every earlier release.
 pub const IDENTIFIER: &str = "dev.xacnio.capcove";

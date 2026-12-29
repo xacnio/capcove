@@ -672,7 +672,7 @@ impl CapcoveApp {
         let rows = vec![
             row(
                 t("Recording engine"),
-                Some(t("Built-in records, streams and buffers replays in Capcove itself on the GPU, without ffmpeg. Software encoders and lossless always use ffmpeg.")),
+                Some(t("Built-in records, streams, buffers replays and exports clips in Capcove itself on the GPU, without ffmpeg. Software encoders and lossless always use ffmpeg.")),
                 vec![self.select("recording-engine".into(), 260., label_of(&ENGINES, &engine).into(), engine_options, cx)],
             ),
             row(t("Capture cursor"), None, vec![self.toggle(&["video", "capture_cursor"], true, cx)]),
