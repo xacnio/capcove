@@ -98,6 +98,11 @@ pub(crate) fn rate_of(video: &VideoSettings) -> Result<telecine::RateControl, St
     })
 }
 
+/// The stream's CBR buffer in milliseconds, at least one.
+fn buffer_ms(secs: f32) -> u32 {
+    (secs.max(0.0) * 1000.0).round().max(1.0) as u32
+}
+
 /// NVENC's settings beyond the rate. Eight frames of lookahead with temporal AQ
 /// measured best: the worst frames gain 1-5 VMAF at the same size, for about half
 /// a percent more encoder load. Deeper lookahead and slower presets gained no more.
@@ -303,6 +308,7 @@ impl Factory {
             .clone()
             .stream(live.rtmp_url.clone())
             .rate_control(telecine::RateControl::Cbr { kbps: live.bitrate_kbps.max(100) })
+            .tuning(telecine::Tuning { cbr_buffer_ms: buffer_ms(live.cbr_buffer_secs), ..tuning(self.video.encoder_lookahead) })
             .fps(live.max_fps)
             .keyframe_interval(live.keyframe_interval_secs.max(1))
             .audio_codec(audio_codec);
