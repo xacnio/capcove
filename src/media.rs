@@ -114,6 +114,11 @@ impl VideoReader {
                 .ok()
                 .and_then(|value| u64::try_from(&value).ok())
                 .map(duration_from_ticks);
+            // Media Foundation misses the last fragment of a fragmented MP4 without an `mehd`.
+            let duration = match (duration, telecine::media::fragmented_length(path)) {
+                (Some(read), Some(fragments)) => Some(read.max(fragments)),
+                (read, fragments) => read.or(fragments),
+            };
             let audio_tracks = audio_tracks(&source.reader, path)?;
             source
                 .select_format(VIDEO, &MFMediaType_Video, &MFVideoFormat_RGB32)
