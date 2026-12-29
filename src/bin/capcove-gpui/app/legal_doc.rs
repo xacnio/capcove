@@ -11,6 +11,8 @@ use crate::theme::*;
 const TERMS: &str = include_str!("../../../../TERMS.md");
 const PRIVACY: &str = include_str!("../../../../PRIVACY.md");
 const LICENSE: &str = include_str!("../../../../LICENSE");
+/// The bundled programs that come under their own license.
+const THIRD_PARTY: &str = "Third-party software\n\nThe installer ships ffmpeg.exe and ffprobe.exe from FFmpeg (https://ffmpeg.org),\nbuild N-129746-g840e827cc0 by BtbN/FFmpeg-Builds, with x264 and x265. They are\nseparate programs that Capcove runs, licensed under the GNU General Public\nLicense version 3 (https://www.gnu.org/licenses/gpl-3.0.html), not under the\nMIT license above.\n\nFFmpeg source: https://github.com/FFmpeg/FFmpeg/tree/840e827cc0\nBuild scripts and library versions: https://github.com/BtbN/FFmpeg-Builds";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum LegalDoc {
@@ -244,7 +246,7 @@ impl CapcoveApp {
                 let (body, updated) = split_markdown(PRIVACY);
                 (markdown(doc, body), updated)
             }
-            LegalDoc::License => (plain(LICENSE), None),
+            LegalDoc::License => (plain(&format!("{}\n\n{THIRD_PARTY}", LICENSE.trim())), None),
         };
 
         let dialog = div()

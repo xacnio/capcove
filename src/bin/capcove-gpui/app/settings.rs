@@ -59,6 +59,7 @@ const CREDITS: &[(&str, &str, &str)] = &[
     ("Lucide", "ISC", "https://lucide.dev"),
     ("Material Icons", "Apache-2.0", "https://fonts.google.com/icons"),
     ("Simple Icons", "CC0-1.0", "https://simpleicons.org"),
+    ("FFmpeg", "GPL-3.0", "https://ffmpeg.org"),
 ];
 
 impl Page {

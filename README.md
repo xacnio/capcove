@@ -217,7 +217,7 @@ Capcove integrates with third-party services — Google Drive and YouTube for cl
 | [keyring-rs](https://github.com/open-source-cooperative/keyring-rs) | Cross-platform OS credential store access | MIT |
 | [zeroize](https://github.com/RustCrypto/utils/tree/master/zeroize) | Wipes OAuth tokens from memory when no longer needed | MIT / Apache-2.0 |
 | [trash](https://github.com/Byron/trash-rs) | Sends deleted recordings to the Recycle Bin instead of erasing them | MIT / Apache-2.0 |
-| [FFmpeg](https://ffmpeg.org) ([BtbN builds](https://github.com/BtbN/FFmpeg-Builds)) | Bundled encoder/muxer binary for recording, replay, and editing | GPL-3.0 (binary only — see [LICENSE](LICENSE)) |
+| [FFmpeg](https://ffmpeg.org) ([BtbN builds](https://github.com/BtbN/FFmpeg-Builds)) | Bundled encoder/muxer binary for recording, replay, and editing | GPL-3.0 (binary only — see [below](#ffmpeg)) |
 
 ## AI Disclosure
 
@@ -228,6 +228,10 @@ Going forward, maintenance, stability improvements, and new features will be dri
 ## License
 
 [MIT](LICENSE)
+
+### FFmpeg
+
+The installer ships `ffmpeg.exe` and `ffprobe.exe` from [FFmpeg](https://ffmpeg.org), build `N-129746-g840e827cc0` by [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds), with x264 and x265. They are separate programs that Capcove runs, licensed under the [GNU GPL version 3](https://www.gnu.org/licenses/gpl-3.0.html), not under the MIT license. Source: [FFmpeg at 840e827cc0](https://github.com/FFmpeg/FFmpeg/tree/840e827cc0); build scripts and library versions: [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds).
 
 ## Privacy Policy
 
