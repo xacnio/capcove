@@ -675,6 +675,11 @@ impl CapcoveApp {
                 Some(t("Built-in records, streams, buffers replays and exports clips in Capcove itself on the GPU, without ffmpeg. Software encoders always use ffmpeg.")),
                 vec![self.select("recording-engine".into(), 260., label_of(&ENGINES, &engine).into(), engine_options, cx)],
             ),
+            row(
+                t("Lookahead"),
+                Some(t("Built-in engine on NVIDIA. Looks 8 frames ahead to spend bits where scenes get hard: noticeably better fast motion at the same file size, for a little more GPU work.")),
+                vec![self.toggle(&["video", "encoder_lookahead"], true, cx)],
+            ),
             row(t("Capture cursor"), None, vec![self.toggle(&["video", "capture_cursor"], true, cx)]),
             row(
                 t("Exclude overlay windows"),

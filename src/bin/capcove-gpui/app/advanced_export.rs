@@ -148,7 +148,7 @@ impl CapcoveApp {
             audio_codec: export.audio_codec.clone(),
             container: Some(export.container.clone()),
             height: (export.resolution != "native").then(|| dimensions(&export.resolution).1 as u32),
-            builtin: clip_export::uses_builtin(&crate::settings::Settings::load()),
+            ..clip_export::Options::from_settings(&crate::settings::Settings::load())
         };
         let (path, start_ms, end_ms) = (export.source.path.clone(), export.start_ms, export.end_ms);
         cx.background_spawn({

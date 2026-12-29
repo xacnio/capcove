@@ -77,5 +77,7 @@
  "Track {}": "Parça {}",
  "Recording engine": "Kayıt motoru",
  "Built-in (experimental)": "Dahili (deneysel)",
+ "Lookahead": "İleriye bakış",
+ "Built-in engine on NVIDIA. Looks 8 frames ahead to spend bits where scenes get hard: noticeably better fast motion at the same file size, for a little more GPU work.": "NVIDIA'da dahili motor. 8 kare ileriye bakıp bitleri sahnenin zorlaştığı yere harcar: aynı dosya boyutunda hızlı hareket belirgin şekilde daha iyi olur, GPU'ya biraz daha iş düşer.",
  "Built-in records, streams, buffers replays and exports clips in Capcove itself on the GPU, without ffmpeg. Software encoders always use ffmpeg.": "Dahili motor; kaydı, canlı yayını, anında tekrar arabelleğini ve klip dışa aktarmayı ffmpeg olmadan doğrudan Capcove içinde GPU'da işler. Yazılım kodlayıcılar her zaman ffmpeg kullanır."
 }

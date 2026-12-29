@@ -692,6 +692,10 @@ pub struct VideoSettings {
     /// See `RecordingEngine`.
     #[serde(default)]
     pub recording_engine: RecordingEngine,
+    /// Built-in engine on NVIDIA: look a few frames ahead and use temporal AQ.
+    /// Better worst frames for a little more encoder work and delay.
+    #[serde(default = "default_true")]
+    pub encoder_lookahead: bool,
     /// Shared YouTube live settings.
     #[serde(default)]
     pub youtube_live: YoutubeLiveSettings,
@@ -720,6 +724,7 @@ impl Default for VideoSettings {
             toast_categories: ToastCategorySettings::default(),
             minimized_behavior: MinimizedBehavior::default(),
             recording_engine: RecordingEngine::default(),
+            encoder_lookahead: true,
             youtube_live: YoutubeLiveSettings::default(),
         }
     }

@@ -23,6 +23,8 @@ pub struct Options {
     pub height: Option<u32>,
     /// The built-in engine is picked in the settings.
     pub builtin: bool,
+    /// The built-in engine's NVENC lookahead setting.
+    pub lookahead: bool,
 }
 
 impl Options {
@@ -39,6 +41,7 @@ impl Options {
             container: None,
             height: None,
             builtin: uses_builtin(settings),
+            lookahead: settings.get(&["video", "encoder_lookahead"]).and_then(|v| v.as_bool()).unwrap_or(true),
         }
     }
 }
@@ -190,6 +193,7 @@ fn export_builtin(
     let mut export = telecine::Export::new(source, output)
         .range(ms(start_ms)..ms(end_ms))
         .encoder(Encoder::Hardware)
+        .tuning(capcove_engine::recording::builtin::tuning(options.lookahead))
         .codec(codec)
         .rate(rate)
         .audio_codec(audio);
