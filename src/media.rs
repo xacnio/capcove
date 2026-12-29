@@ -78,15 +78,24 @@ impl VideoFrame {
 
 /// A synchronous preview decoder. Open and use it on a playback worker thread.
 pub struct VideoReader {
-    source: MediaSource,
+    video: Video,
     info: VideoInfo,
-    layout: FrameLayout,
+}
+
+/// Media Foundation, or NVDEC for what it has no decoder for.
+enum Video {
+    Media { source: MediaSource, layout: FrameLayout },
+    Nvdec {
+        frames: telecine::NvdecFrames,
+        // Keeps COM and Media Foundation up for it.
+        _source: MediaSource,
+    },
 }
 
 impl VideoReader {
-    /// Decodes on the CPU.
+    /// Decodes on the CPU, or on NVDEC when Media Foundation can't.
     pub fn open(path: &Path) -> Result<Self> {
-        Self::open_with(path, Decode::Software)
+        Self::open_with(path, Decode::Software).or_else(|error| Self::open_nvdec(path).map_err(|_| error))
     }
 
     /// Decodes on the GPU when `hardware` is set and the GPU can handle the
@@ -101,13 +110,16 @@ impl VideoReader {
     }
 
     pub fn is_hardware(&self) -> bool {
-        self.source._gpu.is_some()
+        match &self.video {
+            Video::Media { source, .. } => source._gpu.is_some(),
+            Video::Nvdec { .. } => true,
+        }
     }
 
-    fn open_with(path: &Path, decode: Decode) -> Result<Self> {
-        let source = MediaSource::open(path, decode)?;
+    /// Length, audio tracks and size of `path` from Media Foundation's demuxer.
+    fn describe(source: &MediaSource, path: &Path, (width, height): (u32, u32)) -> Result<VideoInfo> {
         // SAFETY: `source` keeps Media Foundation and COM alive on this thread.
-        let (layout, info) = unsafe {
+        unsafe {
             let duration = source
                 .reader
                 .GetPresentationAttribute(MF_SOURCE_READER_MEDIASOURCE.0 as u32, &MF_PD_DURATION)
@@ -119,24 +131,24 @@ impl VideoReader {
                 (Some(read), Some(fragments)) => Some(read.max(fragments)),
                 (read, fragments) => read.or(fragments),
             };
-            let audio_tracks = audio_tracks(&source.reader, path)?;
-            source
-                .select_format(VIDEO, &MFMediaType_Video, &MFVideoFormat_RGB32)
-                .context("Decoding video to RGB32")?;
-            let layout = FrameLayout::read(&source.reader)?;
-            let info = VideoInfo {
-                duration,
-                width: layout.width,
-                height: layout.height,
-                audio_tracks,
-            };
-            (layout, info)
-        };
-        Ok(Self {
-            source,
-            info,
-            layout,
-        })
+            Ok(VideoInfo { duration, width, height, audio_tracks: audio_tracks(&source.reader, path)? })
+        }
+    }
+
+    fn open_nvdec(path: &Path) -> Result<Self> {
+        let source = MediaSource::open(path, Decode::Plain)?;
+        let frames = telecine::NvdecFrames::open(path).context("Decoding on NVDEC")?;
+        let info = Self::describe(&source, path, frames.size())?;
+        Ok(Self { video: Video::Nvdec { frames, _source: source }, info })
+    }
+
+    fn open_with(path: &Path, decode: Decode) -> Result<Self> {
+        let source = MediaSource::open(path, decode)?;
+        let mut info = Self::describe(&source, path, (0, 0))?;
+        source.select_format(VIDEO, &MFMediaType_Video, &MFVideoFormat_RGB32).context("Decoding video to RGB32")?;
+        let layout = FrameLayout::read(&source.reader)?;
+        (info.width, info.height) = (layout.width, layout.height);
+        Ok(Self { video: Video::Media { source, layout }, info })
     }
 
     pub fn info(&self) -> &VideoInfo {
@@ -144,30 +156,42 @@ impl VideoReader {
     }
 
     pub fn next_frame(&mut self) -> Result<Option<VideoFrame>> {
-        self.read_sample()?
-            .map(|(sample, ticks)| self.layout.frame(&sample, ticks))
-            .transpose()
+        match &mut self.video {
+            Video::Media { .. } => self
+                .read_sample()?
+                .map(|(sample, ticks)| self.layout().frame(&sample, ticks))
+                .transpose(),
+            Video::Nvdec { frames, .. } => Ok(frames.read()?.map(|(timestamp, picture)| VideoFrame {
+                timestamp,
+                width: picture.width,
+                height: picture.height,
+                pixels: picture.pixels,
+            })),
+        }
     }
 
     /// Returns the first frame at or after the seek. At EOF the last decoded
     /// frame is returned, if the source gave us one.
     pub fn seek(&mut self, position: Duration) -> Result<Option<VideoFrame>> {
-        let ticks = i64::try_from(position.as_nanos() / 100).context("Video seek out of range")?;
-        // SAFETY: GUID_NULL selects 100 ns ticks represented by VT_I8.
-        unsafe {
-            self.source
-                .reader
-                .SetCurrentPosition(&GUID::zeroed(), &PROPVARIANT::from(ticks))
+        let ticks = self.go_to(position)?;
+        if let Video::Nvdec { .. } = self.video {
+            let mut last = None;
+            while let Some(frame) = self.next_frame()? {
+                if frame.timestamp >= position {
+                    return Ok(Some(frame));
+                }
+                last = Some(frame);
+            }
+            return Ok(last);
         }
-        .context("Seeking video")?;
         // The source can seek to a keyframe before the request. Skip earlier
         // samples without copying their pixels into CPU memory.
         let mut last = None;
         while let Some((sample, timestamp)) = self.read_sample()? {
             if timestamp >= ticks {
-                return Ok(Some(self.layout.frame(&sample, timestamp)?));
+                return Ok(Some(self.layout().frame(&sample, timestamp)?));
             }
-            last = Some((sample, timestamp, self.layout));
+            last = Some((sample, timestamp, self.layout()));
         }
         last.map(|(sample, timestamp, layout)| layout.frame(&sample, timestamp))
             .transpose()
@@ -176,24 +200,39 @@ impl VideoReader {
     /// Jumps to the keyframe at or before `position` and returns it. Much
     /// cheaper than `seek`, for scrubbing and previews.
     pub fn seek_keyframe(&mut self, position: Duration) -> Result<Option<VideoFrame>> {
-        let ticks = i64::try_from(position.as_nanos() / 100).context("Video seek out of range")?;
-        // SAFETY: GUID_NULL selects 100 ns ticks represented by VT_I8.
-        unsafe {
-            self.source
-                .reader
-                .SetCurrentPosition(&GUID::zeroed(), &PROPVARIANT::from(ticks))
-        }
-        .context("Seeking video")?;
+        self.go_to(position)?;
         self.next_frame()
     }
 
+    /// Moves to the keyframe at or before `position`, in 100 ns ticks.
+    fn go_to(&mut self, position: Duration) -> Result<i64> {
+        let ticks = i64::try_from(position.as_nanos() / 100).context("Video seek out of range")?;
+        match &mut self.video {
+            // SAFETY: GUID_NULL selects 100 ns ticks represented by VT_I8.
+            Video::Media { source, .. } => unsafe {
+                source.reader.SetCurrentPosition(&GUID::zeroed(), &PROPVARIANT::from(ticks))
+            }
+            .context("Seeking video")?,
+            Video::Nvdec { frames, .. } => frames.seek(position).context("Seeking video")?,
+        }
+        Ok(ticks)
+    }
+
+    fn layout(&self) -> FrameLayout {
+        match &self.video {
+            Video::Media { layout, .. } => *layout,
+            Video::Nvdec { .. } => unreachable!("NVDEC frames need no layout"),
+        }
+    }
+
     fn read_sample(&mut self) -> Result<Option<(IMFSample, i64)>> {
+        let Video::Media { source, layout } = &mut self.video else { return Ok(None) };
         loop {
-            let (sample, timestamp, flags) = self.source.read(VIDEO)?;
+            let (sample, timestamp, flags) = source.read(VIDEO)?;
             if flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED.0 as u32 != 0 {
-                self.layout = FrameLayout::read(&self.source.reader)?;
-                self.info.width = self.layout.width;
-                self.info.height = self.layout.height;
+                *layout = FrameLayout::read(&source.reader)?;
+                self.info.width = layout.width;
+                self.info.height = layout.height;
             }
             if let Some(sample) = sample {
                 return Ok(Some((sample, timestamp)));
@@ -493,7 +532,10 @@ impl FrameLayout {
                 Ok(stride) => stride as i32,
                 Err(_) => MFGetStrideForBitmapInfoHeader(MFVideoFormat_RGB32.data1, coded_width)?,
             };
+            // The converted output can lose the file's aperture, as with HEVC in MP4 (1088 rows).
+            let native = source.GetNativeMediaType(VIDEO, 0).ok();
             let (left, top, width, height) = visible_area(&format)
+                .or_else(|| native.as_ref().and_then(|native| visible_area(native)))
                 .filter(|&(left, top, width, height)| {
                     width > 0 && height > 0 && left + width <= coded_width && top + height <= coded_height
                 })
@@ -688,5 +730,47 @@ mod tests {
             stride: 8,
         };
         assert!(layout.copy_rows(&[0; 11], 0, 8).is_err());
+    }
+}
+
+#[cfg(test)]
+mod nvdec_tests {
+    use super::*;
+
+    /// Plays, seeks and scrubs the files in CAPCOVE_NVDEC_DIR through Media Foundation and NVDEC.
+    #[test]
+    #[ignore = "needs an NVIDIA GPU and CAPCOVE_NVDEC_DIR"]
+    fn nvdec_plays_like_media_foundation() {
+        let dir = std::path::PathBuf::from(std::env::var("CAPCOVE_NVDEC_DIR").unwrap());
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            let mut media = VideoReader::open_with(&path, Decode::Software).unwrap();
+            let mut nvdec = VideoReader::open_nvdec(&path).unwrap();
+            assert_eq!((media.info.width, media.info.height), (nvdec.info.width, nvdec.info.height));
+            assert_eq!(media.info.duration, nvdec.info.duration);
+            assert_eq!(media.info.audio_tracks.len(), nvdec.info.audio_tracks.len());
+            let diff = |a: &VideoFrame, b: &VideoFrame| {
+                assert_eq!((a.width, a.height), (b.width, b.height));
+                a.pixels.iter().zip(&b.pixels).map(|(x, y)| x.abs_diff(*y) as f64).sum::<f64>() / a.pixels.len() as f64
+            };
+            let started = std::time::Instant::now();
+            let mut count = 0;
+            while nvdec.next_frame().unwrap().is_some() {
+                count += 1;
+            }
+            let fps = count as f64 / started.elapsed().as_secs_f64();
+            let mut notes = Vec::new();
+            for at in [0, 5_000, 7_533, 19_990] {
+                let at = Duration::from_millis(at);
+                let (a, b) = (media.seek(at).unwrap().unwrap(), nvdec.seek(at).unwrap().unwrap());
+                notes.push(format!("seek {at:?}: {:?}/{:?} diff {:.2}", a.timestamp, b.timestamp, diff(&a, &b)));
+                let (a, b) = (media.seek_keyframe(at).unwrap().unwrap(), nvdec.seek_keyframe(at).unwrap().unwrap());
+                notes.push(format!("key {:?}/{:?}", a.timestamp, b.timestamp));
+                let (a, b) = (media.next_frame().unwrap().unwrap(), nvdec.next_frame().unwrap().unwrap());
+                notes.push(format!("next {:?}/{:?} diff {:.2}", a.timestamp, b.timestamp, diff(&a, &b)));
+            }
+            eprintln!("{name}: {count} frames at {fps:.0} fps\n  {}", notes.join("\n  "));
+        }
     }
 }

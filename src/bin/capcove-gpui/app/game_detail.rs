@@ -12,7 +12,7 @@ use serde_json::Value;
 
 use super::menus::edit_text;
 use super::settings::switch;
-use super::settings_capture::{SetValue, AUDIO_CODECS, BITRATES, CONTAINERS, ENCODERS, FPS_OPTIONS, RESOLUTIONS};
+use super::settings_capture::{SetValue, AUDIO_CODECS, BITRATES, CONTAINERS, FPS_OPTIONS, RESOLUTIONS};
 use super::{icon, CapcoveApp};
 use crate::games::{self, Game};
 use crate::theme::*;
