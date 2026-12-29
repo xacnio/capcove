@@ -96,7 +96,8 @@ pub fn toggle(at: (i32, i32), buffering: bool, logo: Arc<Image>, cx: &mut App) {
     };
     let opened = cx.open_window(options, |window, cx| {
         let frosted = glass::acrylic(window);
-        settle(window, x, y, cx);
+        pin(window, x, y, true, cx);
+        close_on_outside_click(window, cx, close);
         cx.new(|cx: &mut Context<TrayMenu>| {
             let focus = cx.focus_handle();
             window.focus(&focus);
@@ -207,14 +208,16 @@ fn place(at: (i32, i32), width: f32, height: f32) -> (i32, i32, f32) {
     }
 }
 
-/// Exact physical position, rounded corners, and the foreground.
-pub(super) fn settle(window: &mut Window, x: i32, y: i32, cx: &mut App) {
-    window.defer(cx, move |window, _| {
+/// Puts the content's top left corner at `x`, `y` (physical pixels), rounds the
+/// corners, keeps the window above others, and gives it the foreground if `activate`.
+pub(super) fn pin(window: &mut Window, x: i32, y: i32, activate: bool, cx: &mut App) {
+    desktop::after_update(window, cx, move |hwnd| {
+        use windows::Win32::Foundation::{POINT, RECT};
         use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
+        use windows::Win32::Graphics::Gdi::ClientToScreen;
         use windows::Win32::UI::WindowsAndMessaging::{
-            SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOSIZE, SWP_SHOWWINDOW,
+            GetWindowRect, SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOSIZE, SWP_SHOWWINDOW,
         };
-        let Some(hwnd) = desktop::hwnd(window) else { return };
         let corners = DWMWCP_ROUND;
         unsafe {
             let _ = DwmSetWindowAttribute(
@@ -223,10 +226,50 @@ pub(super) fn settle(window: &mut Window, x: i32, y: i32, cx: &mut App) {
                 &corners as *const _ as *const _,
                 std::mem::size_of_val(&corners) as u32,
             );
+            // The frame is wider than the content.
+            let (mut frame, mut content) = (RECT::default(), POINT::default());
+            let (x, y) = match GetWindowRect(hwnd, &mut frame).is_ok() && ClientToScreen(hwnd, &mut content).as_bool() {
+                true => (x - (content.x - frame.left), y - (content.y - frame.top)),
+                false => (x, y),
+            };
             let _ = SetWindowPos(hwnd, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
         }
-        super::picker::take_foreground(hwnd);
+        if activate {
+            super::picker::take_foreground(hwnd);
+        }
     });
+}
+
+/// Closes the window on a mouse press outside it. Activation alone misses
+/// this when the window never got the foreground.
+pub(super) fn close_on_outside_click(window: &Window, cx: &mut App, close: fn(&mut Window)) {
+    let Some(hwnd) = desktop::hwnd(window) else { return };
+    let hwnd = hwnd.0 as isize;
+    window
+        .spawn(cx, async move |cx| loop {
+            cx.background_executor().timer(Duration::from_millis(40)).await;
+            let outside = pressed_outside(hwnd);
+            if cx.update(|window, _| if outside { close(window) }).is_err() || outside {
+                return;
+            }
+        })
+        .detach();
+}
+
+fn pressed_outside(hwnd: isize) -> bool {
+    use windows::Win32::Foundation::{HWND, POINT, RECT};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON};
+    use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetWindowRect};
+    unsafe {
+        if ![VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].iter().any(|key| GetAsyncKeyState(key.0 as i32) as u16 & 0x8000 != 0) {
+            return false;
+        }
+        let (mut at, mut rect) = (POINT::default(), RECT::default());
+        if GetCursorPos(&mut at).is_err() || GetWindowRect(HWND(hwnd as *mut _), &mut rect).is_err() {
+            return false;
+        }
+        at.x < rect.left || at.x >= rect.right || at.y < rect.top || at.y >= rect.bottom
+    }
 }
 
 fn keycap(key: String) -> AnyElement {

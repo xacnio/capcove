@@ -51,12 +51,11 @@ pub(super) fn open(game: Option<String>, cx: &mut App) {
     };
     let opened = cx.open_window(options, |window, cx| {
         let frosted = glass::acrylic(window);
+        super::tray_menu::pin(window, x, y, false, cx);
         cx.new(|_| PendingClip { game, frosted, busy: None, error: None })
     });
     if let Ok(handle) = opened {
-        let handle: AnyWindowHandle = handle.into();
-        OPEN.with(|slot| *slot.borrow_mut() = Some(handle));
-        pin(handle, x, y, cx);
+        OPEN.with(|slot| *slot.borrow_mut() = Some(handle.into()));
     }
 }
 
@@ -77,37 +76,6 @@ fn place() -> (i32, i32, f32) {
         let gap = (16. * scale) as i32;
         ((work.right - w - gap).max(work.left), (work.bottom - h - gap).max(work.top), scale)
     }
-}
-
-/// Exact physical position, rounded corners, and above other windows. Runs
-/// outside any update, so the window still hears that it moved.
-fn pin(handle: AnyWindowHandle, x: i32, y: i32, cx: &mut App) {
-    cx.spawn(async move |cx| {
-        use windows::Win32::Foundation::{POINT, RECT};
-        use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
-        use windows::Win32::Graphics::Gdi::ClientToScreen;
-        use windows::Win32::UI::WindowsAndMessaging::{
-            GetWindowRect, SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOSIZE, SWP_SHOWWINDOW,
-        };
-        let Ok(Some(hwnd)) = handle.update(cx, |_, window, _| super::desktop::hwnd(window)) else { return };
-        let corners = DWMWCP_ROUND;
-        unsafe {
-            let _ = DwmSetWindowAttribute(
-                hwnd,
-                DWMWA_WINDOW_CORNER_PREFERENCE,
-                &corners as *const _ as *const _,
-                std::mem::size_of_val(&corners) as u32,
-            );
-            // The frame is wider than the content; line the content up with the corner instead.
-            let (mut frame, mut content) = (RECT::default(), POINT::default());
-            let (x, y) = match GetWindowRect(hwnd, &mut frame).is_ok() && ClientToScreen(hwnd, &mut content).as_bool() {
-                true => (x - (content.x - frame.left), y - (content.y - frame.top)),
-                false => (x, y),
-            };
-            let _ = SetWindowPos(hwnd, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
-        }
-    })
-    .detach();
 }
 
 fn close(window: &mut Window) {

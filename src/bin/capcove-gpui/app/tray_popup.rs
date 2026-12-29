@@ -72,7 +72,8 @@ pub fn toggle(rect: (i32, i32, i32, i32), app: WeakEntity<CapcoveApp>, logo: Arc
     };
     let opened = cx.open_window(options, |window, cx| {
         let frosted = glass::acrylic(window);
-        super::tray_menu::settle(window, x, y, cx);
+        super::tray_menu::pin(window, x, y, true, cx);
+        super::tray_menu::close_on_outside_click(window, cx, close);
         cx.new(|cx: &mut Context<TrayPopup>| {
             let focus = cx.focus_handle();
             window.focus(&focus);

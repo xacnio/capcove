@@ -331,6 +331,14 @@ impl Hotkeys {
     }
 }
 
+/// Runs `f` with the window's handle once the current update is over. Messages
+/// it causes inside an update, such as a move or activation, never reach the window.
+pub(super) fn after_update(window: &Window, cx: &mut gpui::App, f: impl FnOnce(windows::Win32::Foundation::HWND) + 'static) -> bool {
+    let Some(hwnd) = hwnd(window) else { return false };
+    cx.spawn(async move |_| f(hwnd)).detach();
+    true
+}
+
 pub(super) fn hwnd(window: &Window) -> Option<windows::Win32::Foundation::HWND> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     match HasWindowHandle::window_handle(window).ok()?.as_raw() {
