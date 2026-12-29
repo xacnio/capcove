@@ -643,9 +643,12 @@ pub(crate) async fn ensure_thumbnail_cached(app: &AppHandle, name: &str) -> Resu
     })
     .await
     .map_err(|e| e.to_string())?;
+    // Media Foundation reads no MPEG-TS and HEVC only with its extension; the ffmpeg engine
+    // makes those with ffmpeg, the built-in one goes without.
+    let builtin = app.state::<Arc<ConfigStore>>().get().video.recording_engine == crate::config::RecordingEngine::Builtin;
     match made {
         Ok(()) => return Ok(cache_path),
-        // Media Foundation reads no MPEG-TS and HEVC only with its extension.
+        Err(e) if builtin => return Err(format!("no thumbnail for '{name}': {e}")),
         Err(e) => log::info!("thumbnail of '{name}' falls back to ffmpeg: {e}"),
     }
 

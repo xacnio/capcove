@@ -685,8 +685,9 @@ pub async fn start_replay_buffer_with_target(app: &AppHandle, override_target: O
                 return Ok(());
             }
             Err(e) => {
-                log::warn!("built-in engine couldn't start the replay buffer ({e}), using ffmpeg");
+                log::error!("built-in engine couldn't start the replay buffer: {e}");
                 let _ = telecine::clear_replay_segments(&segment_dir);
+                return Err(e);
             }
         }
     }

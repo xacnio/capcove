@@ -112,16 +112,25 @@ pub fn tuning(lookahead: bool) -> telecine::Tuning {
 /// The built-in engine's settings for `video`, or why it can't record them.
 pub(crate) fn plan(video: &VideoSettings) -> Result<Plan, String> {
     use EncoderChoice::*;
-    let (codec, encoder) = match &video.encoder {
-        Auto => {
-            let found = hardware_encoders().iter().find(|e| e.codec == VideoCodec::H264).ok_or("no hardware H.264 encoder")?;
-            (VideoCodec::H264, choice_for(VideoCodec::H264, &found.name))
-        }
-        NvencH264 | AmfH264 | QsvH264 => (VideoCodec::H264, video.encoder.clone()),
-        NvencHevc | AmfHevc | QsvHevc => (VideoCodec::Hevc, video.encoder.clone()),
-        NvencAv1 | AmfAv1 | QsvAv1 => (VideoCodec::Av1, video.encoder.clone()),
-        X264Software | X265Software | SvtAv1 | AomAv1 => return Err("software encoders record with ffmpeg".into()),
+    // A software encoder (left over, or from a game's overrides) records its codec on the GPU.
+    let (codec, picked) = match &video.encoder {
+        Auto | X264Software => (VideoCodec::H264, false),
+        X265Software => (VideoCodec::Hevc, false),
+        SvtAv1 | AomAv1 => (VideoCodec::Av1, false),
+        NvencH264 | AmfH264 | QsvH264 => (VideoCodec::H264, true),
+        NvencHevc | AmfHevc | QsvHevc => (VideoCodec::Hevc, true),
+        NvencAv1 | AmfAv1 | QsvAv1 => (VideoCodec::Av1, true),
     };
+    let name = match codec {
+        VideoCodec::H264 => "H.264",
+        VideoCodec::Hevc => "HEVC",
+        VideoCodec::Av1 => "AV1",
+    };
+    let found = hardware_encoders()
+        .iter()
+        .find(|e| e.codec == codec)
+        .ok_or_else(|| format!("This PC has no hardware {name} encoder for the built-in engine. Pick another codec, or the ffmpeg engine in the recording settings."))?;
+    let encoder = if picked { video.encoder.clone() } else { choice_for(codec, &found.name) };
     let rate = rate_of(video)?;
     let (audio_codec, audio_kbps) = audio_codec_of(video.audio_codec);
     let mut builder = RecorderBuilder::replay_only(0)
@@ -768,6 +777,19 @@ pub(crate) fn repair(path: &Path, container: &VideoContainer) -> Result<bool, St
 mod tests {
     use super::*;
     use crate::host::Manager;
+
+    /// Software encoders record their codec on the machine's hardware encoder.
+    #[test]
+    #[ignore = "needs a hardware H.264 and HEVC encoder"]
+    fn plans_software_encoders_on_the_gpu() {
+        let mut video = VideoSettings::default();
+        for (software, codec) in [(EncoderChoice::X264Software, VideoCodec::H264), (EncoderChoice::X265Software, VideoCodec::Hevc)] {
+            video.encoder = software;
+            let plan = plan(&video).unwrap();
+            assert_eq!(plan.codec, codec);
+            assert!(hardware_encoder_choices().contains(&plan.encoder));
+        }
+    }
 
     /// A session on the primary monitor with a pause, a second file and, given CAPCOVE_TEST_RTMP,
     /// a stream to a local server; checks the events, the files and the crash marker, never the

@@ -47,6 +47,12 @@ pub(super) const ENCODERS: [(&str, &str); 14] = [
     ("svt_av1", "SVT-AV1"),
     ("aom_av1", "AOM AV1"),
 ];
+
+/// The encoders that run on the CPU, which only the ffmpeg engine has.
+pub(super) fn is_software_encoder(id: &str) -> bool {
+    matches!(id, "x264_software" | "x265_software" | "svt_av1" | "aom_av1")
+}
+
 pub(super) const CONTAINERS: [(&str, &str); 5] = [
     ("mp4", "MP4"),
     ("mkv", "MKV"),

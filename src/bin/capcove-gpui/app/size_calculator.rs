@@ -158,6 +158,7 @@ impl CapcoveApp {
     ) -> AnyElement {
         let label = label_of(&ENCODERS, current);
         let current = current.to_owned();
+        let builtin = self.builtin_engine();
         let entity = cx.entity();
         self.popover(
             id.into(),
@@ -188,7 +189,7 @@ impl CapcoveApp {
                     .max_h(px(256.))
                     .overflow_y_scroll()
                     .p(px(4.))
-                    .children(ENCODER_GROUPS.iter().map(|(group, options)| {
+                    .children(ENCODER_GROUPS.iter().filter(move |(group, _)| !(builtin && *group == "Software")).map(|(group, options)| {
                         div()
                             .child(
                                 div()

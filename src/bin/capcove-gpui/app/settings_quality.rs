@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use super::settings::{card, row, SelectOption};
 use super::settings_capture::{
-    bitrate_label, option_list, uses_bitrate, uses_quality, AUDIO_CODECS, BITRATES, CONTAINERS, ENCODERS,
+    bitrate_label, is_software_encoder, option_list, uses_bitrate, uses_quality, AUDIO_CODECS, BITRATES, CONTAINERS, ENCODERS,
     FPS_OPTIONS, QUALITIES, RATE_CONTROLS, RESOLUTIONS,
 };
 use super::{icon, CapcoveApp};
@@ -161,6 +161,17 @@ fn disclosure(id: &'static str, icon_name: &'static str, label: &'static str, op
 }
 
 impl CapcoveApp {
+    /// Whether the built-in engine is picked, which has no software encoders.
+    pub(super) fn builtin_engine(&self) -> bool {
+        self.str_at(VIDEO, "recording_engine").as_deref() == Some("builtin")
+    }
+
+    /// The encoders the picked engine offers.
+    pub(super) fn offered_encoders(&self) -> Vec<(&'static str, &'static str)> {
+        let builtin = self.builtin_engine();
+        ENCODERS.into_iter().filter(|(id, _)| !(builtin && is_software_encoder(id))).collect()
+    }
+
     fn video_str(&self, key: &str, default: &str) -> String {
         self.str_at(VIDEO, key).unwrap_or_else(|| default.to_owned())
     }
@@ -370,7 +381,7 @@ impl CapcoveApp {
                 label_of(&ENCODERS, &encoder),
                 None,
                 false,
-                pairs(&ENCODERS),
+                pairs(&self.offered_encoders()),
                 Value::from(encoder.as_str()),
                 cx,
             ),
@@ -463,7 +474,7 @@ impl CapcoveApp {
                 t("Auto").to_owned(),
                 GuideRow { value: "auto", tag: None, recommended: true, scores: [10, 4, 10], tip: AUTO_TIP.into() },
             ))
-            .chain(ENCODER_SCORES.iter().map(|&(value, tag, vendor, codec, scores)| {
+            .chain(ENCODER_SCORES.iter().filter(|e| !(self.builtin_engine() && is_software_encoder(e.0))).map(|&(value, tag, vendor, codec, scores)| {
                 (
                     label_of(&ENCODERS, value),
                     GuideRow {
@@ -656,7 +667,12 @@ impl CapcoveApp {
             .iter()
             .map(|&(value, label)| {
                 let pick: Rc<dyn Fn(&mut CapcoveApp)> =
-                    Rc::new(move |this| this.set_setting(&["video", "recording_engine"], Value::from(value)));
+                    Rc::new(move |this| {
+                        this.set_setting(&["video", "recording_engine"], Value::from(value));
+                        if value == "builtin" && this.str_at(VIDEO, "encoder").as_deref().is_some_and(is_software_encoder) {
+                            this.set_setting(&["video", "encoder"], Value::from("auto"));
+                        }
+                    });
                 (SharedString::from(label), value == engine, pick)
             })
             .collect();
@@ -672,7 +688,7 @@ impl CapcoveApp {
         let rows = vec![
             row(
                 t("Recording engine"),
-                Some(t("Built-in records, streams, buffers replays and exports clips in Capcove itself on the GPU, without ffmpeg. Software encoders always use ffmpeg.")),
+                Some(t("Built-in records, streams, buffers replays and exports clips in Capcove itself on the GPU, without ffmpeg. It has no software encoders.")),
                 vec![self.select("recording-engine".into(), 260., label_of(&ENGINES, &engine).into(), engine_options, cx)],
             ),
             row(

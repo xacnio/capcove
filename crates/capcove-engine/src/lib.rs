@@ -108,11 +108,13 @@ pub fn start(paths: host::Paths) -> AppHandle {
     }
     sync::start(&app);
     toast::preload(&app);
-    if integrity::ffmpeg_sidecar(&app).is_err() {
+    // The built-in engine needs neither ffmpeg nor its encoder probes.
+    let ffmpeg_engine = store.get().video.recording_engine == config::RecordingEngine::Ffmpeg;
+    if ffmpeg_engine && integrity::ffmpeg_sidecar(&app).is_err() {
         notify_error(&app, "ffmpeg/ffprobe failed an integrity check — recording and export are disabled until you reinstall Capcove.");
     }
     host::async_runtime::spawn_blocking(|| win_util::capability_status(win_util::CapabilityKind::BorderlessCapture));
-    {
+    if ffmpeg_engine {
         let app = app.clone();
         host::async_runtime::spawn(async move {
             // The probes start the GPU driver in several ffmpeg runs; wait

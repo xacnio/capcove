@@ -1179,9 +1179,8 @@ impl Prepared {
         plan_audio_sources(&self.video.audio, self.game_pid, self.force_own_audio)
     }
 
-    /// Switches to ffmpeg after the built-in engine failed to start.
-    async fn fall_back_to_ffmpeg(&mut self, app: &AppHandle) -> Result<(), String> {
-        self.builtin = None;
+    /// Sets up the ffmpeg engine: its encoder and audio.
+    async fn use_ffmpeg(&mut self, app: &AppHandle) -> Result<(), String> {
         if let Err(e) = crate::integrity::ffmpeg_sidecar(app) {
             return Err(format!("ffmpeg is unavailable — {e}"));
         }
@@ -1268,17 +1267,12 @@ async fn prepare(app: &AppHandle, game_name: Option<&str>, game_pid: Option<u32>
 
     let builtin = if video.recording_engine == crate::config::RecordingEngine::Builtin {
         let settings = video.clone();
-        match crate::host::async_runtime::spawn_blocking(move || builtin::plan(&settings)).await {
-            Ok(Ok(plan)) => Some(plan),
-            Ok(Err(reason)) => {
-                log::info!("built-in engine can't record this ({reason}), using ffmpeg");
-                None
-            }
-            Err(e) => {
-                log::warn!("built-in engine plan failed: {e}");
-                None
-            }
-        }
+        let plan = crate::host::async_runtime::spawn_blocking(move || builtin::plan(&settings))
+            .await
+            .map_err(|e| e.to_string())
+            .and_then(|r| r)
+            .inspect_err(|e| log::error!("cannot start recording on the built-in engine — {e}"))?;
+        Some(plan)
     } else {
         None
     };
@@ -1295,14 +1289,13 @@ async fn prepare(app: &AppHandle, game_name: Option<&str>, game_pid: Option<u32>
     };
     if prepared.builtin.is_none() {
         // Fail fast if ffmpeg can't run; otherwise capture starts but never writes, like a silent hang.
-        prepared.fall_back_to_ffmpeg(app).await.inspect_err(|e| log::error!("cannot start recording — {e}"))?;
+        prepared.use_ffmpeg(app).await.inspect_err(|e| log::error!("cannot start recording — {e}"))?;
     }
     Ok(prepared)
 }
 
 /// Starts the built-in engine for `target` if it was planned: the file when `local_enabled`, and
-/// the stream when `live` is given. `None` means record with ffmpeg: it wasn't planned, or it
-/// failed to start and `prepared` was switched over.
+/// the stream when `live` is given. `None` means the ffmpeg engine records it.
 async fn try_builtin(
     app: &AppHandle,
     prepared: &mut Prepared,
@@ -1324,9 +1317,8 @@ async fn try_builtin(
     match started {
         Ok(outputs) => Ok(Some(Engine::Builtin(Box::new((factory, outputs))))),
         Err(e) => {
-            log::warn!("built-in engine failed to start ({e}), falling back to ffmpeg");
-            prepared.fall_back_to_ffmpeg(app).await?;
-            Ok(None)
+            log::error!("built-in engine failed to start: {e}");
+            Err(e)
         }
     }
 }

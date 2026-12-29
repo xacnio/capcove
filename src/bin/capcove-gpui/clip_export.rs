@@ -1,5 +1,4 @@
-//! Cuts a range out of a recording and encodes it again: on the GPU with the built-in engine
-//! when the settings pick it, else with ffmpeg.
+//! Cuts a range out of a recording and encodes it again: with the engine the settings pick.
 
 use std::io::{BufRead, BufReader, Read};
 use std::os::windows::process::CommandExt;
@@ -144,34 +143,29 @@ fn output_path(dir: &Path, ext: &str) -> PathBuf {
     path
 }
 
-/// The export on the built-in engine, or `None` when it needs ffmpeg: a software encoder
-/// or a format other than MP4, MOV and MKV (Media Foundation misreads MPEG-TS).
+/// The export on the built-in engine. A software encoder exports its codec on the GPU.
 fn export_builtin(
     source: &Path,
     output: &Path,
     start_ms: u64,
     end_ms: u64,
     options: &Options,
-    encoder: &str,
     progress: &(impl Fn(f32) + Send + Sync),
-) -> Option<Result<(), String>> {
+) -> Result<(), String> {
     use capcove_engine::telecine::{self, AudioCodec, Encoder, RateControl, VideoCodec};
     let known = |path: &Path| {
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
         matches!(ext.as_str(), "mp4" | "m4v" | "mov" | "mkv")
     };
-    if !known(source) || !known(output) {
-        return None;
+    if !known(source) {
+        return Err("The built-in engine exports only MP4, MOV and MKV files".into());
     }
-    let (vendor, codec) = encoder.split_once('_')?;
-    if !matches!(vendor, "nvenc" | "amf" | "qsv") {
-        return None;
-    }
-    let codec = match codec {
-        "h264" => VideoCodec::H264,
-        "hevc" => VideoCodec::Hevc,
-        "av1" => VideoCodec::Av1,
-        _ => return None,
+    let codec = if options.encoder.contains("hevc") || options.encoder.contains("x265") {
+        VideoCodec::Hevc
+    } else if is_av1(&options.encoder) {
+        VideoCodec::Av1
+    } else {
+        VideoCodec::H264
     };
     let kbps = options.bitrate_kbps.max(100);
     // Same meaning as the ffmpeg arguments above.
@@ -203,11 +197,14 @@ fn export_builtin(
     if let Some(height) = options.height {
         export = export.max_height(height);
     }
-    let result = export.run(|done| {
-        progress(done as f32);
-        true
-    });
-    Some(result.map(|stats| log::info!("built-in export: {stats:?}")).map_err(|e| e.to_string()))
+    let stats = export
+        .run(|done| {
+            progress(done as f32);
+            true
+        })
+        .map_err(|e| e.to_string())?;
+    log::info!("built-in export: {stats:?}");
+    Ok(())
 }
 
 /// Re-encodes `start_ms..end_ms` of `source` and returns the new file. `progress` gets 0..=1.
@@ -224,19 +221,17 @@ pub fn export(source: &Path, start_ms: u64, end_ms: u64, options: &Options, prog
     let output = output_path(dir, ext);
 
     if options.builtin {
-        match export_builtin(source, &output, start_ms, end_ms, options, &encoder, &progress) {
-            Some(Ok(())) => {
+        return match export_builtin(source, &output, start_ms, end_ms, options, &progress) {
+            Ok(()) => {
                 progress(1.);
-                return Ok(output);
+                Ok(output)
             }
-            // Media Foundation reads no MPEG-TS and HEVC only with its extension.
-            Some(Err(e)) => {
-                log::warn!("built-in export failed, using ffmpeg: {e}");
+            Err(e) => {
+                log::error!("built-in export failed: {e}");
                 let _ = std::fs::remove_file(&output);
-                progress(0.);
+                Err(e)
             }
-            None => {}
-        }
+        };
     }
     let ffmpeg = encoders::ffmpeg().ok_or("ffmpeg was not found")?;
 
@@ -314,21 +309,19 @@ mod tests {
             container: None,
             height: Some(720),
             builtin,
+            lookahead: true,
         }
     }
 
-    /// Exports 2 s to 6 s of CAPCOVE_EXPORT_SRC on the built-in engine, and of the same file
-    /// with a `.ts` name, which Media Foundation can't read, through the ffmpeg fallback.
+    /// Exports 2 s to 6 s of CAPCOVE_EXPORT_SRC on the built-in engine.
     #[test]
-    #[ignore = "needs CAPCOVE_EXPORT_SRC and CAPCOVE_EXPORT_TS"]
-    fn exports_on_the_gpu_and_falls_back() {
-        for var in ["CAPCOVE_EXPORT_SRC", "CAPCOVE_EXPORT_TS"] {
-            let source = PathBuf::from(std::env::var(var).unwrap());
-            let started = std::time::Instant::now();
-            let output = export(&source, 2000, 6000, &options(true), |_| {}).unwrap();
-            eprintln!("{var}: {} in {:.2}s", output.display(), started.elapsed().as_secs_f64());
-            assert!(std::fs::metadata(&output).unwrap().len() > 0);
-        }
+    #[ignore = "needs CAPCOVE_EXPORT_SRC"]
+    fn exports_on_the_gpu() {
+        let source = PathBuf::from(std::env::var("CAPCOVE_EXPORT_SRC").unwrap());
+        let started = std::time::Instant::now();
+        let output = export(&source, 2000, 6000, &options(true), |_| {}).unwrap();
+        eprintln!("{} in {:.2}s", output.display(), started.elapsed().as_secs_f64());
+        assert!(std::fs::metadata(&output).unwrap().len() > 0);
     }
 }
 

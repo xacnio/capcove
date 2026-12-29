@@ -142,7 +142,7 @@ impl CapcoveApp {
                 BITRATES.iter().map(|b| (format!("{} Mbps", b / 1000), Value::from(*b))).collect(),
                 cx,
             ),
-            self.game_tile_picker(game, buffer, "encoder", t("Encoder"), labeled(&ENCODERS), cx),
+            self.game_tile_picker(game, buffer, "encoder", t("Encoder"), labeled(&self.offered_encoders()), cx),
             self.game_tile_picker(game, buffer, "container", "Format", labeled(&CONTAINERS), cx),
             self.game_tile_picker(
                 game,
