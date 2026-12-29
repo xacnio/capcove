@@ -62,7 +62,7 @@ impl VideoFrame {
                 let mut sum = [0u32; 3];
                 for dy in 0..step {
                     let start = (y * step + dy) * row + x * step * 4;
-                    for px in self.pixels[start..start + step * 4].chunks_exact(4) {
+                    for px in self.pixels[start..start + step * 4].as_chunks::<4>().0 {
                         sum[0] += px[0] as u32;
                         sum[1] += px[1] as u32;
                         sum[2] += px[2] as u32;
@@ -637,7 +637,7 @@ impl FrameLayout {
             };
             pixels.extend_from_slice(&data[start..start + row_size]);
         }
-        for pixel in pixels.chunks_exact_mut(4) {
+        for pixel in pixels.as_chunks_mut::<4>().0 {
             pixel[3] = 255;
         }
         Ok(pixels)

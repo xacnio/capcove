@@ -597,7 +597,7 @@ fn shift_segment_ages(segment_dir: &std::path::Path, by: Duration) {
     for entry in entries.flatten() {
         let Ok(meta) = entry.metadata() else { continue };
         let Ok(modified) = meta.modified() else { continue };
-        let _ = filetime::set_file_mtime(entry.path(), filetime::FileTime::from_system_time(modified + by));
+        crate::set_mtime(&entry.path(), modified + by);
     }
 }
 
@@ -983,7 +983,7 @@ pub async fn confirm_pending_clip(app: &AppHandle) -> Result<PathBuf, String> {
     let file_name = output_path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
     // Keyed like the gallery lists it: with the game folder.
     let name = super::relative_video_name(app, &output_path);
-    let _ = filetime::set_file_mtime(&output_path, filetime::FileTime::now());
+    crate::set_mtime(&output_path, SystemTime::now());
     app.state::<Arc<crate::meta::MetaStore>>().set(name.clone(), crate::meta::VideoMeta {
         created: Some(chrono::Utc::now().timestamp()),
         kind: Some("clip".to_string()),
@@ -1022,7 +1022,7 @@ async fn save_builtin_segments(app: &AppHandle, staging: &std::path::Path) -> Re
     saved?;
     let file_name = file_name_of(&output_path);
     let name = super::relative_video_name(app, &output_path);
-    let _ = filetime::set_file_mtime(&output_path, filetime::FileTime::now());
+    crate::set_mtime(&output_path, SystemTime::now());
     app.state::<Arc<crate::meta::MetaStore>>().set(name.clone(), crate::meta::VideoMeta {
         created: Some(chrono::Utc::now().timestamp()),
         kind: Some("clip".to_string()),
@@ -1425,7 +1425,7 @@ fn announce_clip(app: &AppHandle, settings: &crate::config::Settings, output_pat
     crate::sound::play(&settings.sound_effects.clip_saved);
 
     // Stamp mtime to now: concat -c copy can keep the first segment's mtime, and the gallery sorts by it.
-    let _ = filetime::set_file_mtime(output_path, filetime::FileTime::now());
+    crate::set_mtime(output_path, SystemTime::now());
 
     // Every replay save is a clip, which drives the Videos/Clips filter. Game buffers stamp the game's
     // app, not the window title (see `recording::prepare`).
@@ -1529,7 +1529,7 @@ pub async fn recover_replay_buffer_crash(app: &AppHandle) -> Result<PathBuf, Str
     let file_name = output_path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
     // Keyed like the gallery lists it: with the game folder.
     let name = super::relative_video_name(app, &output_path);
-    let _ = filetime::set_file_mtime(&output_path, filetime::FileTime::now());
+    crate::set_mtime(&output_path, SystemTime::now());
     app.state::<Arc<crate::meta::MetaStore>>().set(name.clone(), crate::meta::VideoMeta {
         created: Some(chrono::Utc::now().timestamp()),
         kind: Some("clip".to_string()),

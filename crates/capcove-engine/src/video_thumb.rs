@@ -1001,8 +1001,7 @@ pub async fn download_video_from_drive(
             e.to_string()
         })?;
     if let Some(ms) = modified_ms {
-        let ft = filetime::FileTime::from_unix_time((ms / 1000) as i64, ((ms % 1000) * 1_000_000) as u32);
-        let _ = filetime::set_file_mtime(&dest, ft);
+        crate::set_mtime(&dest, std::time::UNIX_EPOCH + std::time::Duration::from_millis(ms));
     }
     transfers.update_transfer(&app, name.clone(), "done".into(), None, None);
     let _ = app.emit("library-changed", ());
