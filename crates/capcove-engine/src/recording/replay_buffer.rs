@@ -12,7 +12,7 @@ use chrono::Local;
 use serde::Serialize;
 use crate::host::{AppHandle, Emitter, Manager};
 
-use crate::config::{ConfigStore, EncoderChoice, ReplayBufferStorage, ReplayBufferTarget};
+use crate::config::{ConfigStore, EncoderChoice, RecordingEngine, ReplayBufferStorage, ReplayBufferTarget, VideoContainer};
 use crate::recording::capture_session::{self, CaptureHandle, FrameMailbox};
 use crate::recording::encoder::AudioStreamSpec;
 use crate::recording::{encoder, resolve_encoder, start_configured_audio_sources, RelayedAudioCapture};
@@ -33,6 +33,28 @@ const PAUSE_TEARDOWN_AFTER: Duration = Duration::from_millis(800);
 type CaptureRestart = Box<dyn Fn() -> Result<CaptureHandle, String> + Send>;
 
 struct ActiveReplayBuffer {
+    engine: BufferEngine,
+    segment_dir: PathBuf,
+    buffer_minutes: u32,
+    storage: ReplayBufferStorage,
+    started_at: SystemTime,
+    /// Time spent paused, which buffers nothing and so doesn't count as footage.
+    paused_ms: Arc<AtomicU64>,
+    /// The target this buffer captures, after overrides.
+    target: ReplayBufferTarget,
+    /// Resolved encoder (never `Auto`) and bitrate/resolution/fps after per-game overrides.
+    encoder: EncoderChoice,
+    bitrate_kbps: u32,
+    resolution: crate::config::RecordingResolution,
+    fps: u32,
+}
+
+enum BufferEngine {
+    Ffmpeg(FfmpegBuffer),
+    Builtin(BuiltinBuffer),
+}
+
+struct FfmpegBuffer {
     /// Shared so the writer can swap in a fresh capture on restore, while stop
     /// paths still take and stop whatever's current.
     capture: Arc<Mutex<Option<CaptureHandle>>>,
@@ -41,23 +63,51 @@ struct ActiveReplayBuffer {
     cleanup_stop: Arc<AtomicBool>,
     cleanup_thread: Option<JoinHandle<()>>,
     audio_handles: Vec<RelayedAudioCapture>,
-    segment_dir: PathBuf,
-    buffer_minutes: u32,
-    started_at: SystemTime,
     /// False while a `Pause` has the encoder torn down; every segment is then closed,
     /// so saving must not drop the newest one as still being written.
     encoder_open: Arc<AtomicBool>,
-    /// Time spent paused, which buffers nothing and so doesn't count as footage.
-    paused_ms: Arc<AtomicU64>,
-    /// The target this buffer captures, after overrides.
-    target: ReplayBufferTarget,
     /// Memory storage mode only: the in-RAM ring holding the encoded stream.
     mem_ring: Option<Arc<Mutex<MemRing>>>,
-    /// Resolved encoder (never `Auto`) and bitrate/resolution/fps after per-game overrides.
-    encoder: EncoderChoice,
-    bitrate_kbps: u32,
-    resolution: crate::config::RecordingResolution,
-    fps: u32,
+}
+
+/// A buffer the built-in engine records; see `builtin::spawn_buffer_session`.
+struct BuiltinBuffer {
+    recorder: Arc<telecine::Recorder>,
+    stop: Arc<AtomicBool>,
+    thread: JoinHandle<()>,
+    /// The format clips save in, fixed when the buffer started.
+    container: VideoContainer,
+}
+
+impl BufferEngine {
+    /// Stops capture and encoding. Buffered footage on disk stays in the segment directory.
+    fn shut_down(self) {
+        match self {
+            BufferEngine::Ffmpeg(f) => {
+                // Close the mailbox (unparks + exits the writer, so it can't restart the
+                // capture mid-teardown), then stop whatever it left in the shared cell.
+                f.mailbox.close();
+                if let Some(t) = f.writer_thread {
+                    let _ = t.join();
+                }
+                if let Some(handle) = f.capture.lock().unwrap().take() {
+                    let _ = handle.stop();
+                }
+                f.cleanup_stop.store(true, Ordering::Relaxed);
+                if let Some(t) = f.cleanup_thread {
+                    let _ = t.join();
+                }
+                for handle in f.audio_handles {
+                    handle.stop();
+                }
+            }
+            BufferEngine::Builtin(b) => {
+                b.stop.store(true, Ordering::Release);
+                let _ = b.thread.join();
+                super::builtin::stop_buffer(b.recorder);
+            }
+        }
+    }
 }
 
 /// In-RAM ring of the encoded fragmented-MP4 stream (memory storage mode).
@@ -614,6 +664,29 @@ pub async fn start_replay_buffer_with_target(app: &AppHandle, override_target: O
     if let Some(ov) = per_game_buffer_video {
         ov.apply_to(&mut video);
     }
+    let segment_dir = segment_dir_for(app);
+    let _ = std::fs::remove_dir_all(&segment_dir);
+    std::fs::create_dir_all(&segment_dir).map_err(|e| e.to_string())?;
+    // Saved with the segments so saves without live state (pending clip, crash recovery, restart)
+    // still use the right game subfolder.
+    if let ReplayBufferTarget::SpecificWindow { app: game_app, .. } = &rb.target {
+        write_buffer_game_name(&segment_dir, game_app);
+    }
+
+    if video.recording_engine == RecordingEngine::Builtin {
+        match start_builtin_buffer(app, &video, &rb, &segment_dir).await {
+            Ok(active) => {
+                *manager.active.lock().unwrap() = Some(active);
+                announce_started(app, &rb);
+                return Ok(());
+            }
+            Err(e) => {
+                log::warn!("built-in engine couldn't start the replay buffer ({e}), using ffmpeg");
+                let _ = telecine::clear_replay_segments(&segment_dir);
+            }
+        }
+    }
+
     let encoder = resolve_encoder(app, &video.encoder).await;
 
     // Memory mode streams fragmented MP4, which carries every offered codec and audio format.
@@ -623,15 +696,6 @@ pub async fn start_replay_buffer_with_target(app: &AppHandle, override_target: O
             rb.buffer_minutes as u64 * 60 + CLEANUP_MARGIN_SECONDS,
         ))))
     });
-
-    let segment_dir = segment_dir_for(app);
-    let _ = std::fs::remove_dir_all(&segment_dir);
-    std::fs::create_dir_all(&segment_dir).map_err(|e| e.to_string())?;
-    // Saved with the segments so saves without live state (pending clip, crash recovery, restart)
-    // still use the right game subfolder.
-    if let ReplayBufferTarget::SpecificWindow { app: game_app, .. } = &rb.target {
-        write_buffer_game_name(&segment_dir, game_app);
-    }
 
     let mailbox = FrameMailbox::new();
     let capture_handle = match &rb.target {
@@ -681,36 +745,90 @@ pub async fn start_replay_buffer_with_target(app: &AppHandle, override_target: O
         .then(|| spawn_cleanup_thread(segment_dir.clone(), rb.buffer_minutes, cleanup_stop.clone()));
 
     *manager.active.lock().unwrap() = Some(ActiveReplayBuffer {
-        capture,
-        mailbox,
-        writer_thread: Some(writer_thread),
-        cleanup_stop,
-        cleanup_thread,
-        audio_handles,
+        engine: BufferEngine::Ffmpeg(FfmpegBuffer {
+            capture,
+            mailbox,
+            writer_thread: Some(writer_thread),
+            cleanup_stop,
+            cleanup_thread,
+            audio_handles,
+            encoder_open,
+            mem_ring,
+        }),
         segment_dir,
         buffer_minutes: rb.buffer_minutes,
+        storage,
         started_at: SystemTime::now(),
-        encoder_open,
         paused_ms,
         target: rb.target.clone(),
-        mem_ring,
         encoder: encoder.clone(),
         bitrate_kbps: video.bitrate_kbps,
         resolution: video.resolution,
         fps: video.fps,
     });
+    announce_started(app, &rb);
+    Ok(())
+}
 
+/// Starts the buffer on the built-in engine, or says why it can't.
+async fn start_builtin_buffer(
+    app: &AppHandle,
+    video: &crate::config::VideoSettings,
+    rb: &crate::config::ReplayBufferSettings,
+    segment_dir: &std::path::Path,
+) -> Result<ActiveReplayBuffer, String> {
+    let (target, window_hwnd) = match &rb.target {
+        ReplayBufferTarget::SpecificWindow { hwnd, title, app: name } => (
+            super::RecordTarget::Window { hwnd: *hwnd, title: title.clone(), app: name.clone() },
+            Some(*hwnd),
+        ),
+        ReplayBufferTarget::PrimaryMonitor => (super::RecordTarget::Monitor, None),
+    };
+    let seconds = rb.buffer_minutes.max(1) * 60;
+    let dir = (rb.storage == ReplayBufferStorage::Disk).then(|| segment_dir.to_path_buf());
+    let video_for_start = video.clone();
+    let audio = super::plan_audio_sources(&video.audio, window_hwnd.and_then(crate::capture::audio_pid_for_hwnd), false);
+    let (recorder, encoder, container) = crate::host::async_runtime::spawn_blocking(move || {
+        super::builtin::start_buffer(&video_for_start, &target, seconds, dir.as_deref(), audio)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    let recorder = Arc::new(recorder);
+    let stop = Arc::new(AtomicBool::new(false));
+    let paused_ms = Arc::new(AtomicU64::new(0));
+    let watch = super::builtin::Watch {
+        window_hwnd,
+        alt_tab_privacy: rb.alt_tab_privacy,
+        minimized_behavior: video.minimized_behavior,
+        container: container.clone(),
+    };
+    let thread = super::builtin::spawn_buffer_session(app.clone(), recorder.clone(), stop.clone(), paused_ms.clone(), watch);
+    Ok(ActiveReplayBuffer {
+        engine: BufferEngine::Builtin(BuiltinBuffer { recorder, stop, thread, container }),
+        segment_dir: segment_dir.to_path_buf(),
+        buffer_minutes: rb.buffer_minutes,
+        storage: rb.storage,
+        started_at: SystemTime::now(),
+        paused_ms,
+        target: rb.target.clone(),
+        encoder,
+        bitrate_kbps: video.bitrate_kbps,
+        resolution: video.resolution,
+        fps: video.fps,
+    })
+}
+
+fn announce_started(app: &AppHandle, rb: &crate::config::ReplayBufferSettings) {
     log::info!(
         "replay buffer started ({}min window, {} storage)",
         rb.buffer_minutes,
-        if storage == ReplayBufferStorage::Memory { "memory" } else { "disk" }
+        if rb.storage == ReplayBufferStorage::Memory { "memory" } else { "disk" }
     );
     notify_buffer_toast(app, "Instant Replay started", &rb.target);
     super::hud::set_buffer(app, true);
     #[cfg(windows)]
     crate::tray::set_tray_buffering(app, true);
     crate::sound::play(&app.state::<Arc<ConfigStore>>().get().sound_effects.buffer_started);
-    Ok(())
 }
 
 /// Same shape as `notify_recording_toast` in mod.rs: a game buffer gets its icon and name,
@@ -735,22 +853,7 @@ pub fn stop_replay_buffer(app: &AppHandle) -> Result<(), String> {
     crate::tray::set_tray_buffering(app, false);
     crate::sound::play(&app.state::<Arc<ConfigStore>>().get().sound_effects.buffer_stopped);
 
-    // Close the mailbox (unparks + exits the writer, so it can't restart the
-    // capture mid-teardown), then stop whatever it left in the shared cell.
-    active.mailbox.close();
-    if let Some(t) = active.writer_thread {
-        let _ = t.join();
-    }
-    if let Some(handle) = active.capture.lock().unwrap().take() {
-        let _ = handle.stop();
-    }
-    active.cleanup_stop.store(true, Ordering::Relaxed);
-    if let Some(t) = active.cleanup_thread {
-        let _ = t.join();
-    }
-    for handle in active.audio_handles {
-        handle.stop();
-    }
+    active.engine.shut_down();
     let _ = std::fs::remove_dir_all(&active.segment_dir);
     Ok(())
 }
@@ -772,22 +875,9 @@ pub fn stop_replay_buffer_for_pending_save(app: &AppHandle) {
     crate::tray::set_tray_buffering(app, false);
     crate::sound::play(&app.state::<Arc<ConfigStore>>().get().sound_effects.buffer_stopped);
 
-    active.mailbox.close();
-    if let Some(t) = active.writer_thread {
-        let _ = t.join();
-    }
-    if let Some(handle) = active.capture.lock().unwrap().take() {
-        let _ = handle.stop();
-    }
-    active.cleanup_stop.store(true, Ordering::Relaxed);
-    if let Some(t) = active.cleanup_thread {
-        let _ = t.join();
-    }
-    for handle in active.audio_handles {
-        handle.stop();
-    }
+    active.engine.shut_down();
 
-    if active.mem_ring.is_some() {
+    if active.storage == ReplayBufferStorage::Memory {
         let _ = std::fs::remove_dir_all(&active.segment_dir);
         notify_buffer_toast(app, "Instant Replay stopped", &active.target);
         crate::notify(app, "Capcove", "Auto clipping stopped (game closed)");
@@ -847,6 +937,14 @@ fn report_pending_clip(app: &AppHandle, game: Option<String>) {
 /// Keeps the clip pending after the game closed. Disk mode only, like `recover_replay_buffer_crash`.
 pub async fn confirm_pending_clip(app: &AppHandle) -> Result<PathBuf, String> {
     let staging = replay_pending_staging_dir(app);
+    if super::builtin::has_segments(&staging) {
+        let path = save_builtin_segments(app, &staging).await;
+        if let Ok(path) = &path {
+            crate::toast::show(app, "info", crate::toast::ToastCategory::Clip, "Clip saved", &file_name_of(path));
+            crate::sound::play(&app.state::<Arc<ConfigStore>>().get().sound_effects.clip_saved);
+        }
+        return path;
+    }
     let mut entries = list_segment_files(&staging)?;
     if entries.is_empty() {
         let _ = std::fs::remove_dir_all(&staging);
@@ -920,6 +1018,46 @@ pub async fn confirm_pending_clip(app: &AppHandle) -> Result<PathBuf, String> {
     crate::sound::play(&settings.sound_effects.clip_saved);
     log::info!("pending clip: saved as {file_name}");
     Ok(output_path)
+}
+
+/// Saves a built-in buffer's segments left in `staging` as a clip, then deletes them.
+async fn save_builtin_segments(app: &AppHandle, staging: &std::path::Path) -> Result<PathBuf, String> {
+    let settings = app.state::<Arc<ConfigStore>>().get();
+    let game = read_buffer_game_name(staging);
+    let dir = resolve_clip_dir(app, &settings, game.as_deref());
+    let mut container = settings.video.container.clone();
+    if settings.video.replay_buffer.use_custom_video {
+        if let Some(c) = &settings.video.replay_buffer.video_override.container {
+            container = c.clone();
+        }
+    }
+    let container = container.compatible_with_av1(super::builtin::segments_are_av1(staging));
+    let output_path = crate::recording::make_video_save_path(&dir, container.extension(), "Clip_").map_err(|e| e.to_string())?;
+    let (from, to) = (staging.to_path_buf(), output_path.clone());
+    let saved = crate::host::async_runtime::spawn_blocking(move || super::builtin::save_segments(&from, &to, &container))
+        .await
+        .map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_dir_all(staging);
+    saved?;
+    let file_name = file_name_of(&output_path);
+    let _ = filetime::set_file_mtime(&output_path, filetime::FileTime::now());
+    app.state::<Arc<crate::meta::MetaStore>>().set(file_name.clone(), crate::meta::VideoMeta {
+        created: Some(chrono::Utc::now().timestamp()),
+        kind: Some("clip".to_string()),
+        stream_info: None,
+        app: game,
+        ..Default::default()
+    });
+    let _ = app.emit("video-saved", serde_json::json!({
+        "path": output_path.to_string_lossy(),
+        "name": file_name,
+    }));
+    log::info!("saved the built-in buffer's leftover segments as {file_name}");
+    Ok(output_path)
+}
+
+fn file_name_of(path: &std::path::Path) -> String {
+    path.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string()
 }
 
 /// The user chose not to keep the clip that was pending after the game closed.
@@ -1063,12 +1201,16 @@ fn list_segment_files(segment_dir: &std::path::Path) -> Result<Vec<PathBuf>, Str
 /// mode remuxes the in-RAM fMP4 ring from a temp file. Neither re-encodes.
 pub fn save_replay(app: &AppHandle) -> Result<PathBuf, String> {
     let manager = app.state::<Arc<ReplayBufferManager>>();
-    let (segment_dir, buffer_minutes, mem_ring, is_av1, encoder_open) = {
+    let (segment_dir, buffer_minutes, is_av1, engine) = {
         let guard = manager.active.lock().unwrap();
         let active = guard.as_ref().ok_or("Replay buffer is not running")?;
         // Both storage modes carry AV1, so this keys only off the encoder.
         let is_av1 = active.encoder.is_av1();
-        (active.segment_dir.clone(), active.buffer_minutes, active.mem_ring.clone(), is_av1, active.encoder_open.clone())
+        let engine = match &active.engine {
+            BufferEngine::Ffmpeg(f) => SaveFrom::Ffmpeg(f.mem_ring.clone(), f.encoder_open.clone()),
+            BufferEngine::Builtin(b) => SaveFrom::Builtin(b.recorder.clone(), b.container.clone()),
+        };
+        (active.segment_dir.clone(), active.buffer_minutes, is_av1, engine)
     };
 
     let store = app.state::<Arc<ConfigStore>>();
@@ -1089,6 +1231,16 @@ pub fn save_replay(app: &AppHandle) -> Result<PathBuf, String> {
         }
     }
     let dir = resolve_clip_dir(app, &settings, game.as_deref());
+    let (mem_ring, encoder_open) = match engine {
+        SaveFrom::Ffmpeg(mem_ring, encoder_open) => (mem_ring, encoder_open),
+        SaveFrom::Builtin(recorder, container) => {
+            let output_path = crate::recording::make_video_save_path(&dir, container.extension(), "Clip_").map_err(|e| e.to_string())?;
+            super::builtin::save_buffer(&recorder, &output_path, buffer_minutes.max(1) * 60)?;
+            drop(recorder);
+            announce_clip(app, &settings, &output_path, game);
+            return Ok(output_path);
+        }
+    };
     // Buffer-specific overrides win last, same order as at buffer start:
     // global buffer override, then (most specific) this game's own.
     if settings.video.replay_buffer.use_custom_video {
@@ -1239,6 +1391,18 @@ pub fn save_replay(app: &AppHandle) -> Result<PathBuf, String> {
         check_clip_output(output.status.success(), &output.stderr, "concat", &output_path)?;
     }
 
+    announce_clip(app, &settings, &output_path, game);
+    Ok(output_path)
+}
+
+/// Where a save reads the buffer from.
+enum SaveFrom {
+    Ffmpeg(Option<Arc<Mutex<MemRing>>>, Arc<AtomicBool>),
+    Builtin(Arc<telecine::Recorder>, VideoContainer),
+}
+
+/// Reports a saved clip: the gallery event, toast, sound, and its metadata.
+fn announce_clip(app: &AppHandle, settings: &crate::config::Settings, output_path: &std::path::Path, game: Option<String>) {
     let file_name = output_path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
     // Same event as regular recordings; the gallery reloads on it.
     let _ = app.emit("video-saved", serde_json::json!({
@@ -1256,7 +1420,7 @@ pub fn save_replay(app: &AppHandle) -> Result<PathBuf, String> {
     crate::sound::play(&settings.sound_effects.clip_saved);
 
     // Stamp mtime to now: concat -c copy can keep the first segment's mtime, and the gallery sorts by it.
-    let _ = filetime::set_file_mtime(&output_path, filetime::FileTime::now());
+    let _ = filetime::set_file_mtime(output_path, filetime::FileTime::now());
 
     // Every replay save is a clip, which drives the Videos/Clips filter. Game buffers stamp the game's
     // app, not the window title (see `recording::prepare`).
@@ -1271,7 +1435,6 @@ pub fn save_replay(app: &AppHandle) -> Result<PathBuf, String> {
 
     let local_now = Local::now();
     log::info!("replay saved at {local_now}");
-    Ok(output_path)
 }
 
 // Disk-mode crash recovery: stage leftover segments so the user can recover or discard them.
@@ -1304,7 +1467,9 @@ fn report_replay_crash_recovery(app: &AppHandle, segment_count: usize) {
 pub fn stage_replay_buffer_crash_recovery(app: &AppHandle) {
     let segment_dir = segment_dir_for(app);
     let Ok(entries) = list_segment_files(&segment_dir) else { return };
-    if entries.len() < 2 {
+    // The built-in engine's segments lose at most their last fragment in a crash, so all count.
+    let builtin = super::builtin::has_segments(&segment_dir);
+    if entries.len() < if builtin { 1 } else { 2 } {
         let _ = std::fs::remove_dir_all(&segment_dir);
         return;
     }
@@ -1319,13 +1484,16 @@ pub fn stage_replay_buffer_crash_recovery(app: &AppHandle) {
     }
     // The newest is excluded; see `recover_replay_buffer_crash`.
     log::info!("crash recovery: staged {} leftover replay segment(s) for recovery", entries.len());
-    report_replay_crash_recovery(app, entries.len().saturating_sub(1));
+    report_replay_crash_recovery(app, if builtin { entries.len() } else { entries.len() - 1 });
 }
 
 /// Joins the staged segments into a clip like `save_replay`'s disk branch, dropping the last
 /// segment, which was likely still being written at the crash.
 pub async fn recover_replay_buffer_crash(app: &AppHandle) -> Result<PathBuf, String> {
     let staging = replay_crash_staging_dir(app);
+    if super::builtin::has_segments(&staging) {
+        return save_builtin_segments(app, &staging).await;
+    }
     let mut entries = list_segment_files(&staging)?;
     if entries.len() < 2 {
         let _ = std::fs::remove_dir_all(&staging);

@@ -1247,7 +1247,7 @@ async fn prepare(app: &AppHandle, game_name: Option<&str>, game_pid: Option<u32>
 
     let builtin = if allow_builtin && video.recording_engine == crate::config::RecordingEngine::Builtin {
         let (settings, path) = (video.clone(), output_path.clone());
-        match crate::host::async_runtime::spawn_blocking(move || builtin::plan(&settings, &path)).await {
+        match crate::host::async_runtime::spawn_blocking(move || builtin::plan(&settings, Some(&path))).await {
             Ok(Ok(plan)) => Some(plan),
             Ok(Err(reason)) => {
                 log::info!("built-in engine can't record this ({reason}), using ffmpeg");

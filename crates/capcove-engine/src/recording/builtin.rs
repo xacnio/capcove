@@ -1,8 +1,8 @@
 //! Local recordings with the built-in engine: capture, audio, encoding and the file all run in
 //! this process through `telecine`, with no ffmpeg and no raw frames leaving the GPU.
 
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, OnceLock};
 use std::thread::JoinHandle;
@@ -45,10 +45,34 @@ pub(crate) struct Plan {
     builder: RecorderBuilder,
     /// The encoder to show for the session.
     pub encoder: EncoderChoice,
+    pub codec: VideoCodec,
 }
 
-/// The built-in engine's settings for `video`, or why it can't record them.
-pub(crate) fn plan(video: &VideoSettings, path: &std::path::Path) -> Result<Plan, String> {
+impl Plan {
+    /// Keeps the newest `seconds` for replay saves, in memory or in segment files under `dir`,
+    /// written as `container`.
+    pub fn replay(mut self, seconds: u32, dir: Option<&Path>, container: &VideoContainer) -> Self {
+        self.builder = self.builder.replay_buffer(seconds).container(container_of(container));
+        if let Some(dir) = dir {
+            self.builder = self.builder.replay_on_disk(dir);
+        }
+        self
+    }
+}
+
+pub(crate) fn container_of(container: &VideoContainer) -> telecine::Container {
+    match container {
+        VideoContainer::Mp4 => telecine::Container::Mp4,
+        VideoContainer::Mkv => telecine::Container::Mkv,
+        VideoContainer::Mov => telecine::Container::Mov,
+        VideoContainer::Mp4Fragmented => telecine::Container::Mp4Fragmented,
+        VideoContainer::MovFragmented => telecine::Container::MovFragmented,
+    }
+}
+
+/// The built-in engine's settings for `video`, or why it can't record them. Without a `path`
+/// nothing is written until a file or a replay buffer is asked for.
+pub(crate) fn plan(video: &VideoSettings, path: Option<&Path>) -> Result<Plan, String> {
     use EncoderChoice::*;
     let (codec, encoder) = match &video.encoder {
         Auto => {
@@ -70,21 +94,18 @@ pub(crate) fn plan(video: &VideoSettings, path: &std::path::Path) -> Result<Plan
         RateControl::VbrCq => telecine::RateControl::Quality((100 - qp * 99 / 51) as u8),
         RateControl::Lossless => return Err("lossless records with ffmpeg".into()),
     };
-    let container = match video.container {
-        VideoContainer::Mp4 => telecine::Container::Mp4,
-        VideoContainer::Mkv => telecine::Container::Mkv,
-        VideoContainer::Mov => telecine::Container::Mov,
-        VideoContainer::Mp4Fragmented => telecine::Container::Mp4Fragmented,
-        VideoContainer::MovFragmented => telecine::Container::MovFragmented,
-    };
     let (audio_codec, audio_kbps) = match video.audio_codec {
         AudioCodec::Aac => (telecine::AudioCodec::Aac, 192),
         AudioCodec::Opus => (telecine::AudioCodec::Opus, 160),
         AudioCodec::Mp3 => (telecine::AudioCodec::Mp3, 192),
         AudioCodec::Flac => (telecine::AudioCodec::Flac, 0),
     };
-    let mut builder = Recorder::builder(path)
-        .container(container)
+    let builder = match path {
+        Some(path) => Recorder::builder(path),
+        None => RecorderBuilder::replay_only(0),
+    };
+    let mut builder = builder
+        .container(container_of(&video.container))
         .encoder(Encoder::Hardware)
         .codec(codec)
         .fps(video.fps.clamp(1, 240))
@@ -98,7 +119,7 @@ pub(crate) fn plan(video: &VideoSettings, path: &std::path::Path) -> Result<Plan
     if let Some(height) = video.resolution.height() {
         builder = builder.max_height(height);
     }
-    Ok(Plan { builder, encoder })
+    Ok(Plan { builder, encoder, codec })
 }
 
 /// The track layout ffmpeg records (see `push_audio_track_maps`), as telecine inputs.
@@ -208,6 +229,37 @@ pub(crate) struct Watch {
     pub container: VideoContainer,
 }
 
+/// Follows the recorded window: pauses while it is minimized under the Pause setting, and
+/// records the card the settings ask for while it is away.
+struct WindowState {
+    paused: bool,
+    card: Option<&'static str>,
+    width: u32,
+    height: u32,
+}
+
+impl WindowState {
+    fn new(recorder: &Recorder) -> Self {
+        Self { paused: false, card: None, width: recorder.info().width, height: recorder.info().height }
+    }
+
+    fn update(&mut self, recorder: &Recorder, watch: &Watch, manual_pause: bool) {
+        let occlusion = placeholder::window_occlusion(watch.window_hwnd, watch.alt_tab_privacy);
+        let paused = manual_pause
+            || (occlusion == placeholder::Occlusion::Minimized && watch.minimized_behavior == MinimizedBehavior::Pause);
+        if paused != self.paused {
+            self.paused = paused;
+            recorder.set_paused(paused);
+        }
+        let card = placeholder::card_for(occlusion, watch.minimized_behavior);
+        if card != self.card {
+            self.card = card;
+            let (width, height) = (self.width, self.height);
+            recorder.set_cover(card.map(|text| Picture { width, height, pixels: placeholder::render(width, height, text) }));
+        }
+    }
+}
+
 /// Runs the session: pause and cover cards, file toggles, stats and thumbnails, until the
 /// mailbox closes. Then it stops the recorder and reports the file.
 pub(super) fn spawn_session(
@@ -225,13 +277,11 @@ pub(super) fn spawn_session(
         const SNAPSHOT_INTERVAL: Duration = Duration::from_secs(3);
         // No new bytes for this long while recording means the engine stopped.
         const STALL: Duration = Duration::from_secs(15);
-        let (width, height) = (recorder.info().width, recorder.info().height);
+        let mut window = WindowState::new(&recorder);
         let mut file = Some(first_file);
         if let Some(path) = &file {
             super::write_active_recording_marker(&app, path, &watch.container, true);
         }
-        let mut paused = false;
-        let mut card: Option<&'static str> = None;
         let mut last_stats = Instant::now();
         let mut last_bytes = 0u64;
         let mut last_growth = Instant::now();
@@ -266,25 +316,14 @@ pub(super) fn spawn_session(
                 }
             }
 
-            let occlusion = placeholder::window_occlusion(watch.window_hwnd, watch.alt_tab_privacy);
-            let now_paused = manual_paused.load(Ordering::Relaxed)
-                || (occlusion == placeholder::Occlusion::Minimized && watch.minimized_behavior == MinimizedBehavior::Pause);
-            if now_paused != paused {
-                paused = now_paused;
-                recorder.set_paused(paused);
-            }
-            let now_card = placeholder::card_for(occlusion, watch.minimized_behavior);
-            if now_card != card {
-                card = now_card;
-                recorder.set_cover(card.map(|text| Picture { width, height, pixels: placeholder::render(width, height, text) }));
-            }
+            window.update(&recorder, &watch, manual_paused.load(Ordering::Relaxed));
 
             if file.is_some() && last_stats.elapsed() >= Duration::from_secs(1) {
                 let bytes = recorder.bytes_written();
                 let secs = last_stats.elapsed().as_secs_f64();
                 let kbps = bytes.saturating_sub(last_bytes) as f64 * 8.0 / 1000.0 / secs;
                 let _ = app.emit("recording-stats", serde_json::json!({ "bitrate_kbps": kbps, "total_bytes": bytes }));
-                if bytes != last_bytes || paused {
+                if bytes != last_bytes || window.paused {
                     last_growth = Instant::now();
                 }
                 last_bytes = bytes;
@@ -343,6 +382,137 @@ fn finish_file(app: &AppHandle, path: &std::path::Path, result: Result<(), Strin
     let _ = app.emit("video-saved", serde_json::json!({ "path": path.to_string_lossy(), "name": name }));
 }
 
+/// Starts a replay buffer of the newest `seconds` on `target`, kept in memory or in segment
+/// files under `dir`. Returns the recorder, its encoder and the format clips save in. Blocking.
+pub(crate) fn start_buffer(
+    video: &VideoSettings,
+    target: &RecordTarget,
+    seconds: u32,
+    dir: Option<&Path>,
+    audio: Vec<PlannedAudio>,
+) -> Result<(Recorder, EncoderChoice, VideoContainer), String> {
+    let plan = plan(video, None)?;
+    let container = video.container.compatible_with_av1(plan.codec == VideoCodec::Av1);
+    let encoder = plan.encoder.clone();
+    let recorder = start(plan.replay(seconds, dir, &container), target, video, audio)?;
+    Ok((recorder, encoder, container))
+}
+
+/// Runs a replay buffer: pause and cover cards while the window is away, until `stop` is set.
+/// Stops the buffer when the recorder fails or stops encoding.
+pub(super) fn spawn_buffer_session(
+    app: AppHandle,
+    recorder: Arc<Recorder>,
+    stop: Arc<AtomicBool>,
+    paused_ms: Arc<AtomicU64>,
+    watch: Watch,
+) -> JoinHandle<()> {
+    std::thread::spawn(move || {
+        const TICK: Duration = Duration::from_millis(100);
+        const STALL: Duration = Duration::from_secs(15);
+        let mut window = WindowState::new(&recorder);
+        let mut frames = recorder.frames_encoded();
+        let mut last_growth = Instant::now();
+        while !stop.load(Ordering::Acquire) {
+            std::thread::sleep(TICK);
+            window.update(&recorder, &watch, false);
+            if window.paused {
+                paused_ms.fetch_add(TICK.as_millis() as u64, Ordering::Relaxed);
+            }
+            let now = recorder.frames_encoded();
+            if now != frames || window.paused {
+                frames = now;
+                last_growth = Instant::now();
+            }
+            let ended = !recorder.is_running();
+            if ended || last_growth.elapsed() > STALL {
+                log::error!("built-in replay buffer {}, stopping it", if ended { "failed" } else { "stopped encoding" });
+                crate::notify_error(&app, "Replay buffer stopped unexpectedly (encoder error)");
+                let app = app.clone();
+                // Off-thread: stopping the buffer joins this thread.
+                std::thread::spawn(move || {
+                    let _ = super::replay_buffer::stop_replay_buffer(&app);
+                });
+                break;
+            }
+        }
+    })
+}
+
+/// Stops a buffer's recorder, once a save still reading it lets go.
+pub(super) fn stop_buffer(mut recorder: Arc<Recorder>) {
+    for _ in 0..100 {
+        match Arc::try_unwrap(recorder) {
+            Ok(recorder) => {
+                match recorder.stop() {
+                    Ok(stats) => log::info!("built-in replay buffer stopped: {stats:?}"),
+                    Err(e) => log::warn!("built-in replay buffer stopped with an error: {e}"),
+                }
+                return;
+            }
+            Err(shared) => recorder = shared,
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    log::warn!("built-in replay buffer: a save still holds the recorder, it stops when the save ends");
+}
+
+/// Saves the replay buffer's newest `seconds` to `path`.
+pub(super) fn save_buffer(recorder: &Recorder, path: &Path, seconds: u32) -> Result<(), String> {
+    match recorder.save_replay(path, Some(seconds)) {
+        Ok(length) => {
+            log::info!("built-in replay buffer saved {:.1}s", length.as_secs_f64());
+            Ok(())
+        }
+        Err(e) => {
+            let _ = std::fs::remove_file(path);
+            Err(save_error(e))
+        }
+    }
+}
+
+fn save_error(e: telecine::Error) -> String {
+    if e.to_string().contains("nothing buffered") {
+        "Not enough buffered footage yet".into()
+    } else {
+        format!("Saving the clip failed: {e}")
+    }
+}
+
+/// Whether `dir` holds the segment files of a built-in replay buffer.
+pub(super) fn has_segments(dir: &Path) -> bool {
+    segment_files(dir).next().is_some()
+}
+
+fn segment_files(dir: &Path) -> impl Iterator<Item = PathBuf> {
+    std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| {
+        p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("tc_") && n.ends_with(".mp4"))
+    })
+}
+
+/// Whether the built-in buffer in `dir` recorded AV1, from its first segment's sample entry.
+pub(super) fn segments_are_av1(dir: &Path) -> bool {
+    use std::io::Read;
+    let Some(first) = segment_files(dir).min() else { return false };
+    let mut head = Vec::new();
+    let read = std::fs::File::open(first).and_then(|f| f.take(64 * 1024).read_to_end(&mut head));
+    read.is_ok() && head.windows(4).any(|w| w == b"av01")
+}
+
+/// Saves the built-in buffer's segments left in `dir`, by a crash or a closed game, to `path`.
+pub(super) fn save_segments(dir: &Path, path: &Path, container: &VideoContainer) -> Result<(), String> {
+    match telecine::save_replay_segments(dir, path, None, container_of(container)) {
+        Ok(length) => {
+            log::info!("built-in replay segments saved {:.1}s", length.as_secs_f64());
+            Ok(())
+        }
+        Err(e) => {
+            let _ = std::fs::remove_file(path);
+            Err(save_error(e))
+        }
+    }
+}
+
 /// The in-progress card's thumbnail, a ~320 px wide JPEG.
 fn emit_thumbnail(app: &AppHandle, picture: Picture) {
     let rgb: Vec<u8> = picture.pixels.chunks_exact(4).flat_map(|px| [px[2], px[1], px[0]]).collect();
@@ -360,15 +530,8 @@ fn emit_thumbnail(app: &AppHandle, picture: Picture) {
 }
 
 /// Finishes a built-in engine file left by a crash. `Ok(true)` if it was changed.
-pub(crate) fn repair(path: &std::path::Path, container: &VideoContainer) -> Result<bool, String> {
-    let container = match container {
-        VideoContainer::Mp4 => telecine::Container::Mp4,
-        VideoContainer::Mkv => telecine::Container::Mkv,
-        VideoContainer::Mov => telecine::Container::Mov,
-        VideoContainer::Mp4Fragmented => telecine::Container::Mp4Fragmented,
-        VideoContainer::MovFragmented => telecine::Container::MovFragmented,
-    };
-    telecine::repair(path, container).map(|r| r == telecine::Repair::Repaired).map_err(|e| e.to_string())
+pub(crate) fn repair(path: &Path, container: &VideoContainer) -> Result<bool, String> {
+    telecine::repair(path, container_of(container)).map(|r| r == telecine::Repair::Repaired).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -404,7 +567,7 @@ mod tests {
         let events = app.subscribe();
 
         let (first, second) = (rec.join("first.mp4"), rec.join("second.mp4"));
-        let plan = plan(&settings.video, &first).unwrap();
+        let plan = plan(&settings.video, Some(&first)).unwrap();
         eprintln!("encoder {:?}", plan.encoder);
         let audio = super::super::plan_audio_sources(&settings.video.audio, None, false);
         let recorder = start(plan, &RecordTarget::Monitor, &settings.video, audio).unwrap();
@@ -442,6 +605,42 @@ mod tests {
             let info = telecine::media::probe(path).unwrap();
             eprintln!("{}: {:?} {:?} {} audio", path.display(), info.duration, info.video.map(|v| (v.width, v.height)), info.audio.len());
             assert!((info.duration.as_secs_f64() - secs).abs() < 0.6);
+        }
+    }
+
+    /// A replay buffer on the primary monitor, in memory and on disk: a save while it runs, and on
+    /// disk a save from the segments it leaves. Checks lengths, never the picture.
+    #[test]
+    #[ignore = "records the primary monitor; needs CAPCOVE_TEST_DIR"]
+    fn buffers_and_saves_clips() {
+        let dir = PathBuf::from(std::env::var("CAPCOVE_TEST_DIR").unwrap());
+        let mut video = VideoSettings::default();
+        video.container = VideoContainer::Mp4;
+        let seconds = |path: &Path| telecine::media::probe(path).unwrap().duration.as_secs_f64();
+        for disk in [false, true] {
+            let segments = dir.join("segments");
+            let audio = super::super::plan_audio_sources(&video.audio, None, false);
+            let (recorder, encoder, container) =
+                start_buffer(&video, &RecordTarget::Monitor, 6, disk.then_some(segments.as_path()), audio).unwrap();
+            eprintln!("disk {disk}: {encoder:?} {container:?}");
+            let recorder = Arc::new(recorder);
+            let early = dir.join("early.mp4");
+            std::thread::sleep(Duration::from_millis(300));
+            assert_eq!(save_buffer(&recorder, &early, 6), Err("Not enough buffered footage yet".into()));
+            assert!(!early.exists());
+            std::thread::sleep(Duration::from_secs(9));
+            let clip = dir.join(format!("clip_{disk}.mp4"));
+            save_buffer(&recorder, &clip, 6).unwrap();
+            stop_buffer(recorder);
+            eprintln!("clip {:.2}s", seconds(&clip));
+            assert!((6.0..8.5).contains(&seconds(&clip)));
+            if disk {
+                assert!(has_segments(&segments) && !segments_are_av1(&segments));
+                let left = dir.join("left.mkv");
+                save_segments(&segments, &left, &VideoContainer::Mkv).unwrap();
+                eprintln!("leftover {:.2}s", seconds(&left));
+                assert!(seconds(&left) >= 6.0);
+            }
         }
     }
 }
