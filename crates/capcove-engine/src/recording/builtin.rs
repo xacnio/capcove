@@ -338,6 +338,10 @@ struct WindowState {
     minimized: bool,
     /// Came back from minimized at the last poll.
     restored: bool,
+    /// Freeze mode: recording the last real frame.
+    frozen: bool,
+    /// Freeze mode after a restore: stays frozen until the capture stops coming back black.
+    thaw_by: Option<Instant>,
     card: Option<&'static str>,
     cover: Option<Picture>,
     width: u32,
@@ -347,11 +351,22 @@ struct WindowState {
 impl WindowState {
     fn new(recorder: &Recorder) -> Self {
         let (width, height) = (recorder.info().width, recorder.info().height);
-        Self { paused: false, minimized: false, restored: false, card: None, cover: None, width, height }
+        Self {
+            paused: false,
+            minimized: false,
+            restored: false,
+            frozen: false,
+            thaw_by: None,
+            card: None,
+            cover: None,
+            width,
+            height,
+        }
     }
 
-    /// Reads the window; true when the pause or the card changed.
-    fn poll(&mut self, watch: &Watch, manual_pause: bool) -> bool {
+    /// Reads the window; true when the pause, the card or the freeze changed. `recorder` shows
+    /// whether a restored window still comes back black.
+    fn poll(&mut self, watch: &Watch, manual_pause: bool, recorder: Option<&Recorder>) -> bool {
         let occlusion = placeholder::window_occlusion(watch.window_hwnd, watch.alt_tab_privacy);
         let minimized = occlusion == placeholder::Occlusion::Minimized;
         self.restored = self.minimized && !minimized;
@@ -359,9 +374,11 @@ impl WindowState {
         let paused = manual_pause
             || (occlusion == placeholder::Occlusion::Minimized && watch.minimized_behavior == MinimizedBehavior::Pause);
         let card = placeholder::card_for(occlusion, watch.minimized_behavior);
-        if paused == self.paused && card == self.card {
+        let frozen = self.freeze(watch, recorder);
+        if paused == self.paused && card == self.card && frozen == self.frozen {
             return false;
         }
+        self.frozen = frozen;
         if card != self.card {
             let (width, height) = (self.width, self.height);
             self.cover = card.map(|text| Picture { width, height, pixels: placeholder::render(width, height, text) });
@@ -371,9 +388,34 @@ impl WindowState {
         true
     }
 
+    /// Freeze mode holds the last real frame while the window is minimized and, after a restore,
+    /// until the frames stop coming back black or for a second at most, as the ffmpeg path does.
+    fn freeze(&mut self, watch: &Watch, recorder: Option<&Recorder>) -> bool {
+        const THAW: Duration = Duration::from_secs(1);
+        if watch.minimized_behavior != MinimizedBehavior::Freeze {
+            return false;
+        }
+        if self.minimized {
+            self.thaw_by = None;
+            return true;
+        }
+        if self.restored {
+            self.thaw_by = Some(Instant::now() + THAW);
+            return true;
+        }
+        let Some(by) = self.thaw_by else { return false };
+        let black = recorder.and_then(|r| r.snapshot(160)).is_none_or(|shot| placeholder::is_mostly_black(&shot.pixels));
+        if black && Instant::now() < by {
+            return true;
+        }
+        self.thaw_by = None;
+        false
+    }
+
     /// Brings `recorder` in line; the cover is scaled to its size.
     fn apply(&self, recorder: &Recorder) {
         recorder.set_paused(self.paused);
+        recorder.set_frozen(self.frozen);
         recorder.set_cover(self.cover.clone());
     }
 
@@ -536,7 +578,8 @@ pub(super) fn spawn_session(
                 }
             }
 
-            if window.poll(&watch, manual_paused.load(Ordering::Relaxed)) {
+            let first = file.as_ref().map(|(r, _)| r).or(stream.as_ref());
+            if window.poll(&watch, manual_paused.load(Ordering::Relaxed), first) {
                 file.iter().map(|(r, _)| r).chain(stream.iter()).for_each(|r| window.apply(r));
             }
             file.iter().map(|(r, _)| r).chain(stream.iter()).for_each(|r| window.mend(r));
@@ -658,7 +701,7 @@ pub(super) fn spawn_buffer_session(
         let mut last_growth = Instant::now();
         while !stop.load(Ordering::Acquire) {
             std::thread::sleep(TICK);
-            if window.poll(&watch, false) {
+            if window.poll(&watch, false, Some(&recorder)) {
                 window.apply(&recorder);
             }
             window.mend(&recorder);
