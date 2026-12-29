@@ -258,6 +258,13 @@ impl Factory {
         Self { builder: plan.builder, target, video, audio }
     }
 
+    /// Recorders started from now on record the area at `screen`.
+    pub fn move_area(&mut self, screen: (i32, i32)) {
+        if let RecordTarget::Area { x, y, .. } = &mut self.target {
+            (*x, *y) = screen;
+        }
+    }
+
     /// A recorder writing `path`. Blocking.
     pub fn file(&self, path: &Path) -> Result<Recorder, String> {
         start(self.builder.clone().file(path), &self.target, &self.video, audio_inputs(self.audio.clone()))
@@ -383,7 +390,7 @@ fn stop_stream_in_background(recorder: Recorder) {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn spawn_session(
     app: AppHandle,
-    factory: Factory,
+    mut factory: Factory,
     outputs: Outputs,
     mailbox: Arc<FrameMailbox>,
     manual_paused: Arc<AtomicBool>,
@@ -456,6 +463,12 @@ pub(super) fn spawn_session(
                         if let Some(old) = stream.take() {
                             stop_stream_in_background(old);
                         }
+                    }
+                    WriterControl::MoveArea { screen, offset } => {
+                        for recorder in file.as_ref().map(|(r, _)| r).into_iter().chain(stream.as_ref()) {
+                            recorder.move_area(offset.0, offset.1);
+                        }
+                        factory.move_area(screen);
                     }
                 }
             }

@@ -77,6 +77,8 @@ enum WriterControl {
     /// (Re)start the live feed. The broadcast must already exist: creating one is async.
     EnableLive(Box<encoder::LiveStreamParams>),
     DisableLive,
+    /// The area moved: its new screen position and its offset in the captured monitor.
+    MoveArea { screen: (i32, i32), offset: (u32, u32) },
 }
 
 pub struct ActiveRecording {
@@ -96,6 +98,8 @@ pub struct ActiveRecording {
     local_files: Arc<Mutex<Vec<PathBuf>>>,
     /// Tells the writer thread to (re)start/stop either output.
     control_tx: std::sync::mpsc::Sender<WriterControl>,
+    /// Where a moved area starts in the captured monitor; read by the ffmpeg engine's capture.
+    area_moved: Arc<std::sync::atomic::AtomicU64>,
     /// Context for building a new local path or live broadcast mid-session.
     target: RecordTarget,
     video: crate::config::VideoSettings,
@@ -635,6 +639,8 @@ fn spawn_writer_thread(
                         }
                         pending_live = None;
                     }
+                    // The capture reads `area_moved` itself.
+                    WriterControl::MoveArea { .. } => {}
                 }
             }
             // No frame after the timeout and not minimized: the capture never delivered, so report it.
@@ -1419,6 +1425,7 @@ fn finish_starting(
         live_active: Arc::new(std::sync::atomic::AtomicBool::new(is_live)),
         local_files: Arc::new(Mutex::new(if local_enabled { vec![output_path.clone()] } else { Vec::new() })),
         control_tx,
+        area_moved: Arc::new(std::sync::atomic::AtomicU64::new(u64::MAX)),
         target,
         video,
         output_dir: output_path.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| output_path.clone()),
@@ -1644,7 +1651,7 @@ pub async fn start_monitor_recording_live(app: &AppHandle, live: Option<crate::d
     let mailbox2 = mailbox.clone();
     let (fps, capture_cursor) = (video.fps, video.capture_cursor);
     let video_task = crate::host::async_runtime::spawn_blocking(move || {
-        capture_session::start_monitor_capture(None, fps, capture_cursor, None, mailbox2)
+        capture_session::start_monitor_capture(None, fps, capture_cursor, None, None, mailbox2)
     });
     let (audio_result, video_result) = match tokio::time::timeout(
         std::time::Duration::from_secs(15),
@@ -1692,10 +1699,12 @@ pub async fn start_area_recording_live(app: &AppHandle, x: i32, y: i32, w: u32, 
     let mailbox = FrameMailbox::new();
     let mailbox2 = mailbox.clone();
     let (fps, capture_cursor) = (video.fps, video.capture_cursor);
+    let moved = Arc::new(std::sync::atomic::AtomicU64::new(u64::MAX));
+    let moved2 = moved.clone();
     let video_task = crate::host::async_runtime::spawn_blocking(move || -> Result<CaptureHandle, String> {
         let (mon_index, mon_x, mon_y) = capture_session::monitor_index_and_origin_at(x, y)?;
         let crop = Some(((x - mon_x).max(0) as u32, (y - mon_y).max(0) as u32, w, h));
-        capture_session::start_monitor_capture(Some(mon_index), fps, capture_cursor, crop, mailbox2)
+        capture_session::start_monitor_capture(Some(mon_index), fps, capture_cursor, crop, Some(moved2), mailbox2)
     });
     let (audio_result, video_result) = match tokio::time::timeout(
         std::time::Duration::from_secs(15),
@@ -1714,7 +1723,7 @@ pub async fn start_area_recording_live(app: &AppHandle, x: i32, y: i32, w: u32, 
         Ok(Err(e)) => { log::error!("capture failed to start: {e}"); cleanup_failed_start(app, audio_handles, live); return Err(e); }
         Err(e) => { log::error!("capture start task failed: {e}"); cleanup_failed_start(app, audio_handles, live); return Err(e); }
     };
-    Ok(finish_starting(
+    let session = finish_starting(
         app,
         target,
         video,
@@ -1723,7 +1732,49 @@ pub async fn start_area_recording_live(app: &AppHandle, x: i32, y: i32, w: u32, 
         Engine::Ffmpeg { audio_specs, audio_handles, mailbox, capture_handle, capture_paused },
         live,
         true,
-    ))
+    );
+    if let Some(active) = app.state::<Arc<RecordingManager>>().active.lock().unwrap().as_mut() {
+        active.area_moved = moved;
+    }
+    Ok(session)
+}
+
+/// Moves a running area recording to `x`, `y` (physical screen px), kept on the
+/// monitor it started on. Returns where it went, or `None` when no area is recording.
+pub fn move_area(app: &AppHandle, x: i32, y: i32) -> Option<(i32, i32)> {
+    let manager = app.state::<Arc<RecordingManager>>();
+    let mut active = manager.active.lock().unwrap();
+    let active = active.as_mut()?;
+    let RecordTarget::Area { x: from_x, y: from_y, w, h } = active.target else { return None };
+    let (left, top, right, bottom) = monitor_rect_at(from_x, from_y)?;
+    let x = x.clamp(left, (right - w as i32).max(left));
+    let y = y.clamp(top, (bottom - h as i32).max(top));
+    if (x, y) == (from_x, from_y) {
+        return Some((x, y));
+    }
+    let target = RecordTarget::Area { x, y, w, h };
+    active.target = target.clone();
+    active.session.target = target;
+    let offset = ((x - left) as u32, (y - top) as u32);
+    active.area_moved.store(capture_session::area_origin(offset.0, offset.1), std::sync::atomic::Ordering::Relaxed);
+    let _ = active.control_tx.send(WriterControl::MoveArea { screen: (x, y), offset });
+    Some((x, y))
+}
+
+/// The bounds of the monitor holding `(x, y)`, physical px.
+fn monitor_rect_at(x: i32, y: i32) -> Option<(i32, i32, i32, i32)> {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+    unsafe {
+        let monitor = MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        GetMonitorInfoW(monitor, &mut info).as_bool().then_some((
+            info.rcMonitor.left,
+            info.rcMonitor.top,
+            info.rcMonitor.right,
+            info.rcMonitor.bottom,
+        ))
+    }
 }
 
 /// Tears down capture, writer and audio on a detached thread so Stop returns at once. The handle

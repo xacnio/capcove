@@ -1,8 +1,9 @@
 //! The recorder's dashed frame: a layered window whose see-through middle
-//! passes clicks on. In area mode its border moves and resizes it; while
-//! tracking a window or recording it ignores the mouse entirely.
+//! passes clicks on. In area mode its border moves and resizes it, and while
+//! recording only moves it, taking the recorded area along; while tracking a
+//! window it ignores the mouse entirely.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use windows::core::{w, PCWSTR};
@@ -35,11 +36,19 @@ struct Frame {
 
 impl Frame {
     fn interactive(&self) -> bool {
-        self.area && !self.recording
+        self.area
     }
 }
 
 static FRAME: Mutex<Option<Frame>> = Mutex::new(None);
+/// For moving a recording along with the frame.
+static APP: Mutex<Option<AppHandle>> = Mutex::new(None);
+/// The user is dragging the frame.
+static MOVING: AtomicBool = AtomicBool::new(false);
+/// A window that moves along with the frame while it is dragged.
+static COMPANION: AtomicIsize = AtomicIsize::new(0);
+/// The frame's rect when it last moved during a drag.
+static LAST: Mutex<Option<RECT>> = Mutex::new(None);
 /// Bumped on every mode change so an older tracking loop stops.
 static EPOCH: AtomicU64 = AtomicU64::new(0);
 
@@ -160,6 +169,10 @@ fn hit_test(hwnd: HWND, lparam: LPARAM) -> u32 {
     if x.min(y).min(w - 1 - x).min(h - 1 - y) >= ring {
         return HTTRANSPARENT as u32;
     }
+    // The recording's size is fixed.
+    if FRAME.lock().unwrap().as_ref().is_some_and(|f| f.recording) {
+        return HTCAPTION;
+    }
     let left = x < handle;
     let right = x >= w - handle;
     let top = y < handle;
@@ -194,10 +207,36 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             info.ptMinTrackSize = POINT { x: min, y: min };
             LRESULT(0)
         }
+        WM_WINDOWPOSCHANGING => {
+            let pos = &mut *(lparam.0 as *mut WINDOWPOS);
+            let recording = FRAME.lock().unwrap().as_ref().is_some_and(|f| f.recording && f.area);
+            let app = APP.lock().unwrap().clone();
+            if let (true, Some(app), 0) = (recording, app, pos.flags.0 & SWP_NOMOVE.0) {
+                // The recording follows the inside of the frame and stays on its monitor.
+                let b = (BORDER * scale(hwnd)).round() as i32;
+                if let Some((x, y)) = crate::recording::move_area(&app, pos.x + b, pos.y + b) {
+                    (pos.x, pos.y) = (x - b, y - b);
+                }
+                pos.flags |= SWP_NOSIZE;
+            }
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+        WM_ENTERSIZEMOVE => {
+            MOVING.store(true, Ordering::SeqCst);
+            *LAST.lock().unwrap() = rect_of(hwnd);
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+        WM_EXITSIZEMOVE => {
+            MOVING.store(false, Ordering::SeqCst);
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
         WM_WINDOWPOSCHANGED => {
             let pos = &*(lparam.0 as *const WINDOWPOS);
             if pos.flags.0 & SWP_NOSIZE.0 == 0 {
                 paint(hwnd, pos.cx, pos.cy);
+            }
+            if MOVING.load(Ordering::SeqCst) {
+                drag_companion(hwnd);
             }
             DefWindowProcW(hwnd, msg, wparam, lparam)
         }
@@ -207,6 +246,33 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
     }
+}
+
+/// Moves the companion by as much as a dragged frame moved, keeping their gap.
+fn drag_companion(hwnd: HWND) {
+    let Some(now) = rect_of(hwnd) else { return };
+    let Some(last) = LAST.lock().unwrap().replace(now) else { return };
+    let companion = HWND(COMPANION.load(Ordering::SeqCst) as *mut _);
+    let resized = now.right - now.left != last.right - last.left || now.bottom - now.top != last.bottom - last.top;
+    if companion.is_invalid() || resized {
+        return;
+    }
+    let (dx, dy) = (now.left - last.left, now.top - last.top);
+    let Some(at) = rect_of(companion).filter(|_| (dx, dy) != (0, 0)) else { return };
+    unsafe {
+        let flags = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
+        let _ = SetWindowPos(companion, None, at.left + dx, at.top + dy, 0, 0, flags);
+    }
+}
+
+/// Sets the window that follows the frame while it is dragged; 0 for none.
+pub fn set_companion(hwnd: isize) {
+    COMPANION.store(hwnd, Ordering::SeqCst);
+}
+
+/// The user is dragging the frame.
+pub fn moving() -> bool {
+    MOVING.load(Ordering::SeqCst)
 }
 
 fn create() -> Option<HWND> {
@@ -260,6 +326,7 @@ fn place(hwnd: HWND, x: i32, y: i32, w: i32, h: i32) {
 /// keeps the last place, or centres a 640x360 area on the primary monitor.
 pub fn show_area(app: &AppHandle, rect: Option<(i32, i32, u32, u32)>) {
     EPOCH.fetch_add(1, Ordering::SeqCst);
+    *APP.lock().unwrap() = Some(app.clone());
     let monitor = app.primary_monitor().ok().flatten();
     let _ = app.run_on_main_thread(move || {
         let fresh = hwnd().is_none();
@@ -315,6 +382,17 @@ pub fn track_window(app: &AppHandle, target: u32) {
     });
 }
 
+/// Moves the frame's top left corner to `x`, `y` (physical px), keeping its size.
+pub fn move_to(app: &AppHandle, x: i32, y: i32) {
+    let _ = app.run_on_main_thread(move || {
+        if let Some(hwnd) = hwnd() {
+            unsafe {
+                let _ = SetWindowPos(hwnd, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+            }
+        }
+    });
+}
+
 pub fn hide(app: &AppHandle) {
     EPOCH.fetch_add(1, Ordering::SeqCst);
     let _ = app.run_on_main_thread(|| {
@@ -336,7 +414,9 @@ pub fn reveal() {
 pub fn close(app: &AppHandle) {
     EPOCH.fetch_add(1, Ordering::SeqCst);
     let _ = app.run_on_main_thread(|| {
-        if let Some(frame) = FRAME.lock().unwrap().take() {
+        // Destroying sends messages that read the frame, so the lock is let go first.
+        let frame = FRAME.lock().unwrap().take();
+        if let Some(frame) = frame {
             unsafe {
                 let _ = DestroyWindow(HWND(frame.hwnd as *mut _));
             }
@@ -344,7 +424,7 @@ pub fn close(app: &AppHandle) {
     });
 }
 
-/// Red and click-through while recording.
+/// Red while recording, and then only moves.
 pub fn set_recording(app: &AppHandle, recording: bool) {
     let _ = app.run_on_main_thread(move || {
         if let Some(hwnd) = hwnd() {

@@ -4,7 +4,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use capcove_engine::capture;
 use capcove_engine::host::Manager;
@@ -14,7 +14,7 @@ use capcove_engine::shortcuts::{self, Capture};
 use gpui::{
     canvas, div, img, point, prelude::*, px, size, AnyWindowHandle, App, Bounds, Context, FocusHandle, FontWeight,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, Pixels, RenderImage, SharedString, TitlebarOptions, Window,
-    WindowBounds, WindowHandle, WindowKind, WindowOptions,
+    WindowBounds, WindowControlArea, WindowHandle, WindowKind, WindowOptions,
 };
 use serde_json::json;
 
@@ -108,6 +108,7 @@ fn with_bar(cx: &mut App, f: impl FnOnce(&mut Bar, &mut Window, &mut Context<Bar
         if let Some(hwnd) = super::desktop::hwnd(window) {
             capcove_engine::win_util::set_capture_hidden(hwnd.0 as usize as u32, hide);
             topmost(hwnd);
+            frame::set_companion(hwnd.0 as isize);
         }
         cx.new(|cx| {
             let mut bar = Bar::new(window, cx);
@@ -128,13 +129,28 @@ fn topmost(hwnd: windows::Win32::Foundation::HWND) {
     }
 }
 
-/// Bottom-right corner of the primary monitor, logical px.
+/// The part of the monitor at a point that the taskbar leaves free, physical px.
+fn work_area(x: i32, y: i32) -> Option<(f32, f32, f32, f32)> {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+    let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+    unsafe { GetMonitorInfoW(MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST), &mut info) }.as_bool().then(|| {
+        let r = info.rcWork;
+        (r.left as f32, r.top as f32, (r.right - r.left) as f32, (r.bottom - r.top) as f32)
+    })
+}
+
+/// Bottom-right corner of the primary monitor, above the taskbar, logical px.
 fn corner(engine: &capcove_engine::AppHandle) -> (f32, f32) {
     let Some(m) = engine.primary_monitor().ok().flatten() else { return (100., 100.) };
     let s = m.scale_factor() as f32 * gpui::text_scale();
-    let (x, y) = (m.position().x as f32 / s, m.position().y as f32 / s);
-    let (w, h) = (m.size().width as f32 / s, m.size().height as f32 / s);
-    (x + w - BAR_W - MARGIN, y + h - BAR_H - MARGIN)
+    let (x, y, w, h) = work_area(m.position().x, m.position().y).unwrap_or((
+        m.position().x as f32,
+        m.position().y as f32,
+        m.size().width as f32,
+        m.size().height as f32,
+    ));
+    ((x + w) / s - BAR_W - MARGIN, (y + h) / s - BAR_H - MARGIN)
 }
 
 /// Where the bar sits next to a frame (physical px): below, above, beside,
@@ -149,7 +165,7 @@ fn attach(frame: (i32, i32, u32, u32), window: &Window) -> Option<(i32, i32)> {
         .or(monitors.first())?;
     let s = window.scale_factor();
     let (bw, bh, gap) = (BAR_W * s, BAR_H * s, GAP * s);
-    let (mx, my, mw, mh) = (m.x as f32, m.y as f32, m.w as f32, m.h as f32);
+    let (mx, my, mw, mh) = work_area(cx as i32, cy as i32).unwrap_or((m.x as f32, m.y as f32, m.w as f32, m.h as f32));
     let centered_x = (cx - bw / 2.).clamp(mx, (mx + mw - bw).max(mx));
     let centered_y = (cy - bh / 2.).clamp(my, (my + mh - bh).max(my));
     let spot = if fy + fh + gap + bh <= my + mh {
@@ -166,20 +182,40 @@ fn attach(frame: (i32, i32, u32, u32), window: &Window) -> Option<(i32, i32)> {
     Some((spot.0.round() as i32, spot.1.round() as i32))
 }
 
-fn move_to(window: &Window, x: i32, y: i32) {
+fn move_to(window: &Window, x: i32, y: i32, cx: &mut App) {
     use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOSIZE};
-    if let Some(hwnd) = super::desktop::hwnd(window) {
-        unsafe {
-            let _ = SetWindowPos(hwnd, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
-        }
-    }
+    super::desktop::after_update(window, cx, move |hwnd| unsafe {
+        let _ = SetWindowPos(hwnd, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+    });
 }
 
-fn park(window: &Window) {
-    let Some(engine) = crate::engine::handle() else { return };
+fn window_rect(window: &Window) -> Option<windows::Win32::Foundation::RECT> {
+    let hwnd = super::desktop::hwnd(window)?;
+    let mut rect = windows::Win32::Foundation::RECT::default();
+    unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowRect(hwnd, &mut rect) }.ok()?;
+    Some(rect)
+}
+
+/// The window's top left corner, physical px.
+fn position(window: &Window) -> Option<(i32, i32)> {
+    window_rect(window).map(|rect| (rect.left, rect.top))
+}
+
+/// The window lies wholly on one monitor, clear of the taskbar.
+fn on_screen(window: &Window) -> bool {
+    let Some(r) = window_rect(window) else { return false };
+    let Some((x, y, w, h)) = work_area((r.left + r.right) / 2, (r.top + r.bottom) / 2) else { return false };
+    let (left, top, right, bottom) = (r.left as f32, r.top as f32, r.right as f32, r.bottom as f32);
+    left >= x && top >= y && right <= x + w && bottom <= y + h
+}
+
+fn park(window: &Window, cx: &mut App) -> Option<(i32, i32)> {
+    let engine = crate::engine::handle()?;
     let s = window.scale_factor();
     let (x, y) = corner(engine);
-    move_to(window, (x * s).round() as i32, (y * s).round() as i32);
+    let spot = ((x * s).round() as i32, (y * s).round() as i32);
+    move_to(window, spot.0, spot.1, cx);
+    Some(spot)
 }
 
 fn recording() -> Option<capcove_engine::recording::RecordingSession> {
@@ -187,7 +223,6 @@ fn recording() -> Option<capcove_engine::recording::RecordingSession> {
 }
 
 struct Bar {
-    focus: FocusHandle,
     mode: Mode,
     target: Option<Target>,
     want_live: bool,
@@ -196,13 +231,17 @@ struct Bar {
     slider: Rc<Cell<Bounds<Pixels>>>,
     /// Frame rect the bar was last attached to.
     attached: Option<(i32, i32, u32, u32)>,
+    /// Where the bar was last put or seen, physical px.
+    placed: Option<(i32, i32)>,
+    /// When the user last dragged the bar.
+    dragged: Option<Instant>,
+    /// The frame is being dragged and moves the bar along.
+    following: bool,
     minimized: bool,
 }
 
 impl Bar {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let focus = cx.focus_handle();
-        window.focus(&focus);
         let entity = cx.entity();
         window.on_window_should_close(cx, move |_, cx| entity.update(cx, |bar, cx| bar.can_close(cx)));
         cx.observe_window_activation(window, |bar, window, cx| {
@@ -212,6 +251,7 @@ impl Bar {
             }
         })
         .detach();
+        cx.observe_window_bounds(window, |bar, window, _| bar.moved(window)).detach();
         cx.spawn_in(window, async move |this, cx| loop {
             cx.background_executor().timer(Duration::from_millis(100)).await;
             if this.update_in(cx, |bar, window, cx| bar.tick(window, cx)).is_err() {
@@ -220,7 +260,6 @@ impl Bar {
         })
         .detach();
         Bar {
-            focus,
             mode: Mode::Area,
             target: None,
             want_live: false,
@@ -228,8 +267,26 @@ impl Bar {
             session: recording(),
             slider: Rc::default(),
             attached: None,
+            placed: None,
+            dragged: None,
+            following: false,
             minimized: false,
         }
+    }
+
+    /// Dragging the bar in area mode takes the frame along.
+    fn moved(&mut self, window: &mut Window) {
+        let Some(spot) = position(window) else { return };
+        let Some(last) = self.placed.replace(spot) else { return };
+        // A dragged frame moves the bar itself.
+        if spot == last || self.mode != Mode::Area || self.minimized || self.following || frame::moving() {
+            return;
+        }
+        let (Some(engine), Some((x, y, w, h))) = (crate::engine::handle(), self.attached.or_else(frame::rect)) else { return };
+        let (x, y) = (x + spot.0 - last.0, y + spot.1 - last.1);
+        frame::move_to(engine, x, y);
+        self.attached = Some((x, y, w, h));
+        self.dragged = Some(Instant::now());
     }
 
     fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -241,14 +298,28 @@ impl Bar {
         }
         let changed = session.as_ref().map(|s| (s.started_at, s.live)) != self.session.as_ref().map(|s| (s.started_at, s.live));
         self.session = session;
-        if self.mode == Mode::Area && !self.minimized {
+        if frame::moving() {
+            self.following = true;
+        } else if self.following {
+            // Keep the gap the drag left, unless the bar went off screen.
+            self.following = false;
+            self.placed = position(window);
+            self.attached = if on_screen(window) { frame::rect() } else { None };
+        }
+        let dragging = self.dragged.is_some_and(|t| t.elapsed() < Duration::from_millis(400));
+        if self.mode == Mode::Area && !self.minimized && !dragging && !frame::moving() {
             let rect = frame::rect();
             if rect.is_some() && rect != self.attached {
                 self.attached = rect;
                 if let Some((x, y)) = rect.and_then(|r| attach(r, window)) {
-                    move_to(window, x, y);
+                    self.placed = Some((x, y));
+                    move_to(window, x, y, cx);
                 }
             }
+        }
+        // A click on the taskbar raises it over the bar where they overlap.
+        if !self.minimized && !on_screen(window) {
+            super::desktop::after_update(window, cx, topmost);
         }
         // The clock ticks every second.
         if changed || self.session.is_some() {
@@ -268,7 +339,7 @@ impl Bar {
         true
     }
 
-    fn show_frame(&mut self, window: &mut Window, _cx: &mut Context<Self>, fresh: bool) {
+    fn show_frame(&mut self, window: &mut Window, cx: &mut Context<Self>, fresh: bool) {
         let Some(engine) = crate::engine::handle() else { return };
         match self.mode {
             Mode::Area => {
@@ -281,7 +352,7 @@ impl Bar {
                 Some(target) => {
                     frame::track_window(engine, target.hwnd);
                     if fresh {
-                        park(window);
+                        self.placed = park(window, cx).or(self.placed);
                     }
                 }
                 None => frame::hide(engine),
@@ -289,7 +360,7 @@ impl Bar {
             Mode::Fullscreen => {
                 frame::hide(engine);
                 if fresh {
-                    park(window);
+                    self.placed = park(window, cx).or(self.placed);
                 }
             }
         }
@@ -378,7 +449,7 @@ fn toggle_button(id: &'static str, name: &'static str, active: bool, disabled: b
         .border_color(c(if active { ACCENT_500 } else { STONE_800 }))
         .bg(if active { a(ACCENT_500, 0.1) } else { c(STONE_900) })
         .when(disabled, |s| s.opacity(0.4))
-        .when(!disabled, |s| s.cursor_pointer().hover(|s| s.border_color(c(STONE_700))))
+        .when(!disabled, |s| s.occlude().cursor_pointer().hover(|s| s.border_color(c(STONE_700))))
         .child(icon(name, 15., if active { ACCENT_400 } else { STONE_400 }))
 }
 
@@ -421,6 +492,7 @@ impl Render for Bar {
             .flex_none()
             .flex()
             .items_center()
+            .occlude()
             .cursor_pointer()
             .child(canvas(move |b, _, _| bounds.set(b), |_, _, _, _| ()).absolute().size_full())
             .child(
@@ -471,6 +543,7 @@ impl Render for Bar {
                         .items_center()
                         .justify_center()
                         .rounded(px(6.))
+                        .occlude()
                         .bg(c(STONE_800))
                         .hover(|s| s.bg(c(STONE_700)))
                         .cursor_pointer()
@@ -490,6 +563,7 @@ impl Render for Bar {
                 .flex()
                 .items_center()
                 .rounded(px(6.))
+                .occlude()
                 .bg(c(ACCENT_500))
                 .when(can_start, |s| s.cursor_pointer().hover(|s| s.bg(c(ACCENT_400))))
                 .when(!can_start, |s| s.opacity(0.6))
@@ -510,8 +584,7 @@ impl Render for Bar {
             .border_1()
             .border_color(a(WHITE, 0.08))
             .text_color(c(STONE_200))
-            .track_focus(&self.focus)
-            .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
+            .window_control_area(WindowControlArea::Drag)
             .child(icon("wheel-record", 18., ACCENT_400).mr(px(4.)))
             .children(modes)
             .child(toggle_button("rec-mic", "mic", mic, false).on_click(cx.listener(|bar, _, _, cx| bar.toggle_mic(cx))))
@@ -527,6 +600,7 @@ impl Render for Bar {
                     .items_center()
                     .justify_center()
                     .rounded(px(6.))
+                    .occlude()
                     .cursor_pointer()
                     .hover(|s| s.bg(a(WHITE, 0.08)))
                     .child(icon("win-min", 12., STONE_500))
@@ -540,6 +614,7 @@ impl Render for Bar {
                     .items_center()
                     .justify_center()
                     .rounded(px(6.))
+                    .occlude()
                     .when(!recording, |s| s.cursor_pointer().hover(|s| s.bg(c(RED_500))))
                     .when(recording, |s| s.opacity(0.4))
                     .child(icon("win-close", 12., STONE_500))
@@ -739,7 +814,6 @@ impl Render for Picker {
             .border_1()
             .border_color(a(WHITE, 0.08))
             .text_color(c(STONE_200))
-            .track_focus(&self.focus)
             .on_key_down(cx.listener(|p, event: &KeyDownEvent, window, _| {
                 if event.keystroke.key == "escape" {
                     p.cancel(window);
@@ -747,6 +821,7 @@ impl Render for Picker {
             }))
             .child(
                 div()
+                    .id("picker-head")
                     .flex()
                     .items_center()
                     .justify_between()
@@ -754,7 +829,7 @@ impl Render for Picker {
                     .py(px(12.))
                     .border_b_1()
                     .border_color(a(WHITE, 0.06))
-                    .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
+                    .window_control_area(WindowControlArea::Drag)
                     .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(c(STONE_300)).child(t("Pick a window")))
                     .child(
                         div()
@@ -764,13 +839,13 @@ impl Render for Picker {
                             .items_center()
                             .justify_center()
                             .rounded(px(6.))
+                            .occlude()
                             .cursor_pointer()
                             .hover(|s| s.bg(a(WHITE, 0.08)))
                             .child(icon("close", 16., STONE_500))
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(cx.listener(|p, _, window, _| p.cancel(window))),
                     ),
             )
-            .child(div().id("picker-grid").flex_1().overflow_y_scroll().p(px(16.)).child(body))
+            .child(div().id("picker-grid").track_focus(&self.focus).flex_1().overflow_y_scroll().p(px(16.)).child(body))
     }
 }

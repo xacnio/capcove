@@ -3,7 +3,7 @@
 //! dedicated thread that must never block, so `FrameMailbox` is single-slot
 //! and always overwrites unconsumed frames.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
@@ -94,11 +94,19 @@ pub type CropRect = (u32, u32, u32, u32);
 pub struct FrameSourceFlags {
     pub mailbox: Arc<FrameMailbox>,
     pub crop: Option<CropRect>,
+    /// Where the crop starts now, once moved; see [`area_origin`].
+    pub moved: Option<Arc<AtomicU64>>,
+}
+
+/// Packs a moved crop's origin; `u64::MAX` means not moved.
+pub fn area_origin(x: u32, y: u32) -> u64 {
+    (x as u64) << 32 | y as u64
 }
 
 pub struct FrameSource {
     mailbox: Arc<FrameMailbox>,
     crop: Option<CropRect>,
+    moved: Option<Arc<AtomicU64>>,
     gpu: Option<super::nv12::GpuConverter>,
     gpu_failed: bool,
 }
@@ -110,7 +118,7 @@ impl GraphicsCaptureApiHandler for FrameSource {
     fn new(ctx: Context<Self::Flags>) -> Result<Self, Self::Error> {
         // Runs on the capture thread, which also delivers every frame.
         crate::win_util::raise_current_thread_priority();
-        Ok(Self { mailbox: ctx.flags.mailbox, crop: ctx.flags.crop, gpu: None, gpu_failed: false })
+        Ok(Self { mailbox: ctx.flags.mailbox, crop: ctx.flags.crop, moved: ctx.flags.moved, gpu: None, gpu_failed: false })
     }
 
     fn on_frame_arrived(
@@ -121,8 +129,13 @@ impl GraphicsCaptureApiHandler for FrameSource {
         let full_w = frame.width();
         let full_h = frame.height();
         // `Window::title_bar_height()` double-applies DPI scaling for a per-monitor-aware caller and can
-        // wrap to a huge `u32`, so skip a crop of half the frame or more.
-        let crop = self.crop.filter(|&(_, cy, _, _)| cy < full_h / 2);
+        // wrap to a huge `u32`, so skip a title bar crop of half the frame or more.
+        let crop = self.crop.filter(|&(_, cy, cw, _)| cw != u32::MAX || cy < full_h / 2);
+        let moved = self.moved.as_ref().map(|m| m.load(Ordering::Relaxed)).filter(|&v| v != u64::MAX);
+        let crop = match (crop, moved) {
+            (Some((_, _, cw, ch)), Some(at)) => Some(((at >> 32) as u32, at as u32, cw, ch)),
+            (crop, _) => crop,
+        };
 
         if let Some(target) = self.mailbox.target().filter(|_| !self.gpu_failed) {
             let (cx, cy, cw, ch) = crop.unwrap_or((0, 0, full_w, full_h));
@@ -228,19 +241,20 @@ pub fn start_window_capture(
         MinimumUpdateIntervalSettings::Custom(Duration::from_millis(1000 / fps.max(1) as u64)),
         DirtyRegionSettings::Default,
         ColorFormat::Bgra8,
-        FrameSourceFlags { mailbox, crop },
+        FrameSourceFlags { mailbox, crop, moved: None },
     );
     FrameSource::start_free_threaded(settings).map_err(|e| e.to_string())
 }
 
 /// Starts capturing a monitor. `index` is 1-based; `None` captures the
 /// primary monitor directly. `crop`, if set, is applied per-frame for area
-/// recording.
+/// recording, starting where `moved` says once it is set.
 pub fn start_monitor_capture(
     index: Option<usize>,
     fps: u32,
     capture_cursor: bool,
     crop: Option<CropRect>,
+    moved: Option<Arc<AtomicU64>>,
     mailbox: Arc<FrameMailbox>,
 ) -> Result<CaptureHandle, String> {
     let monitor = match index {
@@ -256,7 +270,7 @@ pub fn start_monitor_capture(
         MinimumUpdateIntervalSettings::Custom(Duration::from_millis(1000 / fps.max(1) as u64)),
         DirtyRegionSettings::Default,
         ColorFormat::Bgra8,
-        FrameSourceFlags { mailbox, crop },
+        FrameSourceFlags { mailbox, crop, moved },
     );
     FrameSource::start_free_threaded(settings).map_err(|e| e.to_string())
 }

@@ -703,7 +703,7 @@ pub async fn start_replay_buffer_with_target(app: &AppHandle, override_target: O
 
     let mailbox = FrameMailbox::new();
     let capture_handle = match &rb.target {
-        ReplayBufferTarget::PrimaryMonitor => capture_session::start_monitor_capture(None, video.fps, video.capture_cursor, None, mailbox.clone())?,
+        ReplayBufferTarget::PrimaryMonitor => capture_session::start_monitor_capture(None, video.fps, video.capture_cursor, None, None, mailbox.clone())?,
         ReplayBufferTarget::SpecificWindow { hwnd, .. } => capture_session::start_window_capture(*hwnd, video.fps, video.capture_cursor, video.exclude_overlay_windows, video.crop_titlebar, mailbox.clone())?,
     };
     let capture = Arc::new(Mutex::new(Some(capture_handle)));
