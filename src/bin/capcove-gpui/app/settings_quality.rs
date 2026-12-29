@@ -650,6 +650,16 @@ impl CapcoveApp {
             ("freeze", "Freeze last frame"),
             ("pause", "Pause recording (video doesn't grow)"),
         ];
+        const ENGINES: [(&str, &str); 2] = [("ffmpeg", "ffmpeg"), ("builtin", "Built-in (experimental)")];
+        let engine = self.video_str("recording_engine", "ffmpeg");
+        let engine_options: Vec<SelectOption> = ENGINES
+            .iter()
+            .map(|&(value, label)| {
+                let pick: Rc<dyn Fn(&mut CapcoveApp)> =
+                    Rc::new(move |this| this.set_setting(&["video", "recording_engine"], Value::from(value)));
+                (SharedString::from(label), value == engine, pick)
+            })
+            .collect();
         let minimized = self.video_str("minimized_behavior", "branded");
         let options: Vec<SelectOption> = MINIMIZED
             .iter()
@@ -660,6 +670,11 @@ impl CapcoveApp {
             })
             .collect();
         let rows = vec![
+            row(
+                t("Recording engine"),
+                Some(t("Built-in records in Capcove itself on the GPU, without ffmpeg. Live streams, software encoders and lossless always use ffmpeg; so does the replay buffer for now.")),
+                vec![self.select("recording-engine".into(), 260., label_of(&ENGINES, &engine).into(), engine_options, cx)],
+            ),
             row(t("Capture cursor"), None, vec![self.toggle(&["video", "capture_cursor"], true, cx)]),
             row(
                 t("Exclude overlay windows"),

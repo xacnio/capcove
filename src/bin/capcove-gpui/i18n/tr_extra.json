@@ -74,5 +74,8 @@
  "Transfers": "Aktarımlar",
  "No active transfers": "Aktif aktarım yok",
  "Updates are managed by the Microsoft Store.": "Güncellemeler Microsoft Store tarafından yönetiliyor.",
- "Track {}": "Parça {}"
+ "Track {}": "Parça {}",
+ "Recording engine": "Kayıt motoru",
+ "Built-in (experimental)": "Dahili (deneysel)",
+ "Built-in records in Capcove itself on the GPU, without ffmpeg. Live streams, software encoders and lossless always use ffmpeg; so does the replay buffer for now.": "Dahili motor, ffmpeg olmadan doğrudan Capcove içinde GPU'da kaydeder. Canlı yayın, yazılım kodlayıcılar ve kayıpsız kayıt her zaman ffmpeg kullanır; anında tekrar arabelleği de şimdilik öyle."
 }

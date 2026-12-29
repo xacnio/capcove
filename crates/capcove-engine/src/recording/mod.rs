@@ -1,4 +1,5 @@
 pub mod audio_capture;
+pub mod builtin;
 pub mod capture_session;
 pub mod encoder;
 #[cfg(windows)]
@@ -99,6 +100,8 @@ pub struct ActiveRecording {
     target: RecordTarget,
     video: crate::config::VideoSettings,
     output_dir: PathBuf,
+    /// Recorded by the built-in engine, which can't stream.
+    builtin: bool,
 }
 
 #[derive(Default)]
@@ -319,14 +322,32 @@ fn start_audio_source(
     start_relayed(label, source.in_main_mix(), capture_paused, move |on_data| audio_capture::start_capture(device_id, flow, on_data))
 }
 
-/// Starts every un-muted audio source, logging and skipping failures. `game_pid` adds a Game
-/// track and excludes that process from default-device system audio.
-pub(crate) fn start_configured_audio_sources(
+/// Where a planned audio input comes from.
+#[derive(Debug, Clone)]
+pub(crate) enum PlannedSource {
+    /// The game's process tree, its own "Game" track.
+    Game(u32),
+    /// A configured source. `exclude` is the game pid that default-device system audio leaves out.
+    Configured { source: AudioSource, exclude: Option<u32> },
+}
+
+/// One audio input of a recording before it starts, with its place in the track layout.
+#[derive(Debug, Clone)]
+pub(crate) struct PlannedAudio {
+    pub source: PlannedSource,
+    pub label: String,
+    pub main_mix: bool,
+    pub mix_only: bool,
+    pub weight: f32,
+}
+
+/// The un-muted audio inputs and their track layout. `game_pid` adds a Game track and excludes
+/// that process from default-device system audio.
+pub(crate) fn plan_audio_sources(
     audio: &crate::config::AudioConfig,
-    capture_paused: Arc<std::sync::atomic::AtomicBool>,
     game_pid: Option<u32>,
     force_own_audio: bool,
-) -> (Vec<AudioStreamSpec>, Vec<RelayedAudioCapture>) {
+) -> Vec<PlannedAudio> {
     let separate = audio.separate_tracks;
     let game_session = game_pid.is_some();
     // Game audio only: the Game track replaces System Audio in the mix. Separate tracks only demote
@@ -340,7 +361,7 @@ pub(crate) fn start_configured_audio_sources(
         audio.game_audio_only
     );
     // Harmless when it can't apply; see `start_audio_source`.
-    let exclude_pid = if separate { game_pid } else { None };
+    let exclude = if separate { game_pid } else { None };
 
     // Input-vs-game weighting (single-track mode, game sessions only).
     let weight_for = |is_game_side: bool| -> f32 {
@@ -351,7 +372,17 @@ pub(crate) fn start_configured_audio_sources(
         }
     };
 
-    let sources: Vec<AudioSource> = audio.sources.iter()
+    let mut planned = Vec::new();
+    if want_game_track {
+        planned.push(PlannedAudio {
+            source: PlannedSource::Game(game_pid.unwrap()),
+            label: "Game".to_string(),
+            main_mix: audio.game_track_main_mix,
+            mix_only: !separate,
+            weight: if separate { 1.0 } else { weight_for(true) },
+        });
+    }
+    let sources = audio.sources.iter()
         .filter(|s| s.is_enabled())
         .filter(|s| match s {
             // Dropped only in game-only single-track mode.
@@ -359,47 +390,61 @@ pub(crate) fn start_configured_audio_sources(
             AudioSource::Microphone { .. } => !audio.mic_muted,
             // Per-app tracks aren't covered by the quick mutes.
             AudioSource::Application { .. } => true,
-        })
-        .cloned()
-        .collect();
+        });
+    for source in sources {
+        let (label, default_label) = match source {
+            AudioSource::SystemOutput { label, .. } => (label, "System Audio"),
+            AudioSource::Microphone { label, .. } => (label, "Microphone"),
+            AudioSource::Application { label, exe, .. } => (label, exe.as_str()),
+        };
+        let is_mic = matches!(source, AudioSource::Microphone { .. });
+        // The Game track already takes System Audio's place in the mix.
+        let demoted = separate && game_only && matches!(source, AudioSource::SystemOutput { .. });
+        planned.push(PlannedAudio {
+            source: PlannedSource::Configured { source: source.clone(), exclude },
+            label: if label.is_empty() { default_label.to_string() } else { label.clone() },
+            main_mix: source.in_main_mix() && !demoted,
+            mix_only: !separate,
+            // Without the game split, everything except the microphone is game side.
+            weight: if separate { 1.0 } else { weight_for(!is_mic) },
+        });
+    }
+    planned
+}
+
+/// Starts every un-muted audio source, logging and skipping failures. `game_pid` adds a Game
+/// track and excludes that process from default-device system audio.
+pub(crate) fn start_configured_audio_sources(
+    audio: &crate::config::AudioConfig,
+    capture_paused: Arc<std::sync::atomic::AtomicBool>,
+    game_pid: Option<u32>,
+    force_own_audio: bool,
+) -> (Vec<AudioStreamSpec>, Vec<RelayedAudioCapture>) {
     let mut audio_specs = Vec::new();
     let mut audio_handles = Vec::new();
-
-    if want_game_track {
-        let pid = game_pid.unwrap();
-        match start_relayed("Game".to_string(), audio.game_track_main_mix, capture_paused.clone(), move |on_data| {
-            audio_capture::start_process_capture(pid, on_data)
-        }) {
+    for planned in plan_audio_sources(audio, game_pid, force_own_audio) {
+        let started = match &planned.source {
+            PlannedSource::Game(pid) => {
+                let pid = *pid;
+                start_relayed(planned.label.clone(), planned.main_mix, capture_paused.clone(), move |on_data| {
+                    audio_capture::start_process_capture(pid, on_data)
+                })
+                .inspect(|_| log::info!("game audio track started for pid {pid}"))
+            }
+            PlannedSource::Configured { source, exclude } => {
+                log::info!("starting audio source: {source:?}");
+                start_audio_source(source, capture_paused.clone(), *exclude)
+            }
+        };
+        match started {
             Ok((mut spec, handle)) => {
-                log::info!("game audio track started for pid {pid}");
-                if !separate {
-                    spec.mix_only = true;
-                    spec.weight = weight_for(true);
-                }
+                spec.main_mix = planned.main_mix;
+                spec.mix_only = planned.mix_only;
+                spec.weight = planned.weight;
                 audio_specs.push(spec);
                 audio_handles.push(handle);
             }
-            Err(e) => log::warn!("failed to start the game audio track (pid {pid}): {e}"),
-        }
-    }
-
-    for source in &sources {
-        log::info!("starting audio source: {source:?}");
-        match start_audio_source(source, capture_paused.clone(), exclude_pid) {
-            Ok((mut spec, handle)) => {
-                if !separate {
-                    spec.mix_only = true;
-                    // Without the game split, everything except the microphone is game side.
-                    let is_mic = matches!(source, AudioSource::Microphone { .. });
-                    spec.weight = weight_for(!is_mic);
-                } else if game_only && matches!(source, AudioSource::SystemOutput { .. }) {
-                    // The Game track already takes System Audio's place in the mix.
-                    spec.main_mix = false;
-                }
-                audio_specs.push(spec);
-                audio_handles.push(handle);
-            }
-            Err(e) => log::warn!("failed to start audio source {source:?}: {e}"),
+            Err(e) => log::warn!("failed to start audio source {:?}: {e}", planned.source),
         }
     }
     log::info!("audio setup complete: {} track(s)", audio_specs.len());
@@ -591,7 +636,7 @@ fn spawn_writer_thread(
                 if let Some(path) = pending_local.take() {
                     match encoder::spawn_local(&app, w, h, fps, &encoder, bitrate_kbps, rate_control, quality, &audio_specs, &audio_codec, &resolution, &container, &path) {
                         Ok((new_job, rx)) => {
-                            write_active_recording_marker(&app, &path, &container);
+                            write_active_recording_marker(&app, &path, &container, false);
                             spawn_local_finish_watcher(app.clone(), rx, path, session_id.clone());
                             local_job = Some(JobFeeder::spawn(new_job, "local recording"));
                         }
@@ -644,7 +689,7 @@ fn spawn_writer_thread(
                         if let Some(path) = pending_local.take() {
                             match encoder::spawn_local(&app, w, h, fps, &encoder, bitrate_kbps, rate_control, quality, &audio_specs, &audio_codec, &resolution, &container, &path) {
                                 Ok((new_job, rx)) => {
-                                    write_active_recording_marker(&app, &path, &container);
+                                    write_active_recording_marker(&app, &path, &container, false);
                                     spawn_local_finish_watcher(app.clone(), rx, path, session_id.clone());
                                     local_job = Some(JobFeeder::spawn(new_job, "local recording"));
                                 }
@@ -873,13 +918,16 @@ fn active_recording_marker_path(app: &AppHandle) -> Option<PathBuf> {
 struct ActiveRecordingMarker {
     path: PathBuf,
     container: crate::config::VideoContainer,
+    /// Written by the built-in engine, which repairs its own files.
+    #[serde(default)]
+    builtin: bool,
 }
 
 /// Written when a local recording starts and removed when its encoder stops. One left at
 /// startup means a crash mid-write; see `check_crash_recovery`.
-fn write_active_recording_marker(app: &AppHandle, path: &std::path::Path, container: &crate::config::VideoContainer) {
+fn write_active_recording_marker(app: &AppHandle, path: &std::path::Path, container: &crate::config::VideoContainer, builtin: bool) {
     let Some(marker_path) = active_recording_marker_path(app) else { return };
-    let marker = ActiveRecordingMarker { path: path.to_path_buf(), container: container.clone() };
+    let marker = ActiveRecordingMarker { path: path.to_path_buf(), container: container.clone(), builtin };
     let Ok(json) = serde_json::to_vec(&marker) else { return };
     if let Some(parent) = marker_path.parent() {
         let _ = std::fs::create_dir_all(parent);
@@ -935,6 +983,27 @@ fn report_crash_recovery(app: &AppHandle, name: &str, path: &std::path::Path, ou
 async fn recover_interrupted_recording(app: &AppHandle, marker: ActiveRecordingMarker) {
     use crate::config::VideoContainer;
     let name = relative_video_name(app, &marker.path);
+
+    if marker.builtin {
+        let (path, container) = (marker.path.clone(), marker.container.clone());
+        let repaired = crate::host::async_runtime::spawn_blocking(move || builtin::repair(&path, &container)).await;
+        let outcome = match repaired {
+            Ok(Ok(_)) if matches!(marker.container, VideoContainer::Mp4 | VideoContainer::Mov) => "repaired",
+            Ok(Ok(_)) => "durable",
+            Ok(Err(e)) => {
+                log::warn!("crash recovery: could not repair '{name}': {e}");
+                "failed"
+            }
+            Err(e) => {
+                log::warn!("crash recovery: repair task failed for '{name}': {e}");
+                "failed"
+            }
+        };
+        log::info!("crash recovery: built-in engine file '{name}' is {outcome}");
+        let _ = app.emit("video-saved", serde_json::json!({ "name": name }));
+        report_crash_recovery(app, &name, &marker.path, outcome);
+        return;
+    }
 
     if matches!(marker.container, VideoContainer::Mkv | VideoContainer::Mp4Fragmented | VideoContainer::MovFragmented) {
         log::info!("crash recovery: '{name}' is in a crash-safe container, nothing to repair");
@@ -1062,26 +1131,66 @@ fn spawn_live_finish_watcher(app: AppHandle, mut rx: crate::host::async_runtime:
     });
 }
 
-/// Shared setup for every recording start: exclusion checks, settings, encoder, output path and
-/// audio. `folder_override` beats the game's default folder. `force_own_audio` makes the
-/// `game_pid` track unconditional, for an explicitly picked window.
-#[allow(clippy::type_complexity)]
-async fn prepare(app: &AppHandle, game_name: Option<&str>, game_pid: Option<u32>, folder_override: Option<&str>, force_own_audio: bool) -> Result<(
-    crate::config::VideoSettings,
-    EncoderChoice,
-    PathBuf,
-    Arc<std::sync::atomic::AtomicBool>,
-    crate::host::async_runtime::JoinHandle<(Vec<AudioStreamSpec>, Vec<RelayedAudioCapture>)>,
-    StartGuard,
-), String> {
+type AudioTask = crate::host::async_runtime::JoinHandle<(Vec<AudioStreamSpec>, Vec<RelayedAudioCapture>)>;
+
+/// What every recording start needs, from `prepare`.
+struct Prepared {
+    /// Effective settings, including per-game overrides.
+    video: crate::config::VideoSettings,
+    /// The resolved encoder, or the one the built-in engine shows.
+    encoder: EncoderChoice,
+    output_path: PathBuf,
+    /// Set by the ffmpeg writer while paused; audio callbacks drop bytes while set.
+    capture_paused: Arc<std::sync::atomic::AtomicBool>,
+    /// The ffmpeg path's audio, already starting; `None` while the built-in engine is planned.
+    audio_task: Option<AudioTask>,
+    /// The built-in engine's settings when it records this.
+    builtin: Option<builtin::Plan>,
+    game_pid: Option<u32>,
+    force_own_audio: bool,
+    _start_guard: StartGuard,
+}
+
+impl Prepared {
+    /// The audio inputs the built-in engine records.
+    fn planned_audio(&self) -> Vec<PlannedAudio> {
+        plan_audio_sources(&self.video.audio, self.game_pid, self.force_own_audio)
+    }
+
+    /// Switches to ffmpeg after the built-in engine failed to start.
+    async fn fall_back_to_ffmpeg(&mut self, app: &AppHandle) -> Result<(), String> {
+        self.builtin = None;
+        if let Err(e) = crate::integrity::ffmpeg_sidecar(app) {
+            return Err(format!("ffmpeg is unavailable — {e}"));
+        }
+        self.encoder = resolve_encoder(app, &self.video.encoder).await;
+        self.audio_task = Some(spawn_audio_task(&self.video, &self.capture_paused, self.game_pid, self.force_own_audio));
+        Ok(())
+    }
+}
+
+/// Starts the ffmpeg path's audio sources on a blocking thread.
+fn spawn_audio_task(
+    video: &crate::config::VideoSettings,
+    capture_paused: &Arc<std::sync::atomic::AtomicBool>,
+    game_pid: Option<u32>,
+    force_own_audio: bool,
+) -> AudioTask {
+    let paused_for_audio = capture_paused.clone();
+    let audio_config = video.audio.clone();
+    crate::host::async_runtime::spawn_blocking(move || {
+        start_configured_audio_sources(&audio_config, paused_for_audio, game_pid, force_own_audio)
+    })
+}
+
+/// Shared setup for every recording start: exclusion checks, settings, engine, encoder, output
+/// path and audio. `folder_override` beats the game's default folder. `force_own_audio` makes the
+/// `game_pid` track unconditional, for an explicitly picked window. `allow_builtin` is false for
+/// live sessions, which always use ffmpeg.
+async fn prepare(app: &AppHandle, game_name: Option<&str>, game_pid: Option<u32>, folder_override: Option<&str>, force_own_audio: bool, allow_builtin: bool) -> Result<Prepared, String> {
     let manager = app.state::<Arc<RecordingManager>>().inner().clone();
     if manager.is_recording() {
         return Err("A recording is already in progress".into());
-    }
-    // Fail fast if ffmpeg can't run; otherwise capture starts but never writes, like a silent hang.
-    if let Err(e) = crate::integrity::ffmpeg_sidecar(app) {
-        log::error!("cannot start recording — ffmpeg unavailable: {e}");
-        return Err(format!("ffmpeg is unavailable — {e}"));
     }
     // Fallback if the startup check hasn't resolved; only reads the cached OS decision, never prompts.
     static BORDERLESS_REQUESTED: std::sync::Once = std::sync::Once::new();
@@ -1115,7 +1224,6 @@ async fn prepare(app: &AppHandle, game_name: Option<&str>, game_pid: Option<u32>
             folder_id = folder_id.or(ov.folder_id);
         }
     }
-    let encoder = resolve_encoder(app, &video.encoder).await;
     // A detected game gets its own subdirectory; a chosen folder nests inside it, or under the root
     // when there's no game.
     let mut dir = settings.resolved_recordings_dir();
@@ -1135,18 +1243,71 @@ async fn prepare(app: &AppHandle, game_name: Option<&str>, game_pid: Option<u32>
         dir = dir.join(&folder.name);
     }
     let output_path = make_video_save_path(&dir, video.container.extension(), "").map_err(|e| e.to_string())?;
-
-    // Set by the writer while paused; audio callbacks drop bytes while set.
     let capture_paused = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let paused_for_audio = capture_paused.clone();
-    let audio_config = video.audio.clone();
-    // Joined later with the video capture start; running both in parallel roughly halves
-    // start-to-first-frame latency.
-    let audio_task = crate::host::async_runtime::spawn_blocking(move || {
-        start_configured_audio_sources(&audio_config, paused_for_audio, game_pid, force_own_audio)
-    });
 
-    Ok((video, encoder, output_path, capture_paused, audio_task, start_guard))
+    let builtin = if allow_builtin && video.recording_engine == crate::config::RecordingEngine::Builtin {
+        let (settings, path) = (video.clone(), output_path.clone());
+        match crate::host::async_runtime::spawn_blocking(move || builtin::plan(&settings, &path)).await {
+            Ok(Ok(plan)) => Some(plan),
+            Ok(Err(reason)) => {
+                log::info!("built-in engine can't record this ({reason}), using ffmpeg");
+                None
+            }
+            Err(e) => {
+                log::warn!("built-in engine plan failed: {e}");
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let mut prepared = Prepared {
+        encoder: builtin.as_ref().map_or_else(|| video.encoder.clone(), |plan| plan.encoder.clone()),
+        video,
+        output_path,
+        capture_paused,
+        audio_task: None,
+        builtin,
+        game_pid,
+        force_own_audio,
+        _start_guard: start_guard,
+    };
+    if prepared.builtin.is_none() {
+        // Fail fast if ffmpeg can't run; otherwise capture starts but never writes, like a silent hang.
+        prepared.fall_back_to_ffmpeg(app).await.inspect_err(|e| log::error!("cannot start recording — {e}"))?;
+    }
+    Ok(prepared)
+}
+
+/// Starts the built-in engine for `target` if it was planned. `None` means record with ffmpeg:
+/// it wasn't planned, or it failed to start and `prepared` was switched over.
+async fn try_builtin(app: &AppHandle, prepared: &mut Prepared, target: &RecordTarget) -> Result<Option<telecine::Recorder>, String> {
+    let Some(plan) = prepared.builtin.take() else { return Ok(None) };
+    let (video, audio, target_copy) = (prepared.video.clone(), prepared.planned_audio(), target.clone());
+    let started = crate::host::async_runtime::spawn_blocking(move || builtin::start(plan, &target_copy, &video, audio))
+        .await
+        .map_err(|e| e.to_string())
+        .and_then(|r| r);
+    match started {
+        Ok(recorder) => Ok(Some(recorder)),
+        Err(e) => {
+            log::warn!("built-in engine failed to start ({e}), falling back to ffmpeg");
+            prepared.fall_back_to_ffmpeg(app).await?;
+            Ok(None)
+        }
+    }
+}
+
+/// How a session records.
+enum Engine {
+    Ffmpeg {
+        audio_specs: Vec<AudioStreamSpec>,
+        audio_handles: Vec<RelayedAudioCapture>,
+        mailbox: Arc<FrameMailbox>,
+        capture_handle: CaptureHandle,
+        capture_paused: Arc<std::sync::atomic::AtomicBool>,
+    },
+    Builtin(telecine::Recorder),
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1157,11 +1318,7 @@ fn finish_starting(
     video: crate::config::VideoSettings,
     encoder: EncoderChoice,
     output_path: PathBuf,
-    audio_specs: Vec<AudioStreamSpec>,
-    audio_handles: Vec<RelayedAudioCapture>,
-    mailbox: Arc<FrameMailbox>,
-    capture_handle: CaptureHandle,
-    capture_paused: Arc<std::sync::atomic::AtomicBool>,
+    engine: Engine,
     live: Option<crate::drive::youtube::LiveBroadcast>,
     // False for stream-only mode. `output_path` is still reserved (no file created) but never written.
     local_enabled: bool,
@@ -1194,12 +1351,27 @@ fn finish_starting(
     let session_id = uuid_v4();
     let (control_tx, control_rx) = std::sync::mpsc::channel();
     let initial_local_path = local_enabled.then(|| output_path.clone());
-    let writer_thread = spawn_writer_thread(
-        app.clone(), mailbox.clone(), fps, encoder.clone(), video.bitrate_kbps, video.rate_control, video.quality, audio_specs, video.audio_codec, video.resolution,
-        video.container.clone(),
-        live_params.clone(), initial_local_path, window_hwnd, alt_tab_privacy, minimized_behavior, capture_paused, manual_paused.clone(),
-        control_rx, session_id.clone(),
-    );
+    let is_builtin = matches!(engine, Engine::Builtin(_));
+    let (writer_thread, mailbox, capture_handle, audio_handles) = match engine {
+        Engine::Ffmpeg { audio_specs, audio_handles, mailbox, capture_handle, capture_paused } => {
+            let writer_thread = spawn_writer_thread(
+                app.clone(), mailbox.clone(), fps, encoder.clone(), video.bitrate_kbps, video.rate_control, video.quality, audio_specs, video.audio_codec, video.resolution,
+                video.container.clone(),
+                live_params.clone(), initial_local_path, window_hwnd, alt_tab_privacy, minimized_behavior, capture_paused, manual_paused.clone(),
+                control_rx, session_id.clone(),
+            );
+            (writer_thread, mailbox, Some(capture_handle), audio_handles)
+        }
+        Engine::Builtin(recorder) => {
+            // Never gets frames: closing it ends the session thread.
+            let mailbox = FrameMailbox::new();
+            let watch = builtin::Watch { window_hwnd, alt_tab_privacy, minimized_behavior, container: video.container.clone() };
+            let writer_thread = builtin::spawn_session(
+                app.clone(), recorder, mailbox.clone(), manual_paused.clone(), control_rx, session_id.clone(), output_path.clone(), watch,
+            );
+            (writer_thread, mailbox, None, Vec::new())
+        }
+    };
 
     let session = RecordingSession {
         id: session_id,
@@ -1222,7 +1394,7 @@ fn finish_starting(
     let manager = app.state::<Arc<RecordingManager>>();
     *manager.active.lock().unwrap() = Some(ActiveRecording {
         session: session.clone(),
-        capture_handle: Some(capture_handle),
+        capture_handle,
         mailbox,
         writer_thread: Some(writer_thread),
         audio_handles,
@@ -1235,6 +1407,7 @@ fn finish_starting(
         target,
         video,
         output_dir: output_path.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| output_path.clone()),
+        builtin: is_builtin,
     });
 
     // Skipped in stream-only mode, where `output_path` is never written.
@@ -1317,7 +1490,10 @@ fn finish_starting(
     hud::show(app, &session);
     start_tray_status_loop(app, session.id.clone());
 
-    log::info!("recording started: id={} encoder={:?} fps={} -> {}", session.id, session.encoder, session.fps, session.output_path.display());
+    log::info!(
+        "recording started: id={} engine={} encoder={:?} fps={} -> {}",
+        session.id, if is_builtin { "built-in" } else { "ffmpeg" }, session.encoder, session.fps, session.output_path.display()
+    );
     let _ = app.emit("recording-started", &session);
     notify_recording_toast(app, "Recording started", &session.target);
     crate::sound::play(&app.state::<Arc<ConfigStore>>().get().sound_effects.recording_started);
@@ -1391,8 +1567,14 @@ pub async fn start_window_recording_live(
     // For UWP apps the window's owner isn't the audio process; this resolves the real one.
     let window_pid = crate::capture::audio_pid_for_hwnd(hwnd);
     log::info!("start_window_recording_live: hwnd={hwnd} app_name={app_name:?} resolved_pid={window_pid:?} force_own_audio={force_own_audio}");
-    let (video, encoder, output_path, capture_paused, audio_task, _start_guard) =
-        prepare(app, Some(&app_name), window_pid, folder_override.as_deref(), force_own_audio).await?;
+    let mut prepared =
+        prepare(app, Some(&app_name), window_pid, folder_override.as_deref(), force_own_audio, live.is_none() && local_enabled).await?;
+    let target = RecordTarget::Window { hwnd, title, app: app_name };
+    if let Some(recorder) = try_builtin(app, &mut prepared, &target).await? {
+        return Ok(finish_starting(app, target, prepared.video, prepared.encoder, prepared.output_path, Engine::Builtin(recorder), None, true));
+    }
+    let Prepared { video, encoder, output_path, capture_paused, audio_task, _start_guard, .. } = prepared;
+    let audio_task = audio_task.ok_or("audio didn't start")?;
     let mailbox = FrameMailbox::new();
     let mailbox2 = mailbox.clone();
     let (fps, capture_cursor, exclude_overlay_windows, crop_titlebar) =
@@ -1420,15 +1602,11 @@ pub async fn start_window_recording_live(
     };
     Ok(finish_starting(
         app,
-        RecordTarget::Window { hwnd, title, app: app_name },
+        target,
         video,
         encoder,
         output_path,
-        audio_specs,
-        audio_handles,
-        mailbox,
-        capture_handle,
-        capture_paused,
+        Engine::Ffmpeg { audio_specs, audio_handles, mailbox, capture_handle, capture_paused },
         live,
         local_enabled,
     ))
@@ -1442,7 +1620,12 @@ pub async fn start_monitor_recording(app: &AppHandle) -> Result<RecordingSession
 /// `start_monitor_recording` with an optional broadcast and folder override; `local_enabled`
 /// false is stream-only mode.
 pub async fn start_monitor_recording_live(app: &AppHandle, live: Option<crate::drive::youtube::LiveBroadcast>, folder_override: Option<String>, local_enabled: bool) -> Result<RecordingSession, String> {
-    let (video, encoder, output_path, capture_paused, audio_task, _start_guard) = prepare(app, None, None, folder_override.as_deref(), false).await?;
+    let mut prepared = prepare(app, None, None, folder_override.as_deref(), false, live.is_none() && local_enabled).await?;
+    if let Some(recorder) = try_builtin(app, &mut prepared, &RecordTarget::Monitor).await? {
+        return Ok(finish_starting(app, RecordTarget::Monitor, prepared.video, prepared.encoder, prepared.output_path, Engine::Builtin(recorder), None, true));
+    }
+    let Prepared { video, encoder, output_path, capture_paused, audio_task, _start_guard, .. } = prepared;
+    let audio_task = audio_task.ok_or("audio didn't start")?;
     let mailbox = FrameMailbox::new();
     let mailbox2 = mailbox.clone();
     let (fps, capture_cursor) = (video.fps, video.capture_cursor);
@@ -1472,11 +1655,7 @@ pub async fn start_monitor_recording_live(app: &AppHandle, live: Option<crate::d
         video,
         encoder,
         output_path,
-        audio_specs,
-        audio_handles,
-        mailbox,
-        capture_handle,
-        capture_paused,
+        Engine::Ffmpeg { audio_specs, audio_handles, mailbox, capture_handle, capture_paused },
         live,
         local_enabled,
     ))
@@ -1489,7 +1668,13 @@ pub async fn start_area_recording(app: &AppHandle, x: i32, y: i32, w: u32, h: u3
 
 /// `start_area_recording` with an optional broadcast (see `start_monitor_recording_live`).
 pub async fn start_area_recording_live(app: &AppHandle, x: i32, y: i32, w: u32, h: u32, live: Option<crate::drive::youtube::LiveBroadcast>) -> Result<RecordingSession, String> {
-    let (video, encoder, output_path, capture_paused, audio_task, _start_guard) = prepare(app, None, None, None, false).await?;
+    let mut prepared = prepare(app, None, None, None, false, live.is_none()).await?;
+    let target = RecordTarget::Area { x, y, w, h };
+    if let Some(recorder) = try_builtin(app, &mut prepared, &target).await? {
+        return Ok(finish_starting(app, target, prepared.video, prepared.encoder, prepared.output_path, Engine::Builtin(recorder), None, true));
+    }
+    let Prepared { video, encoder, output_path, capture_paused, audio_task, _start_guard, .. } = prepared;
+    let audio_task = audio_task.ok_or("audio didn't start")?;
     let mailbox = FrameMailbox::new();
     let mailbox2 = mailbox.clone();
     let (fps, capture_cursor) = (video.fps, video.capture_cursor);
@@ -1517,15 +1702,11 @@ pub async fn start_area_recording_live(app: &AppHandle, x: i32, y: i32, w: u32, 
     };
     Ok(finish_starting(
         app,
-        RecordTarget::Area { x, y, w, h },
+        target,
         video,
         encoder,
         output_path,
-        audio_specs,
-        audio_handles,
-        mailbox,
-        capture_handle,
-        capture_paused,
+        Engine::Ffmpeg { audio_specs, audio_handles, mailbox, capture_handle, capture_paused },
         live,
         true,
     ))
@@ -1722,6 +1903,9 @@ pub async fn toggle_live_streaming(app: &AppHandle) -> Result<bool, String> {
     let (local_on, live_on, target, video, fps, started_at) = {
         let guard = manager.active.lock().unwrap();
         let active = guard.as_ref().ok_or("No recording in progress")?;
+        if active.builtin {
+            return Err("Streaming isn't available while the built-in engine records".into());
+        }
         (
             active.local_active.load(std::sync::atomic::Ordering::Relaxed),
             active.live_active.load(std::sync::atomic::Ordering::Relaxed),

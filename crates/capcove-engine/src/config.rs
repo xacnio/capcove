@@ -566,6 +566,16 @@ pub struct RecordingFolder {
     pub always_keep: bool,
 }
 
+/// What records local files: ffmpeg, or the built-in engine, which captures, encodes and
+/// writes in this process. Live streams and software encoders always use ffmpeg.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum RecordingEngine {
+    #[default]
+    Ffmpeg,
+    Builtin,
+}
+
 /// What is encoded while the window is minimized (WGC produces no frames then).
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
@@ -679,6 +689,9 @@ pub struct VideoSettings {
     /// What is written while the recorded window is minimized.
     #[serde(default)]
     pub minimized_behavior: MinimizedBehavior,
+    /// See `RecordingEngine`.
+    #[serde(default)]
+    pub recording_engine: RecordingEngine,
     /// Shared YouTube live settings.
     #[serde(default)]
     pub youtube_live: YoutubeLiveSettings,
@@ -706,6 +719,7 @@ impl Default for VideoSettings {
             toast_corner: default_toast_corner(),
             toast_categories: ToastCategorySettings::default(),
             minimized_behavior: MinimizedBehavior::default(),
+            recording_engine: RecordingEngine::default(),
             youtube_live: YoutubeLiveSettings::default(),
         }
     }
