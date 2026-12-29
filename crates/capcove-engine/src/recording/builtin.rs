@@ -85,6 +85,20 @@ fn audio_codec_of(codec: AudioCodec) -> (telecine::AudioCodec, u32) {
     }
 }
 
+/// The built-in engine's rate control for `video`.
+pub(crate) fn rate_of(video: &VideoSettings) -> Result<telecine::RateControl, String> {
+    let kbps = video.bitrate_kbps.max(100);
+    let qp = video.quality.min(51);
+    Ok(match video.rate_control {
+        RateControl::Cbr => telecine::RateControl::Cbr { kbps },
+        RateControl::Vbr => telecine::RateControl::Vbr { kbps, max_kbps: kbps * 3 / 2 },
+        RateControl::Cqp => telecine::RateControl::ConstantQp(qp as u8),
+        // Quality 1-100 from a 0-51 quantizer, lower QP meaning higher quality.
+        RateControl::VbrCq => telecine::RateControl::Quality((100 - qp * 99 / 51) as u8),
+        RateControl::Lossless => return Err("lossless records with ffmpeg".into()),
+    })
+}
+
 /// The built-in engine's settings for `video`, or why it can't record them.
 pub(crate) fn plan(video: &VideoSettings) -> Result<Plan, String> {
     use EncoderChoice::*;
@@ -98,16 +112,7 @@ pub(crate) fn plan(video: &VideoSettings) -> Result<Plan, String> {
         NvencAv1 | AmfAv1 | QsvAv1 => (VideoCodec::Av1, video.encoder.clone()),
         X264Software | X265Software | SvtAv1 | AomAv1 => return Err("software encoders record with ffmpeg".into()),
     };
-    let kbps = video.bitrate_kbps.max(100);
-    let qp = video.quality.min(51);
-    let rate = match video.rate_control {
-        RateControl::Cbr => telecine::RateControl::Cbr { kbps },
-        RateControl::Vbr => telecine::RateControl::Vbr { kbps, max_kbps: kbps * 3 / 2 },
-        RateControl::Cqp => telecine::RateControl::ConstantQp(qp as u8),
-        // Quality 1-100 from a 0-51 quantizer, lower QP meaning higher quality.
-        RateControl::VbrCq => telecine::RateControl::Quality((100 - qp * 99 / 51) as u8),
-        RateControl::Lossless => return Err("lossless records with ffmpeg".into()),
-    };
+    let rate = rate_of(video)?;
     let (audio_codec, audio_kbps) = audio_codec_of(video.audio_codec);
     let mut builder = RecorderBuilder::replay_only(0)
         .container(container_of(&video.container))

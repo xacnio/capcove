@@ -7,6 +7,8 @@ pub mod game_detect;
 pub mod hud;
 pub mod nv12;
 pub mod placeholder;
+#[cfg(test)]
+mod quality_bench;
 pub mod replay_buffer;
 
 use std::io::Write;

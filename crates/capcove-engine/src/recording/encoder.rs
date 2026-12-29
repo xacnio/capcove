@@ -615,6 +615,26 @@ pub fn spawn_local(
     container: &crate::config::VideoContainer,
     output_path: &Path,
 ) -> Result<(EncodeJob, crate::host::async_runtime::Receiver<CommandEvent>), String> {
+    let args = local_args(width, height, fps, encoder, bitrate_kbps, rate_control, quality, audio, audio_codec, resolution, container, output_path);
+    spawn_ffmpeg(app, args)
+}
+
+/// The ffmpeg arguments of a local recording, which reads NV12 frames on stdin.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn local_args(
+    width: u32,
+    height: u32,
+    fps: u32,
+    encoder: &EncoderChoice,
+    bitrate_kbps: u32,
+    rate_control: crate::config::RateControl,
+    quality: u32,
+    audio: &[AudioStreamSpec],
+    audio_codec: &crate::config::AudioCodec,
+    resolution: &crate::config::RecordingResolution,
+    container: &crate::config::VideoContainer,
+    output_path: &Path,
+) -> Vec<String> {
     let (even_w, even_h) = even_dims(width, height);
     let mut args = raw_input_args(even_w, even_h, fps, audio);
 
@@ -643,8 +663,7 @@ pub fn spawn_local(
         args.push(flags.into());
     }
     args.push(output_path.to_string_lossy().into_owned());
-
-    spawn_ffmpeg(app, args)
+    args
 }
 
 /// Spawns ffmpeg for the live feed. FLV carries one audio track, so all sources are mixed down.
