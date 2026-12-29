@@ -643,7 +643,8 @@ pub(crate) async fn ensure_thumbnail_cached(app: &AppHandle, name: &str) -> Resu
     })
     .await
     .map_err(|e| e.to_string())?;
-    // Media Foundation reads no MPEG-TS and HEVC only with its extension; the ffmpeg engine
+    // Media Foundation decodes, or NVDEC where it can't, such as HEVC without its extension.
+    // Neither reads MPEG-TS, nor HEVC without the extension off NVIDIA: the ffmpeg engine
     // makes those with ffmpeg, the built-in one goes without.
     let builtin = app.state::<Arc<ConfigStore>>().get().video.recording_engine == crate::config::RecordingEngine::Builtin;
     match made {
