@@ -609,6 +609,10 @@ fn spawn_cleanup_thread(segment_dir: PathBuf, buffer_minutes: u32, stop: Arc<Ato
             let Ok(entries) = std::fs::read_dir(&segment_dir) else { continue };
             for entry in entries.flatten() {
                 let path = entry.path();
+                // Only segments expire; the game name and track titles next to them must stay.
+                if !matches!(path.extension().and_then(|x| x.to_str()), Some("ts") | Some("mp4")) {
+                    continue;
+                }
                 let Ok(meta) = entry.metadata() else { continue };
                 let Ok(modified) = meta.modified() else { continue };
                 if modified.elapsed().unwrap_or_default() > max_age {

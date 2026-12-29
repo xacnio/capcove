@@ -566,8 +566,8 @@ pub struct RecordingFolder {
     pub always_keep: bool,
 }
 
-/// What records local files: ffmpeg, or the built-in engine, which captures, encodes and
-/// writes in this process. Live streams and software encoders always use ffmpeg.
+/// What records, streams and buffers: ffmpeg, or the built-in engine, which captures, encodes
+/// and writes in this process. Software encoders and lossless always use ffmpeg.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum RecordingEngine {
