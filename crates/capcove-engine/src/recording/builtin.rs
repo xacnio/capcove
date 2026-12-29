@@ -14,6 +14,7 @@ use crate::config::{AudioCodec, EncoderChoice, MinimizedBehavior, RateControl, V
 use crate::host::{AppHandle, Emitter, Manager};
 
 use super::capture_session::{FrameMailbox, PopResult};
+use super::encoder::LiveStreamParams;
 use super::{placeholder, PlannedAudio, PlannedSource, RecordTarget, RecordingManager, WriterControl};
 
 /// The hardware encoders, found once per run.
@@ -70,9 +71,17 @@ pub(crate) fn container_of(container: &VideoContainer) -> telecine::Container {
     }
 }
 
-/// The built-in engine's settings for `video`, or why it can't record them. Without a `path`
-/// nothing is written until a file or a replay buffer is asked for.
-pub(crate) fn plan(video: &VideoSettings, path: Option<&Path>) -> Result<Plan, String> {
+fn audio_codec_of(codec: AudioCodec) -> (telecine::AudioCodec, u32) {
+    match codec {
+        AudioCodec::Aac => (telecine::AudioCodec::Aac, 192),
+        AudioCodec::Opus => (telecine::AudioCodec::Opus, 160),
+        AudioCodec::Mp3 => (telecine::AudioCodec::Mp3, 192),
+        AudioCodec::Flac => (telecine::AudioCodec::Flac, 0),
+    }
+}
+
+/// The built-in engine's settings for `video`, or why it can't record them.
+pub(crate) fn plan(video: &VideoSettings) -> Result<Plan, String> {
     use EncoderChoice::*;
     let (codec, encoder) = match &video.encoder {
         Auto => {
@@ -94,17 +103,8 @@ pub(crate) fn plan(video: &VideoSettings, path: Option<&Path>) -> Result<Plan, S
         RateControl::VbrCq => telecine::RateControl::Quality((100 - qp * 99 / 51) as u8),
         RateControl::Lossless => return Err("lossless records with ffmpeg".into()),
     };
-    let (audio_codec, audio_kbps) = match video.audio_codec {
-        AudioCodec::Aac => (telecine::AudioCodec::Aac, 192),
-        AudioCodec::Opus => (telecine::AudioCodec::Opus, 160),
-        AudioCodec::Mp3 => (telecine::AudioCodec::Mp3, 192),
-        AudioCodec::Flac => (telecine::AudioCodec::Flac, 0),
-    };
-    let builder = match path {
-        Some(path) => Recorder::builder(path),
-        None => RecorderBuilder::replay_only(0),
-    };
-    let mut builder = builder
+    let (audio_codec, audio_kbps) = audio_codec_of(video.audio_codec);
+    let mut builder = RecorderBuilder::replay_only(0)
         .container(container_of(&video.container))
         .encoder(Encoder::Hardware)
         .codec(codec)
@@ -122,8 +122,8 @@ pub(crate) fn plan(video: &VideoSettings, path: Option<&Path>) -> Result<Plan, S
     Ok(Plan { builder, encoder, codec })
 }
 
-/// The track layout ffmpeg records (see `push_audio_track_maps`), as telecine inputs.
-fn audio_inputs(planned: Vec<PlannedAudio>) -> (Vec<AudioInput>, &'static str) {
+/// The planned inputs that can be captured, as telecine sources.
+fn resolve_sources(planned: Vec<PlannedAudio>) -> Vec<(telecine::AudioSource, PlannedAudio)> {
     let mut resolved = Vec::new();
     for p in planned {
         let source = match &p.source {
@@ -154,6 +154,12 @@ fn audio_inputs(planned: Vec<PlannedAudio>) -> (Vec<AudioInput>, &'static str) {
             resolved.push((source, p));
         }
     }
+    resolved
+}
+
+/// The track layout ffmpeg records (see `push_audio_track_maps`), as telecine inputs.
+fn audio_inputs(planned: Vec<PlannedAudio>) -> (Vec<AudioInput>, &'static str) {
+    let mut resolved = resolve_sources(planned);
     if resolved.iter().any(|(_, p)| p.mix_only) {
         // Single-track mode: one weighted mixdown.
         if resolved.len() == 1 {
@@ -180,6 +186,20 @@ fn audio_inputs(planned: Vec<PlannedAudio>) -> (Vec<AudioInput>, &'static str) {
     (resolved.into_iter().map(|(source, p)| AudioInput::new(source, p.label)).collect(), "Mix")
 }
 
+/// The one track ffmpeg streams (see `encoder::spawn_live`): the main sources mixed, or all of
+/// them when none is marked or in single-track mode.
+fn stream_audio_inputs(planned: Vec<PlannedAudio>) -> (Vec<AudioInput>, &'static str) {
+    let resolved = resolve_sources(planned);
+    let single = resolved.iter().any(|(_, p)| p.mix_only);
+    let mains = resolved.iter().filter(|(_, p)| p.main_mix).count();
+    let mut mixed: Vec<_> = resolved.into_iter().filter(|(_, p)| single || mains == 0 || p.main_mix).collect();
+    if mixed.len() == 1 {
+        let (source, _) = mixed.pop().unwrap();
+        return (vec![AudioInput::new(source, "Audio")], "Audio");
+    }
+    (mixed.into_iter().map(|(source, p)| AudioInput::new(source, p.label).mix_only(p.weight)).collect(), "Audio")
+}
+
 /// The monitor containing a virtual-screen point and its top-left corner.
 fn monitor_at(x: i32, y: i32) -> Result<(isize, i32, i32), String> {
     use windows::Win32::Foundation::POINT;
@@ -194,15 +214,14 @@ fn monitor_at(x: i32, y: i32) -> Result<(isize, i32, i32), String> {
     }
 }
 
-/// Starts recording `target` with the plan's settings. Blocking.
-pub(crate) fn start(
-    plan: Plan,
+/// Starts recording `target` with `builder`'s settings and these audio tracks. Blocking.
+fn start(
+    builder: RecorderBuilder,
     target: &RecordTarget,
     video: &VideoSettings,
-    audio: Vec<PlannedAudio>,
+    (inputs, mix_name): (Vec<AudioInput>, &'static str),
 ) -> Result<Recorder, String> {
-    let mut builder = plan.builder;
-    builder = match target {
+    let builder = match target {
         RecordTarget::Window { hwnd, .. } => {
             let builder = builder.source(telecine::Source::Window(*hwnd as isize)).client_area(video.crop_titlebar);
             if video.exclude_overlay_windows { builder.secondary_windows(false) } else { builder }
@@ -213,12 +232,54 @@ pub(crate) fn start(
             builder.source(telecine::Source::Monitor(monitor)).area((x - left).max(0) as u32, (y - top).max(0) as u32, *w, *h)
         }
     };
-    let (inputs, mix_name) = audio_inputs(audio);
     log::info!("built-in engine audio: {:?}", inputs.iter().map(|i| (&i.name, &i.source, i.mix, i.own_track)).collect::<Vec<_>>());
     let recorder = builder.audio_tracks(inputs).mix_track_name(mix_name).start().map_err(|e| e.to_string())?;
     let info = recorder.info();
     log::info!("built-in engine recording {}x{} with {} on {}", info.width, info.height, info.encoder, info.adapter);
     Ok(recorder)
+}
+
+/// Starts a session's recorders: the file with the session's settings, the stream with its caps.
+#[derive(Clone)]
+pub(crate) struct Factory {
+    builder: RecorderBuilder,
+    target: RecordTarget,
+    video: VideoSettings,
+    audio: Vec<PlannedAudio>,
+}
+
+impl Factory {
+    pub fn new(plan: Plan, target: RecordTarget, video: VideoSettings, audio: Vec<PlannedAudio>) -> Self {
+        Self { builder: plan.builder, target, video, audio }
+    }
+
+    /// A recorder writing `path`. Blocking.
+    pub fn file(&self, path: &Path) -> Result<Recorder, String> {
+        start(self.builder.clone().file(path), &self.target, &self.video, audio_inputs(self.audio.clone()))
+    }
+
+    /// A recorder streaming with `live`'s caps. Blocking while it connects.
+    pub fn stream(&self, live: &LiveStreamParams) -> Result<Recorder, String> {
+        let (audio_codec, audio_kbps) = audio_codec_of(live.audio_codec);
+        let mut builder = self
+            .builder
+            .clone()
+            .stream(live.rtmp_url.clone())
+            .rate_control(telecine::RateControl::Cbr { kbps: live.bitrate_kbps.max(100) })
+            .fps(live.max_fps)
+            .keyframe_interval(live.keyframe_interval_secs.max(1))
+            .audio_codec(audio_codec);
+        if audio_kbps > 0 {
+            builder = builder.audio_bitrate_kbps(audio_kbps);
+        }
+        if let Some(height) = live.resolution.height() {
+            builder = builder.max_height(height);
+        }
+        if live.audio_sample_rate != 48_000 {
+            log::info!("built-in engine streams audio at 48 kHz, not {} Hz", live.audio_sample_rate);
+        }
+        start(builder, &self.target, &self.video, stream_audio_inputs(self.audio.clone()))
+    }
 }
 
 /// Window state and settings the session thread reacts to.
@@ -234,42 +295,95 @@ pub(crate) struct Watch {
 struct WindowState {
     paused: bool,
     card: Option<&'static str>,
+    cover: Option<Picture>,
     width: u32,
     height: u32,
 }
 
 impl WindowState {
     fn new(recorder: &Recorder) -> Self {
-        Self { paused: false, card: None, width: recorder.info().width, height: recorder.info().height }
+        Self { paused: false, card: None, cover: None, width: recorder.info().width, height: recorder.info().height }
     }
 
-    fn update(&mut self, recorder: &Recorder, watch: &Watch, manual_pause: bool) {
+    /// Reads the window; true when the pause or the card changed.
+    fn poll(&mut self, watch: &Watch, manual_pause: bool) -> bool {
         let occlusion = placeholder::window_occlusion(watch.window_hwnd, watch.alt_tab_privacy);
         let paused = manual_pause
             || (occlusion == placeholder::Occlusion::Minimized && watch.minimized_behavior == MinimizedBehavior::Pause);
-        if paused != self.paused {
-            self.paused = paused;
-            recorder.set_paused(paused);
-        }
         let card = placeholder::card_for(occlusion, watch.minimized_behavior);
-        if card != self.card {
-            self.card = card;
-            let (width, height) = (self.width, self.height);
-            recorder.set_cover(card.map(|text| Picture { width, height, pixels: placeholder::render(width, height, text) }));
+        if paused == self.paused && card == self.card {
+            return false;
         }
+        if card != self.card {
+            let (width, height) = (self.width, self.height);
+            self.cover = card.map(|text| Picture { width, height, pixels: placeholder::render(width, height, text) });
+        }
+        self.paused = paused;
+        self.card = card;
+        true
+    }
+
+    /// Brings `recorder` in line; the cover is scaled to its size.
+    fn apply(&self, recorder: &Recorder) {
+        recorder.set_paused(self.paused);
+        recorder.set_cover(self.cover.clone());
     }
 }
 
-/// Runs the session: pause and cover cards, file toggles, stats and thumbnails, until the
-/// mailbox closes. Then it stops the recorder and reports the file.
+/// What a session starts with: the file and its path, the live stream, or both.
+pub(crate) struct Outputs {
+    pub file: Option<(Recorder, PathBuf)>,
+    pub stream: Option<Recorder>,
+}
+
+impl Outputs {
+    /// Starts the session's first outputs. On failure nothing is left running or on disk.
+    pub fn start(factory: &Factory, path: Option<&Path>, live: Option<&LiveStreamParams>) -> Result<Self, String> {
+        let file = match path {
+            Some(path) => Some((factory.file(path)?, path.to_path_buf())),
+            None => None,
+        };
+        let stream = match live.map(|live| factory.stream(live)).transpose() {
+            Ok(stream) => stream,
+            Err(e) => {
+                if let Some((recorder, path)) = file {
+                    let _ = recorder.stop();
+                    let _ = std::fs::remove_file(path);
+                }
+                return Err(e);
+            }
+        };
+        Ok(Self { file, stream })
+    }
+}
+
+/// Finishes a file recorder off this thread and reports the file.
+fn finish_in_background(app: &AppHandle, (recorder, path): (Recorder, PathBuf)) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let result = recorder.stop().map(|_| ()).map_err(|e| e.to_string());
+        finish_file(&app, &path, result);
+    });
+}
+
+fn stop_stream_in_background(recorder: Recorder) {
+    std::thread::spawn(move || match recorder.stop() {
+        Ok(stats) => log::info!("built-in engine stream stopped: {:?}", stats.stream),
+        Err(e) => log::warn!("built-in engine stream stopped with an error: {e}"),
+    });
+}
+
+/// Runs the session until the mailbox closes: the file and the stream as separate recorders,
+/// switched on and off independently, with pause and cover cards, stats and thumbnails.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn spawn_session(
     app: AppHandle,
-    recorder: Recorder,
+    factory: Factory,
+    outputs: Outputs,
     mailbox: Arc<FrameMailbox>,
     manual_paused: Arc<AtomicBool>,
     control_rx: Receiver<WriterControl>,
     session_id: String,
-    first_file: PathBuf,
     watch: Watch,
 ) -> JoinHandle<()> {
     std::thread::spawn(move || {
@@ -277,82 +391,144 @@ pub(super) fn spawn_session(
         const SNAPSHOT_INTERVAL: Duration = Duration::from_secs(3);
         // No new bytes for this long while recording means the engine stopped.
         const STALL: Duration = Duration::from_secs(15);
-        let mut window = WindowState::new(&recorder);
-        let mut file = Some(first_file);
-        if let Some(path) = &file {
+        let Outputs { mut file, mut stream } = outputs;
+        let Some(first) = file.as_ref().map(|(r, _)| r).or(stream.as_ref()) else { return };
+        let mut window = WindowState::new(first);
+        if let Some((_, path)) = &file {
             super::write_active_recording_marker(&app, path, &watch.container, true);
         }
+        // Streams connect on their own thread; each request bumps the generation, so a
+        // connection that was asked for and then switched off is dropped when it arrives.
+        let (connected_tx, connected_rx) = std::sync::mpsc::channel::<(u64, Result<Recorder, String>)>();
+        let mut stream_generation = 0u64;
         let mut last_stats = Instant::now();
         let mut last_bytes = 0u64;
+        let mut last_sent = 0u64;
         let mut last_growth = Instant::now();
         let mut last_snapshot: Option<Instant> = None;
-        let mut stalled = false;
+        let mut failure: Option<String> = None;
         loop {
             if matches!(mailbox.pop_timeout(TICK), PopResult::Closed) {
                 break;
             }
             while let Ok(msg) = control_rx.try_recv() {
                 match msg {
-                    WriterControl::EnableLocal(path) => match recorder.start_file(&path) {
-                        Ok(()) => {
-                            super::write_active_recording_marker(&app, &path, &watch.container, true);
-                            file = Some(path);
-                            last_bytes = 0;
-                            last_growth = Instant::now();
+                    WriterControl::EnableLocal(path) => {
+                        if let Some(old) = file.take() {
+                            finish_in_background(&app, old);
                         }
-                        Err(e) => {
-                            log::error!("built-in engine: starting a new file failed: {e}");
-                            crate::notify_error(&app, &format!("Recording failed to start: {e}"));
-                        }
-                    },
-                    WriterControl::DisableLocal => {
-                        if let Some(path) = file.take() {
-                            let result = recorder.stop_file().map(|_| ());
-                            finish_file(&app, &path, result.map_err(|e| e.to_string()));
+                        match factory.file(&path) {
+                            Ok(recorder) => {
+                                window.apply(&recorder);
+                                super::write_active_recording_marker(&app, &path, &watch.container, true);
+                                file = Some((recorder, path));
+                                last_bytes = 0;
+                                last_growth = Instant::now();
+                            }
+                            Err(e) => {
+                                log::error!("built-in engine: starting a new file failed: {e}");
+                                crate::notify_error(&app, &format!("Recording failed to start: {e}"));
+                            }
                         }
                     }
-                    // Live sessions always record with ffmpeg.
-                    WriterControl::EnableLive(_) | WriterControl::DisableLive => {}
+                    WriterControl::DisableLocal => {
+                        if let Some(old) = file.take() {
+                            finish_in_background(&app, old);
+                        }
+                    }
+                    WriterControl::EnableLive(live) => {
+                        stream_generation += 1;
+                        if let Some(old) = stream.take() {
+                            stop_stream_in_background(old);
+                        }
+                        let (factory, tx, generation) = (factory.clone(), connected_tx.clone(), stream_generation);
+                        std::thread::spawn(move || {
+                            let _ = tx.send((generation, factory.stream(&live)));
+                        });
+                    }
+                    WriterControl::DisableLive => {
+                        stream_generation += 1;
+                        if let Some(old) = stream.take() {
+                            stop_stream_in_background(old);
+                        }
+                    }
+                }
+            }
+            while let Ok((generation, connected)) = connected_rx.try_recv() {
+                match connected {
+                    Ok(recorder) if generation == stream_generation => {
+                        window.apply(&recorder);
+                        stream = Some(recorder);
+                        last_sent = 0;
+                    }
+                    Ok(recorder) => stop_stream_in_background(recorder),
+                    Err(e) if generation == stream_generation => {
+                        log::error!("built-in engine: the stream failed to start: {e}");
+                        failure = Some(format!("Streaming failed to start: {e}"));
+                    }
+                    Err(_) => {}
                 }
             }
 
-            window.update(&recorder, &watch, manual_paused.load(Ordering::Relaxed));
+            if window.poll(&watch, manual_paused.load(Ordering::Relaxed)) {
+                file.iter().map(|(r, _)| r).chain(stream.iter()).for_each(|r| window.apply(r));
+            }
 
-            if file.is_some() && last_stats.elapsed() >= Duration::from_secs(1) {
-                let bytes = recorder.bytes_written();
+            if last_stats.elapsed() >= Duration::from_secs(1) {
                 let secs = last_stats.elapsed().as_secs_f64();
-                let kbps = bytes.saturating_sub(last_bytes) as f64 * 8.0 / 1000.0 / secs;
-                let _ = app.emit("recording-stats", serde_json::json!({ "bitrate_kbps": kbps, "total_bytes": bytes }));
-                if bytes != last_bytes || window.paused {
-                    last_growth = Instant::now();
-                }
-                last_bytes = bytes;
                 last_stats = Instant::now();
-                if last_growth.elapsed() > STALL {
-                    log::error!("built-in engine: no output for {}s, stopping the session", STALL.as_secs());
-                    stalled = true;
-                    break;
+                let kbps = |now: u64, before: u64| now.saturating_sub(before) as f64 * 8.0 / 1000.0 / secs;
+                if let Some((recorder, _)) = &file {
+                    let bytes = recorder.bytes_written();
+                    let _ = app.emit("recording-stats", serde_json::json!({ "bitrate_kbps": kbps(bytes, last_bytes), "total_bytes": bytes }));
+                    if bytes != last_bytes || window.paused {
+                        last_growth = Instant::now();
+                    }
+                    last_bytes = bytes;
+                    if !recorder.is_running() || last_growth.elapsed() > STALL {
+                        log::error!("built-in engine: the file recorder stopped writing");
+                        failure = Some("Recording failed — the recorder stopped writing".into());
+                    }
+                }
+                if let Some(recorder) = &stream {
+                    let stats = recorder.stream_stats().unwrap_or_default();
+                    let _ = app.emit("live-stats", serde_json::json!({ "bitrate_kbps": kbps(stats.bytes_sent, last_sent), "total_bytes": stats.bytes_sent }));
+                    last_sent = stats.bytes_sent;
+                    if !stats.live || !recorder.is_running() {
+                        log::error!("built-in engine: the stream ended: {:?}", stats.error);
+                        failure = Some("Streaming stopped unexpectedly".into());
+                    }
                 }
             }
-            if file.is_some() && last_snapshot.is_none_or(|t| t.elapsed() >= SNAPSHOT_INTERVAL) {
+            if failure.is_some() {
+                break;
+            }
+            if last_snapshot.is_none_or(|t| t.elapsed() >= SNAPSHOT_INTERVAL) {
                 last_snapshot = Some(Instant::now());
-                if let Some(picture) = recorder.snapshot(640) {
+                let shown = file.as_ref().map(|(r, _)| r).or(stream.as_ref());
+                if let Some(picture) = shown.and_then(|r| r.snapshot(640)) {
                     let app = app.clone();
                     std::thread::spawn(move || emit_thumbnail(&app, picture));
                 }
             }
         }
 
-        let result = recorder.stop();
-        match &result {
-            Ok(stats) => log::info!("built-in engine stopped: {stats:?}"),
-            Err(e) => log::error!("built-in engine stopped with an error: {e}"),
+        if let Some(recorder) = stream {
+            match recorder.stop() {
+                Ok(stats) => log::info!("built-in engine stream stopped: {:?}", stats.stream),
+                Err(e) => log::error!("built-in engine stream stopped with an error: {e}"),
+            }
         }
-        if let Some(path) = file {
+        if let Some((recorder, path)) = file {
+            let result = recorder.stop();
+            match &result {
+                Ok(stats) => log::info!("built-in engine stopped: {stats:?}"),
+                Err(e) => log::error!("built-in engine stopped with an error: {e}"),
+            }
             finish_file(&app, &path, result.map(|_| ()).map_err(|e| e.to_string()));
         }
-        if stalled {
-            crate::notify_error(&app, "Recording failed — the recorder stopped writing");
+        if let Some(message) = failure {
+            crate::notify_error(&app, &message);
             let app2 = app.clone();
             // Off-thread: stop_recording joins this thread.
             std::thread::spawn(move || {
@@ -391,10 +567,10 @@ pub(crate) fn start_buffer(
     dir: Option<&Path>,
     audio: Vec<PlannedAudio>,
 ) -> Result<(Recorder, EncoderChoice, VideoContainer), String> {
-    let plan = plan(video, None)?;
+    let plan = plan(video)?;
     let container = video.container.compatible_with_av1(plan.codec == VideoCodec::Av1);
     let encoder = plan.encoder.clone();
-    let recorder = start(plan.replay(seconds, dir, &container), target, video, audio)?;
+    let recorder = start(plan.replay(seconds, dir, &container).builder, target, video, audio_inputs(audio))?;
     Ok((recorder, encoder, container))
 }
 
@@ -415,7 +591,9 @@ pub(super) fn spawn_buffer_session(
         let mut last_growth = Instant::now();
         while !stop.load(Ordering::Acquire) {
             std::thread::sleep(TICK);
-            window.update(&recorder, &watch, false);
+            if window.poll(&watch, false) {
+                window.apply(&recorder);
+            }
             if window.paused {
                 paused_ms.fetch_add(TICK.as_millis() as u64, Ordering::Relaxed);
             }
@@ -539,8 +717,9 @@ mod tests {
     use super::*;
     use crate::host::Manager;
 
-    /// A session on the primary monitor with a pause and a second file; checks the events, the
-    /// files and the crash marker, never the picture.
+    /// A session on the primary monitor with a pause, a second file and, given CAPCOVE_TEST_RTMP,
+    /// a stream to a local server; checks the events, the files and the crash marker, never the
+    /// picture.
     #[test]
     #[ignore = "records the primary monitor; needs CAPCOVE_TEST_DIR"]
     fn records_through_the_session() {
@@ -567,10 +746,11 @@ mod tests {
         let events = app.subscribe();
 
         let (first, second) = (rec.join("first.mp4"), rec.join("second.mp4"));
-        let plan = plan(&settings.video, Some(&first)).unwrap();
+        let plan = plan(&settings.video).unwrap();
         eprintln!("encoder {:?}", plan.encoder);
         let audio = super::super::plan_audio_sources(&settings.video.audio, None, false);
-        let recorder = start(plan, &RecordTarget::Monitor, &settings.video, audio).unwrap();
+        let factory = Factory::new(plan, RecordTarget::Monitor, settings.video.clone(), audio);
+        let outputs = Outputs::start(&factory, Some(&first), None).unwrap();
         let mailbox = FrameMailbox::new();
         let paused = Arc::new(AtomicBool::new(false));
         let (control, control_rx) = std::sync::mpsc::channel();
@@ -580,7 +760,8 @@ mod tests {
             minimized_behavior: MinimizedBehavior::Branded,
             container: VideoContainer::Mp4,
         };
-        let thread = spawn_session(app.clone(), recorder, mailbox.clone(), paused.clone(), control_rx, "test".into(), first.clone(), watch);
+        let thread = spawn_session(app.clone(), factory, outputs, mailbox.clone(), paused.clone(), control_rx, "test".into(), watch);
+        let rtmp = std::env::var("CAPCOVE_TEST_RTMP").ok();
         let marker = paths.config.join("active_recording.json");
         let wait = |secs: f64| std::thread::sleep(Duration::from_secs_f64(secs));
         wait(3.5);
@@ -588,6 +769,18 @@ mod tests {
         control.send(WriterControl::DisableLocal).unwrap();
         wait(0.5);
         control.send(WriterControl::EnableLocal(second.clone())).unwrap();
+        if let Some(url) = &rtmp {
+            control.send(WriterControl::EnableLive(Box::new(LiveStreamParams {
+                rtmp_url: url.clone(),
+                bitrate_kbps: 2500,
+                resolution: crate::config::RecordingResolution::P720,
+                max_fps: 30,
+                keyframe_interval_secs: 2,
+                audio_codec: AudioCodec::Aac,
+                audio_sample_rate: 48_000,
+                cbr_buffer_secs: 1.0,
+            }))).unwrap();
+        }
         wait(2.0);
         paused.store(true, Ordering::Relaxed);
         wait(1.0);
@@ -598,8 +791,11 @@ mod tests {
 
         let names: Vec<String> = events.try_iter().map(|e| e.name).collect();
         let count = |name: &str| names.iter().filter(|n| *n == name).count();
-        eprintln!("stats {} thumbnails {} saved {}", count("recording-stats"), count("recording-thumbnail"), count("video-saved"));
+        eprintln!("stats {} live {} thumbnails {} saved {}", count("recording-stats"), count("live-stats"), count("recording-thumbnail"), count("video-saved"));
         assert!(count("recording-stats") >= 5 && count("recording-thumbnail") >= 2 && count("video-saved") == 2);
+        if rtmp.is_some() {
+            assert!(count("live-stats") >= 3);
+        }
         assert!(!marker.exists());
         for (path, secs) in [(&first, 3.5), (&second, 4.0)] {
             let info = telecine::media::probe(path).unwrap();
@@ -614,8 +810,7 @@ mod tests {
     #[ignore = "records the primary monitor; needs CAPCOVE_TEST_DIR"]
     fn buffers_and_saves_clips() {
         let dir = PathBuf::from(std::env::var("CAPCOVE_TEST_DIR").unwrap());
-        let mut video = VideoSettings::default();
-        video.container = VideoContainer::Mp4;
+        let video = VideoSettings { container: VideoContainer::Mp4, ..Default::default() };
         let seconds = |path: &Path| telecine::media::probe(path).unwrap().duration.as_secs_f64();
         for disk in [false, true] {
             let segments = dir.join("segments");

@@ -100,8 +100,6 @@ pub struct ActiveRecording {
     target: RecordTarget,
     video: crate::config::VideoSettings,
     output_dir: PathBuf,
-    /// Recorded by the built-in engine, which can't stream.
-    builtin: bool,
 }
 
 #[derive(Default)]
@@ -226,6 +224,22 @@ fn tighter_resolution(a: crate::config::RecordingResolution, b: crate::config::R
         (None, Some(_)) => b,
         (Some(_), None) => a,
         (Some(ha), Some(hb)) => if ha <= hb { a } else { b },
+    }
+}
+
+/// The live feed's encode: the session's settings under the YouTube caps. Only the feed is capped;
+/// exceeding ingest limits makes a stream stutter, while the local file keeps its quality.
+fn live_params(app: &AppHandle, video: &crate::config::VideoSettings, rtmp_url: String) -> encoder::LiveStreamParams {
+    let cap = app.state::<Arc<ConfigStore>>().get().video.youtube_live.clone();
+    encoder::LiveStreamParams {
+        rtmp_url,
+        bitrate_kbps: video.bitrate_kbps.min(cap.max_bitrate_kbps),
+        resolution: tighter_resolution(video.resolution, cap.max_resolution),
+        max_fps: video.fps.min(cap.max_fps),
+        keyframe_interval_secs: cap.keyframe_interval_secs,
+        audio_codec: cap.audio_codec,
+        audio_sample_rate: cap.audio_sample_rate,
+        cbr_buffer_secs: cap.cbr_buffer_secs,
     }
 }
 
@@ -1185,9 +1199,8 @@ fn spawn_audio_task(
 
 /// Shared setup for every recording start: exclusion checks, settings, engine, encoder, output
 /// path and audio. `folder_override` beats the game's default folder. `force_own_audio` makes the
-/// `game_pid` track unconditional, for an explicitly picked window. `allow_builtin` is false for
-/// live sessions, which always use ffmpeg.
-async fn prepare(app: &AppHandle, game_name: Option<&str>, game_pid: Option<u32>, folder_override: Option<&str>, force_own_audio: bool, allow_builtin: bool) -> Result<Prepared, String> {
+/// `game_pid` track unconditional, for an explicitly picked window.
+async fn prepare(app: &AppHandle, game_name: Option<&str>, game_pid: Option<u32>, folder_override: Option<&str>, force_own_audio: bool) -> Result<Prepared, String> {
     let manager = app.state::<Arc<RecordingManager>>().inner().clone();
     if manager.is_recording() {
         return Err("A recording is already in progress".into());
@@ -1245,9 +1258,9 @@ async fn prepare(app: &AppHandle, game_name: Option<&str>, game_pid: Option<u32>
     let output_path = make_video_save_path(&dir, video.container.extension(), "").map_err(|e| e.to_string())?;
     let capture_paused = Arc::new(std::sync::atomic::AtomicBool::new(false));
 
-    let builtin = if allow_builtin && video.recording_engine == crate::config::RecordingEngine::Builtin {
-        let (settings, path) = (video.clone(), output_path.clone());
-        match crate::host::async_runtime::spawn_blocking(move || builtin::plan(&settings, Some(&path))).await {
+    let builtin = if video.recording_engine == crate::config::RecordingEngine::Builtin {
+        let settings = video.clone();
+        match crate::host::async_runtime::spawn_blocking(move || builtin::plan(&settings)).await {
             Ok(Ok(plan)) => Some(plan),
             Ok(Err(reason)) => {
                 log::info!("built-in engine can't record this ({reason}), using ffmpeg");
@@ -1279,17 +1292,29 @@ async fn prepare(app: &AppHandle, game_name: Option<&str>, game_pid: Option<u32>
     Ok(prepared)
 }
 
-/// Starts the built-in engine for `target` if it was planned. `None` means record with ffmpeg:
-/// it wasn't planned, or it failed to start and `prepared` was switched over.
-async fn try_builtin(app: &AppHandle, prepared: &mut Prepared, target: &RecordTarget) -> Result<Option<telecine::Recorder>, String> {
+/// Starts the built-in engine for `target` if it was planned: the file when `local_enabled`, and
+/// the stream when `live` is given. `None` means record with ffmpeg: it wasn't planned, or it
+/// failed to start and `prepared` was switched over.
+async fn try_builtin(
+    app: &AppHandle,
+    prepared: &mut Prepared,
+    target: &RecordTarget,
+    local_enabled: bool,
+    live: Option<&crate::drive::youtube::LiveBroadcast>,
+) -> Result<Option<Engine>, String> {
     let Some(plan) = prepared.builtin.take() else { return Ok(None) };
-    let (video, audio, target_copy) = (prepared.video.clone(), prepared.planned_audio(), target.clone());
-    let started = crate::host::async_runtime::spawn_blocking(move || builtin::start(plan, &target_copy, &video, audio))
-        .await
-        .map_err(|e| e.to_string())
-        .and_then(|r| r);
+    let factory = builtin::Factory::new(plan, target.clone(), prepared.video.clone(), prepared.planned_audio());
+    let path = local_enabled.then(|| prepared.output_path.clone());
+    let live = live.map(|l| live_params(app, &prepared.video, l.rtmp_url.clone()));
+    let factory_copy = factory.clone();
+    let started = crate::host::async_runtime::spawn_blocking(move || {
+        builtin::Outputs::start(&factory_copy, path.as_deref(), live.as_ref())
+    })
+    .await
+    .map_err(|e| e.to_string())
+    .and_then(|r| r);
     match started {
-        Ok(recorder) => Ok(Some(recorder)),
+        Ok(outputs) => Ok(Some(Engine::Builtin(Box::new((factory, outputs))))),
         Err(e) => {
             log::warn!("built-in engine failed to start ({e}), falling back to ffmpeg");
             prepared.fall_back_to_ffmpeg(app).await?;
@@ -1307,7 +1332,8 @@ enum Engine {
         capture_handle: CaptureHandle,
         capture_paused: Arc<std::sync::atomic::AtomicBool>,
     },
-    Builtin(telecine::Recorder),
+    /// Boxed: recorders are large.
+    Builtin(Box<(builtin::Factory, builtin::Outputs)>),
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1335,19 +1361,7 @@ fn finish_starting(
     let (live_bid, live_title) = live.as_ref().map(|l| (l.broadcast_id.clone(), l.title.clone())).unzip();
     // Only the live feed is capped; exceeding ingest limits makes a stream stutter. The local file
     // keeps its configured quality.
-    let live_params = live.map(|l| {
-        let cap = app.state::<Arc<ConfigStore>>().get().video.youtube_live.clone();
-        encoder::LiveStreamParams {
-            rtmp_url: l.rtmp_url,
-            bitrate_kbps: video.bitrate_kbps.min(cap.max_bitrate_kbps),
-            resolution: tighter_resolution(video.resolution, cap.max_resolution),
-            max_fps: fps.min(cap.max_fps),
-            keyframe_interval_secs: cap.keyframe_interval_secs,
-            audio_codec: cap.audio_codec,
-            audio_sample_rate: cap.audio_sample_rate,
-            cbr_buffer_secs: cap.cbr_buffer_secs,
-        }
-    });
+    let live_params = live.map(|l| live_params(app, &video, l.rtmp_url));
     let session_id = uuid_v4();
     let (control_tx, control_rx) = std::sync::mpsc::channel();
     let initial_local_path = local_enabled.then(|| output_path.clone());
@@ -1362,12 +1376,13 @@ fn finish_starting(
             );
             (writer_thread, mailbox, Some(capture_handle), audio_handles)
         }
-        Engine::Builtin(recorder) => {
+        Engine::Builtin(started) => {
+            let (factory, outputs) = *started;
             // Never gets frames: closing it ends the session thread.
             let mailbox = FrameMailbox::new();
             let watch = builtin::Watch { window_hwnd, alt_tab_privacy, minimized_behavior, container: video.container.clone() };
             let writer_thread = builtin::spawn_session(
-                app.clone(), recorder, mailbox.clone(), manual_paused.clone(), control_rx, session_id.clone(), output_path.clone(), watch,
+                app.clone(), factory, outputs, mailbox.clone(), manual_paused.clone(), control_rx, session_id.clone(), watch,
             );
             (writer_thread, mailbox, None, Vec::new())
         }
@@ -1407,7 +1422,6 @@ fn finish_starting(
         target,
         video,
         output_dir: output_path.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| output_path.clone()),
-        builtin: is_builtin,
     });
 
     // Skipped in stream-only mode, where `output_path` is never written.
@@ -1568,10 +1582,10 @@ pub async fn start_window_recording_live(
     let window_pid = crate::capture::audio_pid_for_hwnd(hwnd);
     log::info!("start_window_recording_live: hwnd={hwnd} app_name={app_name:?} resolved_pid={window_pid:?} force_own_audio={force_own_audio}");
     let mut prepared =
-        prepare(app, Some(&app_name), window_pid, folder_override.as_deref(), force_own_audio, live.is_none() && local_enabled).await?;
+        prepare(app, Some(&app_name), window_pid, folder_override.as_deref(), force_own_audio).await?;
     let target = RecordTarget::Window { hwnd, title, app: app_name };
-    if let Some(recorder) = try_builtin(app, &mut prepared, &target).await? {
-        return Ok(finish_starting(app, target, prepared.video, prepared.encoder, prepared.output_path, Engine::Builtin(recorder), None, true));
+    if let Some(engine) = try_builtin(app, &mut prepared, &target, local_enabled, live.as_ref()).await? {
+        return Ok(finish_starting(app, target, prepared.video, prepared.encoder, prepared.output_path, engine, live, local_enabled));
     }
     let Prepared { video, encoder, output_path, capture_paused, audio_task, _start_guard, .. } = prepared;
     let audio_task = audio_task.ok_or("audio didn't start")?;
@@ -1620,9 +1634,9 @@ pub async fn start_monitor_recording(app: &AppHandle) -> Result<RecordingSession
 /// `start_monitor_recording` with an optional broadcast and folder override; `local_enabled`
 /// false is stream-only mode.
 pub async fn start_monitor_recording_live(app: &AppHandle, live: Option<crate::drive::youtube::LiveBroadcast>, folder_override: Option<String>, local_enabled: bool) -> Result<RecordingSession, String> {
-    let mut prepared = prepare(app, None, None, folder_override.as_deref(), false, live.is_none() && local_enabled).await?;
-    if let Some(recorder) = try_builtin(app, &mut prepared, &RecordTarget::Monitor).await? {
-        return Ok(finish_starting(app, RecordTarget::Monitor, prepared.video, prepared.encoder, prepared.output_path, Engine::Builtin(recorder), None, true));
+    let mut prepared = prepare(app, None, None, folder_override.as_deref(), false).await?;
+    if let Some(engine) = try_builtin(app, &mut prepared, &RecordTarget::Monitor, local_enabled, live.as_ref()).await? {
+        return Ok(finish_starting(app, RecordTarget::Monitor, prepared.video, prepared.encoder, prepared.output_path, engine, live, local_enabled));
     }
     let Prepared { video, encoder, output_path, capture_paused, audio_task, _start_guard, .. } = prepared;
     let audio_task = audio_task.ok_or("audio didn't start")?;
@@ -1668,10 +1682,10 @@ pub async fn start_area_recording(app: &AppHandle, x: i32, y: i32, w: u32, h: u3
 
 /// `start_area_recording` with an optional broadcast (see `start_monitor_recording_live`).
 pub async fn start_area_recording_live(app: &AppHandle, x: i32, y: i32, w: u32, h: u32, live: Option<crate::drive::youtube::LiveBroadcast>) -> Result<RecordingSession, String> {
-    let mut prepared = prepare(app, None, None, None, false, live.is_none()).await?;
+    let mut prepared = prepare(app, None, None, None, false).await?;
     let target = RecordTarget::Area { x, y, w, h };
-    if let Some(recorder) = try_builtin(app, &mut prepared, &target).await? {
-        return Ok(finish_starting(app, target, prepared.video, prepared.encoder, prepared.output_path, Engine::Builtin(recorder), None, true));
+    if let Some(engine) = try_builtin(app, &mut prepared, &target, true, live.as_ref()).await? {
+        return Ok(finish_starting(app, target, prepared.video, prepared.encoder, prepared.output_path, engine, live, true));
     }
     let Prepared { video, encoder, output_path, capture_paused, audio_task, _start_guard, .. } = prepared;
     let audio_task = audio_task.ok_or("audio didn't start")?;
@@ -1900,18 +1914,14 @@ pub async fn toggle_local_recording(app: &AppHandle) -> Result<bool, String> {
 pub async fn toggle_live_streaming(app: &AppHandle) -> Result<bool, String> {
     let manager = app.state::<Arc<RecordingManager>>();
 
-    let (local_on, live_on, target, video, fps, started_at) = {
+    let (local_on, live_on, target, video, started_at) = {
         let guard = manager.active.lock().unwrap();
         let active = guard.as_ref().ok_or("No recording in progress")?;
-        if active.builtin {
-            return Err("Streaming isn't available while the built-in engine records".into());
-        }
         (
             active.local_active.load(std::sync::atomic::Ordering::Relaxed),
             active.live_active.load(std::sync::atomic::Ordering::Relaxed),
             active.target.clone(),
             active.video.clone(),
-            active.session.fps,
             active.session.started_at,
         )
     };
@@ -1952,17 +1962,7 @@ pub async fn toggle_live_streaming(app: &AppHandle) -> Result<bool, String> {
             .await
             .ok_or("Could not start the live broadcast")?;
 
-        let cap = app.state::<Arc<ConfigStore>>().get().video.youtube_live.clone();
-        let params = encoder::LiveStreamParams {
-            rtmp_url: broadcast.rtmp_url.clone(),
-            bitrate_kbps: video.bitrate_kbps.min(cap.max_bitrate_kbps),
-            resolution: tighter_resolution(video.resolution, cap.max_resolution),
-            max_fps: fps.min(cap.max_fps),
-            keyframe_interval_secs: cap.keyframe_interval_secs,
-            audio_codec: cap.audio_codec,
-            audio_sample_rate: cap.audio_sample_rate,
-            cbr_buffer_secs: cap.cbr_buffer_secs,
-        };
+        let params = live_params(app, &video, broadcast.rtmp_url.clone());
 
         let entry_name = format!("yt_{}", broadcast.broadcast_id);
         let mut stats: Vec<String> = Vec::new();
