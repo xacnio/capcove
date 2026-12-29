@@ -331,6 +331,9 @@ pub(crate) struct Watch {
 /// records the card the settings ask for while it is away.
 struct WindowState {
     paused: bool,
+    minimized: bool,
+    /// Came back from minimized at the last poll.
+    restored: bool,
     card: Option<&'static str>,
     cover: Option<Picture>,
     width: u32,
@@ -339,12 +342,16 @@ struct WindowState {
 
 impl WindowState {
     fn new(recorder: &Recorder) -> Self {
-        Self { paused: false, card: None, cover: None, width: recorder.info().width, height: recorder.info().height }
+        let (width, height) = (recorder.info().width, recorder.info().height);
+        Self { paused: false, minimized: false, restored: false, card: None, cover: None, width, height }
     }
 
     /// Reads the window; true when the pause or the card changed.
     fn poll(&mut self, watch: &Watch, manual_pause: bool) -> bool {
         let occlusion = placeholder::window_occlusion(watch.window_hwnd, watch.alt_tab_privacy);
+        let minimized = occlusion == placeholder::Occlusion::Minimized;
+        self.restored = self.minimized && !minimized;
+        self.minimized = minimized;
         let paused = manual_pause
             || (occlusion == placeholder::Occlusion::Minimized && watch.minimized_behavior == MinimizedBehavior::Pause);
         let card = placeholder::card_for(occlusion, watch.minimized_behavior);
@@ -364,6 +371,18 @@ impl WindowState {
     fn apply(&self, recorder: &Recorder) {
         recorder.set_paused(self.paused);
         recorder.set_cover(self.cover.clone());
+    }
+
+    /// A window restored from exclusive-fullscreen minimize can keep a capture session at
+    /// about 1 frame/sec, so give `recorder` a new one.
+    fn mend(&self, recorder: &Recorder) {
+        if !self.restored {
+            return;
+        }
+        match recorder.restart_capture() {
+            Ok(()) => log::info!("built-in engine: restarted window capture after restore from minimize"),
+            Err(e) => log::warn!("built-in engine: restarting window capture failed: {e}"),
+        }
     }
 }
 
@@ -516,6 +535,7 @@ pub(super) fn spawn_session(
             if window.poll(&watch, manual_paused.load(Ordering::Relaxed)) {
                 file.iter().map(|(r, _)| r).chain(stream.iter()).for_each(|r| window.apply(r));
             }
+            file.iter().map(|(r, _)| r).chain(stream.iter()).for_each(|r| window.mend(r));
 
             if last_stats.elapsed() >= Duration::from_secs(1) {
                 let secs = last_stats.elapsed().as_secs_f64();
@@ -637,6 +657,7 @@ pub(super) fn spawn_buffer_session(
             if window.poll(&watch, false) {
                 window.apply(&recorder);
             }
+            window.mend(&recorder);
             if window.paused {
                 paused_ms.fetch_add(TICK.as_millis() as u64, Ordering::Relaxed);
             }
