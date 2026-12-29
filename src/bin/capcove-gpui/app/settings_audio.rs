@@ -1,6 +1,6 @@
 //! Settings → Recording Audio page.
 
-use crate::i18n::t;
+use crate::i18n::{t, upper};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -689,7 +689,7 @@ impl CapcoveApp {
         let app_rows = self.app_rows(window, cx);
         let apps = div()
             .py(px(12.))
-            .child(div().mb(px(6.)).text_size(px(12.)).text_color(c(STONE_500)).child("APPLICATION AUDIO"))
+            .child(div().mb(px(6.)).text_size(px(12.)).text_color(c(STONE_500)).child(upper(t("Application audio"))))
             .child(div().flex().flex_col().gap(px(6.)).children(app_rows.is_empty().then(|| {
                 div().text_size(px(12.)).text_color(c(STONE_600)).child(t("No apps are playing audio right now")).into_any_element()
             })).children(app_rows))

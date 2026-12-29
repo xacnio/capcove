@@ -1,6 +1,6 @@
 //! Folder create/edit modal and the right-click menu of folder and game tiles.
 
-use crate::i18n::{t, tf};
+use crate::i18n::{t, t_message, tf};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -560,7 +560,7 @@ impl CapcoveApp {
             .child(div().mb(px(12.)).text_size(px(12.)).text_color(c(STONE_500)).child(scope))
             .child(name_input)
             .when(!creating, |s| s.child(self.folder_rules(state, cx)))
-            .when_some(state.error.clone(), |s, err| s.child(div().mb(px(8.)).text_size(px(12.)).text_color(c(RED_400)).child(err)))
+            .when_some(state.error.clone(), |s, err| s.child(div().mb(px(8.)).text_size(px(12.)).text_color(c(RED_400)).child(t_message(&err))))
             .child(footer);
         Some(
             div()

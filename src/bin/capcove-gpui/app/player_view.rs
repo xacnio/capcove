@@ -1,6 +1,6 @@
 //! Full-size video player shown over the gallery.
 
-use crate::i18n::t;
+use crate::i18n::{t, t_message};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -619,7 +619,7 @@ impl PlayerView {
                     .border_color(a(WHITE, 0.2))
                     .into_any_element(),
             ),
-            Some(Err(err)) => Some(div().text_size(px(13.)).text_color(c(STONE_400)).child(err.clone()).into_any_element()),
+            Some(Err(err)) => Some(div().text_size(px(13.)).text_color(c(STONE_400)).child(t_message(err)).into_any_element()),
             Some(Ok(_)) => None,
         };
         div()
@@ -855,7 +855,7 @@ impl PlayerView {
             .pb(px(12.))
             .child(self.seek_bar(cx))
             .when_some(self.save_error.clone(), |s, err| {
-                s.child(div().mb(px(6.)).text_size(px(11.)).text_color(c(RED_400)).child(err))
+                s.child(div().mb(px(6.)).text_size(px(11.)).text_color(c(RED_400)).child(t_message(&err)))
             })
             .child(
                 div()

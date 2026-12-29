@@ -94,6 +94,7 @@ mod tests {
         set_language("tr");
         assert_eq!(t_message("Recording failed to start: A recording is already in progress"), "Kayıt başlatılamadı: Zaten bir kayıt sürüyor");
         assert_eq!(t_message("Auto clipping started: game.exe"), "Otomatik klip başladı: game.exe");
+        assert_eq!(t_message("Sign-in failed: no access token"), "Giriş başarısız oldu: erişim anahtarı gelmedi");
         set_language("en");
         assert_eq!(t_message("Auto clipping started: game.exe"), "Auto clipping started: game.exe");
     }

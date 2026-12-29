@@ -1,6 +1,6 @@
 use std::cmp::Ordering;
 
-use crate::i18n::t;
+use crate::i18n::{t, upper};
 use crate::format;
 use crate::library::{Tag, VideoItem};
 
@@ -99,7 +99,7 @@ impl Group {
             Group::Month => vec![format::date_label(item.modified_ms, "%B %Y")],
             Group::Year => vec![format::date_label(item.modified_ms, "%Y")],
             Group::App => vec![item.app.as_deref().unwrap_or(t("General")).to_uppercase()],
-            Group::Source => vec!["LOCAL ONLY".into()],
+            Group::Source => vec![upper(t("Local only"))],
             Group::Tag => {
                 let names: Vec<String> = item
                     .tags

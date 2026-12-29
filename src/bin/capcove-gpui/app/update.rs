@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::i18n::{t, tf};
+use crate::i18n::{t, t_message, tf};
 use gpui::{div, prelude::*, px, relative, AnyElement, Context, FontWeight, SharedString};
 
 use super::whats_new::notes;
@@ -167,7 +167,7 @@ impl CapcoveApp {
                 .flex()
                 .flex_col()
                 .gap(px(8.))
-                .child(line(format!("Couldn't check for updates: {err}"), RED_400))
+                .child(line(t_message(&format!("Couldn't check for updates: {err}")), RED_400))
                 .child(check_button(cx))
                 .into_any_element(),
             UpdateStatus::Downloading(_) | UpdateStatus::Installing => {

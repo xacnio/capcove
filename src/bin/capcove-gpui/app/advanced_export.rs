@@ -1,6 +1,6 @@
 //! Advanced export for the player's trim range: resolution, encoder, format and rate control for one clip.
 
-use crate::i18n::{t, t_message};
+use crate::i18n::{t, t_message, upper};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -329,7 +329,7 @@ impl CapcoveApp {
                             .text_size(px(10.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(c(STONE_500))
-                            .child("ESTIMATED SIZE"),
+                            .child(upper(t("Estimated size"))),
                     )
                     .child(
                         div()

@@ -1,6 +1,6 @@
 //! Settings screen: sidebar navigation plus the General and About pages.
 
-use crate::i18n::{t, t_owned, upper};
+use crate::i18n::{t, t_message, t_owned, upper};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -383,7 +383,7 @@ impl CapcoveApp {
                     .py(px(8.))
                     .text_size(px(12.))
                     .text_color(c(RED_500))
-                    .child(error)
+                    .child(t_message(&error))
                     .into_any_element(),
             );
         }

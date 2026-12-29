@@ -1,6 +1,6 @@
 //! Settings → YouTube Streaming page.
 
-use crate::i18n::t;
+use crate::i18n::{t, upper};
 use std::rc::Rc;
 
 use gpui::{div, prelude::*, px, AnyElement, Context, FontWeight, KeyDownEvent, SharedString, Window};
@@ -137,7 +137,7 @@ impl CapcoveApp {
             .text_color(c(STONE_500))
             .font_weight(FontWeight::MEDIUM)
             .child(cell(t("Resolution / Frame Rate").into(), true))
-            .child(cell("AV1/HEVC min".into(), false))
+            .child(cell(t("AV1/HEVC min").into(), false))
             .child(cell(t("AV1/HEVC max").into(), false))
             .child(cell(t("H.264 recommended").into(), false));
         let rows = BITRATE_TABLE.iter().enumerate().map(|(ix, &(res, min, max, h264))| {
@@ -313,7 +313,7 @@ impl CapcoveApp {
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(c(STONE_500))
                             .child(icon("youtube", 12., RED_500))
-                            .child("YOUTUBE'S RECOMMENDED SETTINGS"),
+                            .child(upper(t("YouTube's recommended settings"))),
                     )
                     .child(self.bitrate_table())
                     .child(

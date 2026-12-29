@@ -214,7 +214,7 @@ fn access_token(client: &Client, slot: &str) -> Result<String> {
             ("refresh_token", tokens.refresh_token.as_str()),
             ("grant_type", "refresh_token"),
         ])
-        .map_err(|err| format!("Token refresh failed, reconnect the account ({})", error_text(err)))?;
+        .map_err(|err| format!("Token refresh failed, reconnect the account: {}", error_text(err)))?;
     let body = json(resp)?;
     tokens.access_token = body["access_token"].as_str().ok_or("Token refresh failed")?.to_owned();
     tokens.expires_at = now() + body["expires_in"].as_i64().unwrap_or(3600) - 60;

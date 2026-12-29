@@ -1,6 +1,6 @@
 //! Upload to YouTube modal.
 
-use crate::i18n::t;
+use crate::i18n::{t, t_message};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -248,7 +248,7 @@ impl CapcoveApp {
                     Status::Error(err) => Some(err.clone()),
                     _ => None,
                 },
-                |s, err| s.child(div().text_size(px(12.)).text_color(c(RED_400)).child(format!("Upload failed: {err}"))),
+                |s, err| s.child(div().text_size(px(12.)).text_color(c(RED_400)).child(t_message(&format!("Upload failed: {err}")))),
             )
             .when(busy && total > 0, |s| {
                 s.child(

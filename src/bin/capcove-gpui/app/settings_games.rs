@@ -1,6 +1,6 @@
 //! Settings → Games page.
 
-use crate::i18n::{t, tf};
+use crate::i18n::{t, tf, upper};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -497,7 +497,7 @@ impl CapcoveApp {
                         .text_size(px(10.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(c(STONE_500))
-                        .child("STORE DETECTION"),
+                        .child(upper(t("Store detection"))),
                 )
                 .child(div().mb(px(8.)).text_size(px(11.)).text_color(c(STONE_500)).child(
                     t("Detect games by their store install (Steam/Epic/Xbox) when the executable name isn't in the catalog."),

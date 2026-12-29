@@ -1,6 +1,6 @@
 //! First-run setup wizard.
 
-use crate::i18n::{t, tf};
+use crate::i18n::{t, t_message, tf};
 use std::rc::Rc;
 
 use gpui::{div, img, prelude::*, px, relative, AnyElement, Context, ElementId, FontWeight, SharedString, Window};
@@ -251,7 +251,7 @@ impl CapcoveApp {
                             })),
                     )
                     .when_some(self.settings_error.clone(), |s, err| {
-                        s.child(div().text_size(px(12.)).text_color(c(RED_400)).child(err))
+                        s.child(div().text_size(px(12.)).text_color(c(RED_400)).child(t_message(&err)))
                     })
                     .child(
                         div()
