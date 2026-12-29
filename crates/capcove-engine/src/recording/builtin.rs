@@ -85,24 +85,15 @@ fn audio_codec_of(codec: AudioCodec) -> (telecine::AudioCodec, u32) {
     }
 }
 
-/// The built-in engine's rate control for `video`.
-/// Quality settings are matched to ffmpeg's by measured size and quality.
-pub(crate) fn rate_of(video: &VideoSettings, codec: VideoCodec) -> Result<telecine::RateControl, String> {
+/// The built-in engine's rate control for `video`, with ffmpeg's meaning.
+pub(crate) fn rate_of(video: &VideoSettings) -> Result<telecine::RateControl, String> {
     let kbps = video.bitrate_kbps.max(100);
-    let qp = video.quality.min(51);
+    let qp = video.quality.min(51) as u8;
     Ok(match video.rate_control {
         RateControl::Cbr => telecine::RateControl::Cbr { kbps },
         RateControl::Vbr => telecine::RateControl::Vbr { kbps, max_kbps: kbps * 3 / 2 },
-        // AV1 quantizers run 0-63 here and 0-255 in ffmpeg, and its quality mode tops
-        // out early, so both settings map to a quantizer.
-        RateControl::Cqp | RateControl::VbrCq if codec == VideoCodec::Av1 => {
-            telecine::RateControl::ConstantQp(((qp * 63 + 127) / 255) as u8)
-        }
-        RateControl::Cqp => telecine::RateControl::ConstantQp(qp as u8),
-        // Quality 90 matches ffmpeg's CQ 23; each QP step is about 3 points.
-        RateControl::VbrCq => {
-            telecine::RateControl::Quality((100 - (qp as i32 - 20) * 10 / 3).clamp(1, 100) as u8)
-        }
+        RateControl::VbrCq => telecine::RateControl::TargetQuality { cq: qp, kbps, max_kbps: kbps * 3 / 2 },
+        RateControl::Cqp => telecine::RateControl::ConstantQp(qp),
         RateControl::Lossless => return Err("lossless records with ffmpeg".into()),
     })
 }
@@ -120,7 +111,7 @@ pub(crate) fn plan(video: &VideoSettings) -> Result<Plan, String> {
         NvencAv1 | AmfAv1 | QsvAv1 => (VideoCodec::Av1, video.encoder.clone()),
         X264Software | X265Software | SvtAv1 | AomAv1 => return Err("software encoders record with ffmpeg".into()),
     };
-    let rate = rate_of(video, codec)?;
+    let rate = rate_of(video)?;
     let (audio_codec, audio_kbps) = audio_codec_of(video.audio_codec);
     let mut builder = RecorderBuilder::replay_only(0)
         .container(container_of(&video.container))

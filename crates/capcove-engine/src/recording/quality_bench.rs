@@ -126,7 +126,7 @@ fn encode(case: &Case, reference: &Path, out: &Path, frames: usize) -> Result<Lo
         Engine::Builtin => {
             let video = case.settings();
             let plan = super::builtin::plan(&video)?;
-            let rate = super::builtin::rate_of(&video, plan.codec)?;
+            let rate = super::builtin::rate_of(&video)?;
             let export = telecine::Export::new(reference, out)
                 .codec(plan.codec)
                 .encoder(telecine::Encoder::Hardware)
