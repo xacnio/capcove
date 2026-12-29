@@ -141,8 +141,8 @@ fn output_path(dir: &Path, ext: &str) -> PathBuf {
     path
 }
 
-/// The export on the built-in engine, or `None` when it needs ffmpeg: a software encoder,
-/// lossless, or a format other than MP4, MOV and MKV (Media Foundation misreads MPEG-TS).
+/// The export on the built-in engine, or `None` when it needs ffmpeg: a software encoder
+/// or a format other than MP4, MOV and MKV (Media Foundation misreads MPEG-TS).
 fn export_builtin(
     source: &Path,
     output: &Path,
@@ -171,13 +171,13 @@ fn export_builtin(
         _ => return None,
     };
     let kbps = options.bitrate_kbps.max(100);
-    let qp = options.quality.min(51);
+    // Same meaning as the ffmpeg arguments above.
+    let qp = options.quality.min(51) as u8;
     let rate = match options.rate_control.as_str() {
         "vbr" => RateControl::Vbr { kbps, max_kbps: kbps * 3 / 2 },
-        "cqp" => RateControl::ConstantQp(qp as u8),
-        // Quality 1-100 from a 0-51 quantizer, lower QP meaning higher quality.
-        "vbr_cq" => RateControl::Quality((100 - qp * 99 / 51) as u8),
-        "lossless" => return None,
+        "cqp" => RateControl::ConstantQp(qp),
+        "vbr_cq" => RateControl::TargetQuality { cq: qp, kbps, max_kbps: kbps * 3 / 2 },
+        "lossless" => RateControl::Lossless,
         _ => RateControl::Cbr { kbps },
     };
     let (audio, audio_kbps) = match options.audio_codec.as_str() {

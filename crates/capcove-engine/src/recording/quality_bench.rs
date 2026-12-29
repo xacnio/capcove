@@ -389,7 +389,7 @@ fn cases() -> Vec<Case> {
     use EncoderChoice::*;
     let mut cases = Vec::new();
     for encoder in [NvencH264, NvencHevc, NvencAv1] {
-        for rate in [RateControl::Cbr, RateControl::Vbr, RateControl::VbrCq, RateControl::Cqp] {
+        for rate in [RateControl::Cbr, RateControl::Vbr, RateControl::VbrCq, RateControl::Cqp, RateControl::Lossless] {
             for engine in [Engine::Builtin, Engine::Ffmpeg] {
                 cases.push(Case { engine, encoder: encoder.clone(), rate, container: VideoContainer::Mp4Fragmented });
             }

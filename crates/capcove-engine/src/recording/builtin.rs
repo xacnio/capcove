@@ -94,7 +94,7 @@ pub(crate) fn rate_of(video: &VideoSettings) -> Result<telecine::RateControl, St
         RateControl::Vbr => telecine::RateControl::Vbr { kbps, max_kbps: kbps * 3 / 2 },
         RateControl::VbrCq => telecine::RateControl::TargetQuality { cq: qp, kbps, max_kbps: kbps * 3 / 2 },
         RateControl::Cqp => telecine::RateControl::ConstantQp(qp),
-        RateControl::Lossless => return Err("lossless records with ffmpeg".into()),
+        RateControl::Lossless => telecine::RateControl::Lossless,
     })
 }
 
