@@ -82,7 +82,7 @@ pub struct VideoReader {
     info: VideoInfo,
 }
 
-/// Media Foundation, or NVDEC for what it has no decoder for.
+/// Media Foundation, or the GPU decoders (NVDEC, D3D11 for HEVC) for what it has no decoder for.
 enum Video {
     Media { source: MediaSource, layout: FrameLayout },
     Nvdec {
@@ -93,7 +93,7 @@ enum Video {
 }
 
 impl VideoReader {
-    /// Decodes on the CPU, or on NVDEC when Media Foundation can't.
+    /// Decodes on the CPU, or on the GPU decoders when Media Foundation can't.
     pub fn open(path: &Path) -> Result<Self> {
         Self::open_with(path, Decode::Software).or_else(|error| Self::open_nvdec(path).map_err(|_| error))
     }
@@ -137,7 +137,7 @@ impl VideoReader {
 
     fn open_nvdec(path: &Path) -> Result<Self> {
         let source = MediaSource::open(path, Decode::Plain)?;
-        let frames = telecine::NvdecFrames::open(path).context("Decoding on NVDEC")?;
+        let frames = telecine::NvdecFrames::open(path).context("Decoding on the GPU")?;
         let info = Self::describe(&source, path, frames.size())?;
         Ok(Self { video: Video::Nvdec { frames, _source: source }, info })
     }
