@@ -311,15 +311,13 @@ impl Factory {
             .tuning(telecine::Tuning { cbr_buffer_ms: buffer_ms(live.cbr_buffer_secs), ..tuning(self.video.encoder_lookahead) })
             .fps(live.max_fps)
             .keyframe_interval(live.keyframe_interval_secs.max(1))
-            .audio_codec(audio_codec);
+            .audio_codec(audio_codec)
+            .audio_sample_rate(if live.audio_sample_rate == 44_100 { 44_100 } else { 48_000 });
         if audio_kbps > 0 {
             builder = builder.audio_bitrate_kbps(audio_kbps);
         }
         if let Some(height) = live.resolution.height() {
             builder = builder.max_height(height);
-        }
-        if live.audio_sample_rate != 48_000 {
-            log::info!("built-in engine streams audio at 48 kHz, not {} Hz", live.audio_sample_rate);
         }
         start(builder, &self.target, &self.video, stream_audio_inputs(self.audio.clone()))
     }
