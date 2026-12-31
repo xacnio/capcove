@@ -1,5 +1,6 @@
 //! Toast overlay drawn into a GDI layered window. Windows-only.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
@@ -45,6 +46,11 @@ const TITLE_PX: f32 = 15.0;
 const TITLE_H: f32 = 21.0;
 const BODY_PX: f32 = 13.0;
 const BAR_H: f32 = 2.0;
+const PROGRESS_H: f32 = 3.0;
+/// How fast the progress bar catches up with the work, in seconds.
+const PROGRESS_S: f32 = 0.15;
+/// One sweep of the bar while the share done is unknown.
+const SWEEP_MS: u64 = 1200;
 
 const MAX_STACK: usize = 4;
 const VISIBLE_MS: u64 = 3800;
@@ -60,6 +66,8 @@ const TIMER_INTERVAL_MS: u32 = 8;
 type Rgb = (f32, f32, f32);
 
 struct ToastEntry {
+    /// Nonzero for a toast that is changed after it shows.
+    id: u64,
     kind: String,
     category: ToastCategory,
     title: String,
@@ -78,6 +86,15 @@ struct ToastEntry {
     measured: Option<(f32, (f32, f32))>,
     /// The drawn card and its shadow, reused until the card's shape changes.
     sprites: Option<Sprites>,
+    /// Set while work runs: the toast stays up and shows how far it got.
+    progress: Option<Progress>,
+}
+
+struct Progress {
+    /// Share done, once known.
+    target: Option<f32>,
+    /// The bar's width, eased toward `target`.
+    shown: f32,
 }
 
 /// What a card's sprites depend on: scale, size, and the screen edges it touches.
@@ -99,6 +116,7 @@ static TOASTS: Mutex<Vec<ToastEntry>> = Mutex::new(Vec::new());
 static LAST_FRAME: Mutex<Option<Instant>> = Mutex::new(None);
 /// Whether the last frame had something sliding or settling.
 static MOVING: Mutex<bool> = Mutex::new(false);
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 /// Frame interval while only the time bars change.
 const IDLE_FRAME_MS: u128 = 33;
 
@@ -184,6 +202,69 @@ pub fn show_for_game(app: &AppHandle, kind: &str, category: ToastCategory, title
     show(app, kind, category, title, body, icon, cover);
 }
 
+/// Shows a toast that stays up with a progress bar until `finish` or `dismiss`.
+/// None when the category is turned off.
+pub fn begin(app: &AppHandle, category: ToastCategory, title: &str, body: &str, game_name: Option<&str>) -> Option<u64> {
+    if !category.enabled(app) {
+        return None;
+    }
+    let icon = game_name.and_then(|name| game_icon_data_url(app, name));
+    let cover = game_name.and_then(|name| crate::games_db::cover_bytes(app, name));
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    push(app, id, "info", category, title, body, icon, cover);
+    Some(id)
+}
+
+/// Moves the bar of toast `id` to `done`, 0 to 1. It never goes back.
+pub fn set_progress(id: u64, done: f32) {
+    let mut toasts = TOASTS.lock().unwrap();
+    if let Some(progress) = toasts.iter_mut().find(|t| t.id == id).and_then(|t| t.progress.as_mut()) {
+        progress.target = Some(progress.target.unwrap_or(0.0).max(done.clamp(0.0, 1.0)));
+    }
+}
+
+/// Turns toast `id` into a plain one with new text, shown for the usual time.
+/// Runs `gone` instead when it was pushed out of the stack.
+pub fn finish(app: &AppHandle, id: u64, kind: &str, title: &str, body: &str, gone: impl FnOnce() + Send + 'static) {
+    let (kind, title, body) = (kind.to_string(), title.to_string(), body.to_string());
+    let _ = app.run_on_main_thread(move || {
+        let found = {
+            let mut toasts = TOASTS.lock().unwrap();
+            match toasts.iter_mut().find(|t| t.id == id) {
+                Some(entry) => {
+                    entry.kind = kind;
+                    entry.title = title;
+                    entry.body = body;
+                    entry.progress = None;
+                    entry.measured = None;
+                    entry.sprites = None;
+                    // Already in place, so no slide in.
+                    entry.created = Instant::now() - std::time::Duration::from_millis(ENTER_MS);
+                    true
+                }
+                None => false,
+            }
+        };
+        if found {
+            ensure_timer_running();
+            render();
+        } else {
+            gone();
+        }
+    });
+}
+
+/// Slides toast `id` out.
+pub fn dismiss(app: &AppHandle, id: u64) {
+    let _ = app.run_on_main_thread(move || {
+        let mut toasts = TOASTS.lock().unwrap();
+        if let Some(entry) = toasts.iter_mut().find(|t| t.id == id) {
+            entry.progress = None;
+            entry.created = Instant::now() - std::time::Duration::from_millis(VISIBLE_MS);
+        }
+    });
+}
+
 fn show(
     app: &AppHandle, kind: &str, category: ToastCategory, title: &str, body: &str,
     icon: Option<String>, cover: Option<Vec<u8>>,
@@ -191,6 +272,14 @@ fn show(
     if !category.enabled(app) {
         return;
     }
+    push(app, 0, kind, category, title, body, icon, cover);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push(
+    app: &AppHandle, id: u64, kind: &str, category: ToastCategory, title: &str, body: &str,
+    icon: Option<String>, cover: Option<Vec<u8>>,
+) {
     let icon_img = icon.as_deref().and_then(decode_data_url_icon);
     let cover = cover.and_then(|bytes| image::load_from_memory(&bytes).ok()).map(|art| {
         // Plenty for a card; keeps the per-toast crop cheap.
@@ -210,6 +299,10 @@ fn show(
             let mut toasts = TOASTS.lock().unwrap();
             let mut entry = ToastEntry::new(kind, category, title, body, icon_img);
             entry.cover = cover;
+            if id != 0 {
+                entry.id = id;
+                entry.progress = Some(Progress { target: None, shown: 0.0 });
+            }
             toasts.push(entry);
             let len = toasts.len();
             if len > MAX_STACK {
@@ -239,6 +332,7 @@ fn decode_data_url_icon(data_url: &str) -> Option<image::RgbaImage> {
 impl ToastEntry {
     fn new(kind: String, category: ToastCategory, title: String, body: String, icon: Option<image::RgbaImage>) -> Self {
         ToastEntry {
+            id: 0,
             kind,
             category,
             title,
@@ -251,7 +345,14 @@ impl ToastEntry {
             offset: None,
             measured: None,
             sprites: None,
+            progress: None,
         }
+    }
+
+    /// Milliseconds into its show; held at fully shown while work runs.
+    fn age(&self) -> u64 {
+        let age = self.created.elapsed().as_millis() as u64;
+        if self.progress.is_some() { age.min(ENTER_MS) } else { age }
     }
 
     fn error(&self) -> bool {
@@ -327,7 +428,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
 fn tick() {
     let empty = {
         let mut toasts = TOASTS.lock().unwrap();
-        toasts.retain(|t| (t.created.elapsed().as_millis() as u64) < TOTAL_MS);
+        toasts.retain(|t| t.age() < TOTAL_MS);
         toasts.is_empty()
     };
     if empty {
@@ -698,8 +799,14 @@ unsafe fn compose(toasts: &mut [ToastEntry], scale: f32, from_right: bool, from_
     let rest_x = if from_right { canvas.w as f32 - card_w } else { 0.0 };
 
     let mut cards = Vec::with_capacity(toasts.len());
+    let catch_up = if dt > 0.0 { 1.0 - (-dt / PROGRESS_S).exp() } else { 1.0 };
     for (entry, (height, body_h)) in toasts.iter_mut().zip(&sizes) {
-        let age = entry.created.elapsed().as_millis() as u64;
+        if let Some(progress) = &mut entry.progress {
+            if let Some(target) = progress.target {
+                progress.shown += (target - progress.shown) * catch_up;
+            }
+        }
+        let age = entry.age();
         moving |= !(ENTER_MS..VISIBLE_MS).contains(&age);
         let push = (hidden(age) * (card_w + shadow)).round();
         let x = rest_x + if from_right { push } else { -push };
@@ -727,7 +834,10 @@ unsafe fn compose(toasts: &mut [ToastEntry], scale: f32, from_right: bool, from_
         if let Some(sprites) = &entry.sprites {
             canvas.blit(&sprites.card, card.x as i32, card.y as i32, *alpha);
         }
-        time_bar(&mut canvas, entry, *card, *alpha, scale);
+        match &entry.progress {
+            Some(progress) => progress_bar(&mut canvas, entry, progress, *card, *alpha, scale),
+            None => time_bar(&mut canvas, entry, *card, *alpha, scale),
+        }
     }
     canvas
 }
@@ -747,20 +857,43 @@ unsafe fn build_sprites(
 
 /// Time left, as a bar along the bottom edge, running out toward the screen edge.
 fn time_bar(canvas: &mut Canvas, entry: &ToastEntry, card: Card, alpha: f32, scale: f32) {
-    let age = entry.created.elapsed().as_millis() as f32;
-    let left = (1.0 - age / VISIBLE_MS as f32).clamp(0.0, 1.0);
-    let bar = (BAR_H * scale).max(1.0);
-    let (from, to) = match card.edge_right {
-        true => (card.x + card.w * (1.0 - left), card.x + card.w),
-        false => (card.x, card.x + card.w * left),
-    };
+    let left = (1.0 - entry.age() as f32 / VISIBLE_MS as f32).clamp(0.0, 1.0);
+    bar(canvas, card, (0.0, left), BAR_H * scale, entry.accent(), 0.9 * alpha);
+}
+
+/// Work done, growing from the screen edge; a sweeping piece until the share is known.
+fn progress_bar(canvas: &mut Canvas, entry: &ToastEntry, progress: &Progress, card: Card, alpha: f32, scale: f32) {
     let accent = entry.accent();
+    let height = PROGRESS_H * scale;
+    bar(canvas, card, (0.0, 1.0), height, accent, 0.22 * alpha);
+    let span = match progress.target {
+        Some(_) => (0.0, progress.shown),
+        None => {
+            let t = (entry.created.elapsed().as_millis() as u64 % SWEEP_MS) as f32 / SWEEP_MS as f32;
+            let start = t * 1.35 - 0.35;
+            (start.max(0.0), (start + 0.35).min(1.0))
+        }
+    };
+    bar(canvas, card, span, height, accent, 0.95 * alpha);
+}
+
+/// A strip along the card's bottom edge between `a` and `b`, shares of its width
+/// counted from the screen edge.
+fn bar(canvas: &mut Canvas, card: Card, (a, b): (f32, f32), height: f32, accent: Rgb, alpha: f32) {
+    if b <= a {
+        return;
+    }
+    let bar = height.max(1.0);
+    let (from, to) = match card.edge_right {
+        true => (card.x + card.w * (1.0 - b), card.x + card.w * (1.0 - a)),
+        false => (card.x + card.w * a, card.x + card.w * b),
+    };
     for row in (card.y + card.h - bar).floor() as i32..(card.y + card.h).ceil() as i32 {
         let rows = ((row as f32 + 1.0).min(card.y + card.h) - (row as f32).max(card.y + card.h - bar)).clamp(0.0, 1.0);
         for col in from.floor() as i32..to.ceil() as i32 {
             let cols = ((col as f32 + 1.0).min(to) - (col as f32).max(from)).clamp(0.0, 1.0);
             let cov = coverage(card.distance(col as f32 + 0.5, row as f32 + 0.5));
-            canvas.over_premultiplied(col, row, accent, rows * cols * cov * 0.9 * alpha);
+            canvas.over_premultiplied(col, row, accent, rows * cols * cov * alpha);
         }
     }
 }

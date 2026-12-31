@@ -1258,13 +1258,22 @@ pub fn save_replay(app: &AppHandle) -> Result<PathBuf, String> {
         }
     }
     let dir = resolve_clip_dir(app, &settings, game.as_deref());
+    let progress = crate::toast::Progress::start(
+        app, crate::toast::ToastCategory::Clip, "Saving clip…", game.as_deref().unwrap_or_default(), game.as_deref(),
+    );
     let (mem_ring, encoder_open) = match engine {
         SaveFrom::Ffmpeg(mem_ring, encoder_open) => (mem_ring, encoder_open),
         SaveFrom::Builtin(recorder, container) => {
             let output_path = crate::recording::make_video_save_path(&dir, container.extension(), "Clip_").map_err(|e| e.to_string())?;
-            super::builtin::save_buffer(&recorder, &output_path, buffer_minutes.max(1) * 60)?;
+            // MP4 and MOV are written once fragmented, then again with the index in front.
+            let passes = if matches!(container, VideoContainer::Mp4 | VideoContainer::Mov) { 2 } else { 1 };
+            let written = [output_path.clone(), remux_temp(&output_path)];
+            let expected = recorder.replay_bytes() * passes;
+            with_progress(&progress, &written, expected, || {
+                super::builtin::save_buffer(&recorder, &output_path, buffer_minutes.max(1) * 60)
+            })?;
             drop(recorder);
-            announce_clip(app, &settings, &output_path, game);
+            announce_clip(app, &settings, &output_path, game, progress);
             return Ok(output_path);
         }
     };
@@ -1302,6 +1311,10 @@ pub fn save_replay(app: &AppHandle) -> Result<PathBuf, String> {
         if groups.is_empty() {
             return Err("Not enough buffered footage yet".into());
         }
+        let buffered: u64 = groups.iter().map(|(init, frags)| init.len() as u64 + frags.iter().map(|f| f.len() as u64).sum::<u64>()).sum();
+        let mut written: Vec<PathBuf> = (0..groups.len()).map(|i| segment_dir.join(format!("mem_buffer_{i}.mp4"))).collect();
+        written.push(output_path.clone());
+        let watch = Watch::start(&progress, written, buffered * 2);
         std::fs::create_dir_all(&segment_dir).map_err(|e| e.to_string())?;
         // Already a valid fragmented MP4, so ffmpeg reads it directly with no bitstream filter;
         // fragment start times are normalized to 0.
@@ -1354,6 +1367,7 @@ pub fn save_replay(app: &AppHandle) -> Result<PathBuf, String> {
             let _ = std::fs::remove_file(path);
         }
         let _ = std::fs::remove_file(&list_path);
+        drop(watch);
         check_clip_output(output.status.success(), &output.stderr, "remux", &output_path)?;
     } else {
         // Disk mode
@@ -1364,8 +1378,7 @@ pub fn save_replay(app: &AppHandle) -> Result<PathBuf, String> {
         let mut is_open = encoder_open.load(Ordering::Relaxed);
         if entries.len() < if is_open { 2 } else { 1 } {
             // Not enough closed segments yet, normal right after start. Wait for the next rotation and retry
-            // so callers get a loading state.
-            crate::toast::show(app, "info", crate::toast::ToastCategory::Clip, "Saving clip…", "Not enough buffered footage yet — saving automatically once the next segment is ready");
+            // while the toast shows the save is under way.
             let deadline = std::time::Instant::now() + Duration::from_secs(SEGMENT_SECONDS as u64 * 4);
             loop {
                 std::thread::sleep(Duration::from_secs(1));
@@ -1391,11 +1404,56 @@ pub fn save_replay(app: &AppHandle) -> Result<PathBuf, String> {
             return Err("Not enough buffered footage yet".into());
         }
 
-        join_segment_files(app, &chosen, &segment_dir, &container, &output_path)?;
+        let expected = chosen.iter().filter_map(|p| std::fs::metadata(p).ok()).map(|m| m.len()).sum::<u64>();
+        let passes = if matches!(container, VideoContainer::Mp4 | VideoContainer::Mov) { 2 } else { 1 };
+        let written = [output_path.clone(), remux_temp(&output_path)];
+        with_progress(&progress, &written, expected * passes, || {
+            join_segment_files(app, &chosen, &segment_dir, &container, &output_path)
+        })?;
     }
 
-    announce_clip(app, &settings, &output_path, game);
+    announce_clip(app, &settings, &output_path, game, progress);
     Ok(output_path)
+}
+
+/// Where the clip writer puts its second pass, next to the clip.
+fn remux_temp(path: &std::path::Path) -> PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".remux");
+    path.with_file_name(name)
+}
+
+/// Runs `work` while the toast follows the bytes written to `files`.
+fn with_progress<T>(progress: &crate::toast::Progress, files: &[PathBuf], expected: u64, work: impl FnOnce() -> T) -> T {
+    let _watch = Watch::start(progress, files.to_vec(), expected);
+    work()
+}
+
+/// Moves a progress toast by the size of files being written, until dropped.
+struct Watch(Arc<AtomicBool>);
+
+impl Watch {
+    fn start(progress: &crate::toast::Progress, files: Vec<PathBuf>, expected: u64) -> Watch {
+        let done = Arc::new(AtomicBool::new(false));
+        let (stop, set) = (done.clone(), progress.setter());
+        if expected > 0 {
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    let written: u64 = files.iter().filter_map(|p| std::fs::metadata(p).ok()).map(|m| m.len()).sum();
+                    // The last step, closing the file, is not in the bytes.
+                    set((written as f32 / expected as f32).min(0.97));
+                    std::thread::sleep(Duration::from_millis(80));
+                }
+            });
+        }
+        Watch(done)
+    }
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
 }
 
 /// Where a save reads the buffer from.
@@ -1405,7 +1463,10 @@ enum SaveFrom {
 }
 
 /// Reports a saved clip: the gallery event, toast, sound, and its metadata.
-fn announce_clip(app: &AppHandle, settings: &crate::config::Settings, output_path: &std::path::Path, game: Option<String>) {
+fn announce_clip(
+    app: &AppHandle, settings: &crate::config::Settings, output_path: &std::path::Path, game: Option<String>,
+    progress: crate::toast::Progress,
+) {
     let file_name = output_path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
     // Keyed like the gallery lists it: with the game folder.
     let name = super::relative_video_name(app, output_path);
@@ -1414,14 +1475,7 @@ fn announce_clip(app: &AppHandle, settings: &crate::config::Settings, output_pat
         "path": output_path.to_string_lossy(),
         "name": name,
     }));
-    match &game {
-        Some(game_app) => {
-            crate::toast::show_for_game(app, "info", crate::toast::ToastCategory::Clip, "Clip saved", game_app, game_app);
-        }
-        None => {
-            crate::toast::show(app, "info", crate::toast::ToastCategory::Clip, "Clip saved", file_name);
-        }
-    }
+    progress.finish("info", "Clip saved", game.as_deref().unwrap_or(file_name));
     crate::sound::play(&settings.sound_effects.clip_saved);
 
     // Stamp mtime to now: concat -c copy can keep the first segment's mtime, and the gallery sorts by it.

@@ -66,3 +66,60 @@ pub fn show_for_game(app: &AppHandle, kind: &str, category: ToastCategory, title
     #[cfg(windows)]
     crate::toast_native::show_for_game(app, kind, category, &translated(title), body, game_name);
 }
+
+/// A toast that stays up with a progress bar while work runs, then turns into
+/// its result. Dropped unfinished, it slides away.
+pub struct Progress {
+    app: AppHandle,
+    id: Option<u64>,
+    category: ToastCategory,
+    game: Option<String>,
+}
+
+impl Progress {
+    /// `body` is shown as is, like a game's name.
+    pub fn start(app: &AppHandle, category: ToastCategory, title: &str, body: &str, game: Option<&str>) -> Self {
+        #[cfg(windows)]
+        let id = crate::toast_native::begin(app, category, &translated(title), body, game);
+        #[cfg(not(windows))]
+        let id = None;
+        Progress { app: app.clone(), id, category, game: game.map(str::to_owned) }
+    }
+
+    /// Sets the share of the work done, 0 to 1, from any thread.
+    pub fn setter(&self) -> impl Fn(f32) + Send + 'static {
+        let id = self.id;
+        move |done| {
+            #[cfg(windows)]
+            if let Some(id) = id {
+                crate::toast_native::set_progress(id, done);
+            }
+            #[cfg(not(windows))]
+            let _ = (id, done);
+        }
+    }
+
+    /// Shows the result in the same card. `body` is shown as is.
+    pub fn finish(mut self, kind: &str, title: &str, body: &str) {
+        let (app, category, game) = (self.app.clone(), self.category, self.game.take());
+        let (kind_owned, title_owned, body_owned) = (kind.to_owned(), title.to_owned(), body.to_owned());
+        let fallback = move || match &game {
+            Some(game) => show_for_game(&app, &kind_owned, category, &title_owned, &body_owned, game),
+            None => show(&app, &kind_owned, category, &title_owned, &body_owned),
+        };
+        match self.id.take() {
+            #[cfg(windows)]
+            Some(id) => crate::toast_native::finish(&self.app, id, kind, &translated(title), body, fallback),
+            _ => fallback(),
+        }
+    }
+}
+
+impl Drop for Progress {
+    fn drop(&mut self) {
+        #[cfg(windows)]
+        if let Some(id) = self.id.take() {
+            crate::toast_native::dismiss(&self.app, id);
+        }
+    }
+}
