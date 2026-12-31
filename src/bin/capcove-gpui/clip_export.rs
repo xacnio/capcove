@@ -143,7 +143,7 @@ fn output_path(dir: &Path, ext: &str) -> PathBuf {
     path
 }
 
-/// The export on the built-in engine. A software encoder exports its codec on the GPU.
+/// The export on the built-in engine, on the CPU encoder it names or the GPU's.
 fn export_builtin(
     source: &Path,
     output: &Path,
@@ -160,12 +160,14 @@ fn export_builtin(
     if !known(source) {
         return Err("The built-in engine exports only MP4, MOV and MKV files".into());
     }
-    let codec = if options.encoder.contains("hevc") || options.encoder.contains("x265") {
-        VideoCodec::Hevc
-    } else if is_av1(&options.encoder) {
-        VideoCodec::Av1
-    } else {
-        VideoCodec::H264
+    let software = serde_json::from_value(serde_json::Value::from(options.encoder.as_str()))
+        .ok()
+        .and_then(|choice| capcove_engine::recording::builtin::software_encoder(&choice));
+    let (codec, engine) = match software {
+        Some(found) => found,
+        None if options.encoder.contains("hevc") || options.encoder.contains("x265") => (VideoCodec::Hevc, Encoder::Hardware),
+        None if is_av1(&options.encoder) => (VideoCodec::Av1, Encoder::Hardware),
+        None => (VideoCodec::H264, Encoder::Hardware),
     };
     let kbps = options.bitrate_kbps.max(100);
     // Same meaning as the ffmpeg arguments above.
@@ -186,7 +188,7 @@ fn export_builtin(
     let ms = |ms: u64| std::time::Duration::from_millis(ms);
     let mut export = telecine::Export::new(source, output)
         .range(ms(start_ms)..ms(end_ms))
-        .encoder(Encoder::Hardware)
+        .encoder(engine)
         .tuning(capcove_engine::recording::builtin::tuning(options.lookahead))
         .codec(codec)
         .rate(rate)

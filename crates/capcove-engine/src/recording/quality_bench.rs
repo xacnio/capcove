@@ -125,11 +125,11 @@ fn encode(case: &Case, reference: &Path, out: &Path, frames: usize) -> Result<Lo
     match case.engine {
         Engine::Builtin => {
             let video = case.settings();
-            let plan = super::builtin::plan(&video)?;
+            let (_, codec, engine) = super::builtin::pick_encoder(&video.encoder)?;
             let rate = super::builtin::rate_of(&video)?;
             let export = telecine::Export::new(reference, out)
-                .codec(plan.codec)
-                .encoder(telecine::Encoder::Hardware)
+                .codec(codec)
+                .encoder(engine)
                 .rate(rate)
                 .container(super::builtin::container_of(&case.container));
             let sampler = Sampler::start(vec![std::process::id()], true);

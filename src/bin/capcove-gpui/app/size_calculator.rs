@@ -6,7 +6,7 @@ use std::rc::Rc;
 use gpui::{div, prelude::*, px, AnyElement, Context, Div, FontWeight, KeyDownEvent, SharedString};
 
 use super::settings_capture::{
-    dimensions, encoder_efficiency, fmt_size, lossless_kbps, quality_kbps, SetNumber, AUDIO_CODECS, ENCODERS,
+    builtin_has_encoder, dimensions, encoder_efficiency, fmt_size, lossless_kbps, quality_kbps, SetNumber, AUDIO_CODECS, ENCODERS,
     FPS_OPTIONS, RATE_CONTROLS,
 };
 use super::{icon, CapcoveApp};
@@ -189,7 +189,7 @@ impl CapcoveApp {
                     .max_h(px(256.))
                     .overflow_y_scroll()
                     .p(px(4.))
-                    .children(ENCODER_GROUPS.iter().filter(move |(group, _)| !(builtin && *group == "Software")).map(|(group, options)| {
+                    .children(ENCODER_GROUPS.iter().filter(move |(_, options)| !builtin || options.iter().any(|id| builtin_has_encoder(id))).map(move |(group, options)| {
                         div()
                             .child(
                                 div()
@@ -201,7 +201,7 @@ impl CapcoveApp {
                                     .text_color(c(STONE_600))
                                     .child(group.to_uppercase()),
                             )
-                            .children(options.iter().map(|&value| {
+                            .children(options.iter().filter(move |id| !builtin || builtin_has_encoder(id)).map(|&value| {
                                 let active = value == current;
                                 let entity = entity.clone();
                                 let set = set.clone();

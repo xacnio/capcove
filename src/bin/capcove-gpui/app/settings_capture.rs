@@ -48,9 +48,15 @@ pub(super) const ENCODERS: [(&str, &str); 14] = [
     ("aom_av1", "AOM AV1"),
 ];
 
-/// The encoders that run on the CPU, which only the ffmpeg engine has.
+/// The encoders that run on the CPU.
 pub(super) fn is_software_encoder(id: &str) -> bool {
     matches!(id, "x264_software" | "x265_software" | "svt_av1" | "aom_av1")
+}
+
+/// Whether the built-in engine has encoder `id`: every GPU one, and the CPU ones where
+/// this build has them, except AOM AV1, which only ffmpeg brings.
+pub(super) fn builtin_has_encoder(id: &str) -> bool {
+    !is_software_encoder(id) || (capcove_engine::recording::builtin::SOFTWARE_ENCODERS && id != "aom_av1")
 }
 
 pub(super) const CONTAINERS: [(&str, &str); 5] = [

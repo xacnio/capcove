@@ -46,6 +46,11 @@ windows-capture = "1"
 # Rasterizes the HUD badge icons.
 resvg = "0.44"
 
+# Software encoders in the built-in engine. telecine builds them for x86_64 only, and
+# x264 and x265 put the built program under the GPL; see THIRD-PARTY-NOTICES.md.
+[target.'cfg(all(windows, target_arch = "x86_64"))'.dependencies]
+telecine = { version = "0.1.2", default-features = false, features = ["opus", "rtmps", "x264", "x265", "svt-av1"] }
+
 [target."cfg(not(windows))".dependencies]
 mouse_position = "0.1.4"
 # Drive token storage outside Windows.

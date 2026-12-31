@@ -153,5 +153,9 @@
  "s": "sn",
  "Clip Length": "Klip Uzunluğu",
  "How much of the buffer to save, counted back from now": "Tampondan şu andan geriye ne kadarının kaydedileceği",
- "Saves the last {} from the running replay buffer.": "Çalışan anında tekrar tamponundan son {} kaydeder."
+ "Saves the last {} from the running replay buffer.": "Çalışan anında tekrar tamponundan son {} kaydeder.",
+ "Built-in records, streams, buffers replays and exports clips in Capcove itself, without ffmpeg: on the GPU, or on the CPU with x264, x265 and SVT-AV1.": "Dahili motor; kaydı, canlı yayını, anında tekrar arabelleğini ve klip dışa aktarmayı ffmpeg olmadan doğrudan Capcove içinde işler: GPU'da ya da işlemcide x264, x265 ve SVT-AV1 ile.",
+ "This PC has no hardware H.264 encoder. Pick a software encoder or another codec in the recording settings.": "Bu bilgisayarda donanım H.264 kodlayıcısı yok. Kayıt ayarlarından bir yazılım kodlayıcı ya da başka bir codec seç.",
+ "This PC has no hardware HEVC encoder. Pick a software encoder or another codec in the recording settings.": "Bu bilgisayarda donanım HEVC kodlayıcısı yok. Kayıt ayarlarından bir yazılım kodlayıcı ya da başka bir codec seç.",
+ "This PC has no hardware AV1 encoder. Pick a software encoder or another codec in the recording settings.": "Bu bilgisayarda donanım AV1 kodlayıcısı yok. Kayıt ayarlarından bir yazılım kodlayıcı ya da başka bir codec seç."
 }

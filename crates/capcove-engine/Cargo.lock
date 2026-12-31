@@ -4197,10 +4197,31 @@ dependencies = [
  "objc2-core-media",
  "objc2-foundation",
  "objc2-screen-capture-kit",
+ "telecine-x264-sys",
+ "telecine-x265-sys",
  "windows 0.101.0",
  "windows-core 0.101.0",
  "x11rb",
  "zbus",
+]
+
+[[package]]
+name = "telecine-x264-sys"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "48e2f593281a557a14f4f4041cfafe644ccd5e7de3ea0d6b2a71ed2aaa60fce6"
+dependencies = [
+ "cc",
+]
+
+[[package]]
+name = "telecine-x265-sys"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f12bf6333ffcc49f3cbf88f92dbc536457f30f215da75b493745670bba0f5a31"
+dependencies = [
+ "cc",
+ "cmake",
 ]
 
 [[package]]

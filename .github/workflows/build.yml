@@ -53,6 +53,9 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with:
           shared-key: ${{ matrix.name }}
+      # The software encoders (x64 only) build their assembly with nasm.
+      - uses: ilammy/setup-nasm@v1
+        if: matrix.target == 'x86_64-pc-windows-msvc'
       - name: Compile
         env:
           GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}

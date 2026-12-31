@@ -32,6 +32,29 @@ pub fn hardware_encoder_choices() -> Vec<EncoderChoice> {
     hardware_encoders().iter().filter_map(|e| choice_for(e.codec, &e.name)).collect()
 }
 
+/// Whether this build has the CPU encoders: telecine builds them for x86_64 only.
+pub const SOFTWARE_ENCODERS: bool = cfg!(target_arch = "x86_64");
+
+/// The CPU encoder and its codec for a software choice, when this build has them.
+/// AOM AV1 is an ffmpeg encoder; here it is SVT-AV1. The presets match the ffmpeg engine's.
+pub fn software_encoder(choice: &EncoderChoice) -> Option<(VideoCodec, Encoder)> {
+    #[cfg(target_arch = "x86_64")]
+    {
+        use telecine::Preset;
+        match choice {
+            EncoderChoice::X264Software => Some((VideoCodec::H264, Encoder::X264(Preset::Veryfast))),
+            EncoderChoice::X265Software => Some((VideoCodec::Hevc, Encoder::X265(Preset::Veryfast))),
+            EncoderChoice::SvtAv1 | EncoderChoice::AomAv1 => Some((VideoCodec::Av1, Encoder::SvtAv1(Preset::Veryfast))),
+            _ => None,
+        }
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        let _ = choice;
+        None
+    }
+}
+
 /// The setting for a hardware encoder of `codec`, from its driver's name.
 fn choice_for(codec: VideoCodec, name: &str) -> Option<EncoderChoice> {
     let name = name.to_ascii_lowercase();
@@ -115,11 +138,14 @@ pub fn tuning(lookahead: bool) -> telecine::Tuning {
     }
 }
 
-/// The built-in engine's settings for `video`, or why it can't record them.
-pub(crate) fn plan(video: &VideoSettings) -> Result<Plan, String> {
+/// The encoder for `choice`: the CPU one it names, or the GPU's for its codec. Auto takes
+/// the GPU's H.264 and, without one, x264.
+pub(crate) fn pick_encoder(choice: &EncoderChoice) -> Result<(EncoderChoice, VideoCodec, Encoder), String> {
     use EncoderChoice::*;
-    // A software encoder (left over, or from a game's overrides) records its codec on the GPU.
-    let (codec, name, picked) = match &video.encoder {
+    if let Some((codec, engine)) = software_encoder(choice) {
+        return Ok((choice.clone(), codec, engine));
+    }
+    let (codec, name, picked) = match choice {
         Auto | X264Software => (VideoCodec::H264, "H.264", false),
         X265Software => (VideoCodec::Hevc, "HEVC", false),
         SvtAv1 | AomAv1 => (VideoCodec::Av1, "AV1", false),
@@ -127,19 +153,32 @@ pub(crate) fn plan(video: &VideoSettings) -> Result<Plan, String> {
         NvencHevc | AmfHevc | QsvHevc => (VideoCodec::Hevc, "HEVC", true),
         NvencAv1 | AmfAv1 | QsvAv1 => (VideoCodec::Av1, "AV1", true),
     };
-    let found = hardware_encoders()
-        .iter()
-        .find(|e| e.codec == codec)
-        .ok_or_else(|| format!("This PC has no hardware {name} encoder for the built-in engine. Pick another codec, or the ffmpeg engine in the recording settings."))?;
-    let encoder = match choice_for(codec, &found.name) {
-        Some(choice) if !picked => choice,
-        _ => video.encoder.clone(),
+    let Some(found) = hardware_encoders().iter().find(|e| e.codec == codec) else {
+        if *choice == Auto {
+            if let Some((codec, engine)) = software_encoder(&X264Software) {
+                return Ok((X264Software, codec, engine));
+            }
+        }
+        return Err(match SOFTWARE_ENCODERS {
+            true => format!("This PC has no hardware {name} encoder. Pick a software encoder or another codec in the recording settings."),
+            false => format!("This PC has no hardware {name} encoder for the built-in engine. Pick another codec, or the ffmpeg engine in the recording settings."),
+        });
     };
+    let encoder = match choice_for(codec, &found.name) {
+        Some(found) if !picked => found,
+        _ => choice.clone(),
+    };
+    Ok((encoder, codec, Encoder::Hardware))
+}
+
+/// The built-in engine's settings for `video`, or why it can't record them.
+pub(crate) fn plan(video: &VideoSettings) -> Result<Plan, String> {
+    let (encoder, codec, engine) = pick_encoder(&video.encoder)?;
     let rate = rate_of(video)?;
     let (audio_codec, audio_kbps) = audio_codec_of(video.audio_codec);
     let mut builder = RecorderBuilder::replay_only(0)
         .container(container_of(&video.container))
-        .encoder(Encoder::Hardware)
+        .encoder(engine)
         .tuning(tuning(video.encoder_lookahead))
         .codec(codec)
         .fps(video.fps.clamp(1, 240))
@@ -845,16 +884,20 @@ mod tests {
     use super::*;
     use crate::host::Manager;
 
-    /// Software encoders record their codec on the machine's hardware encoder.
+    /// Software choices plan their CPU encoder, without looking for the GPU's.
     #[test]
-    #[ignore = "needs a hardware H.264 and HEVC encoder"]
-    fn plans_software_encoders_on_the_gpu() {
-        let mut video = VideoSettings::default();
-        for (software, codec) in [(EncoderChoice::X264Software, VideoCodec::H264), (EncoderChoice::X265Software, VideoCodec::Hevc)] {
-            video.encoder = software;
-            let plan = plan(&video).unwrap();
-            assert_eq!(plan.codec, codec);
-            assert!(hardware_encoder_choices().contains(&plan.encoder));
+    #[cfg(target_arch = "x86_64")]
+    fn plans_software_encoders_on_the_cpu() {
+        let cases = [
+            (EncoderChoice::X264Software, VideoCodec::H264),
+            (EncoderChoice::X265Software, VideoCodec::Hevc),
+            (EncoderChoice::SvtAv1, VideoCodec::Av1),
+            (EncoderChoice::AomAv1, VideoCodec::Av1),
+        ];
+        for (software, codec) in cases {
+            let (encoder, planned, engine) = pick_encoder(&software).unwrap();
+            assert_eq!((encoder, planned), (software, codec));
+            assert_ne!(engine, Encoder::Hardware);
         }
     }
 

@@ -1,5 +1,5 @@
 //! Encoder availability: the hardware encoders Windows offers, each tried on one frame, and
-//! the software ones ffmpeg brings.
+//! the software ones the built-in engine or ffmpeg brings.
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -33,7 +33,10 @@ pub fn available() -> &'static [&'static str] {
             let id = serde_json::to_value(choice).ok()?;
             HARDWARE.into_iter().find(|known| id.as_str() == Some(known))
         });
-        let software = ffmpeg().is_some().then_some(SOFTWARE).into_iter().flatten();
+        let has_ffmpeg = ffmpeg().is_some();
+        let builtin = capcove_engine::recording::builtin::SOFTWARE_ENCODERS;
+        // AOM AV1 comes only with ffmpeg.
+        let software = SOFTWARE.into_iter().filter(move |&id| has_ffmpeg || (builtin && id != "aom_av1"));
         hardware.chain(software).collect()
     })
 }
