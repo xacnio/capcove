@@ -21,12 +21,7 @@ pub fn run_slot(app: &AppHandle, slot: &ShortcutSlot) -> Option<Request> {
         return Some(Request::Wheel);
     }
     if slot.actions.contains(&ShortcutAction::SaveReplay) {
-        let app = app.clone();
-        async_runtime::spawn_blocking(move || {
-            if let Err(e) = crate::recording::replay_buffer::save_replay(&app) {
-                crate::notify_error(&app, &e);
-            }
-        });
+        save_replay(app, slot.clip_seconds);
         return None;
     }
     if app.state::<Arc<RecordingManager>>().is_recording() {
@@ -52,6 +47,25 @@ pub fn run_slot_id(app: &AppHandle, id: &str) -> Option<Request> {
     let settings = app.state::<Arc<ConfigStore>>().get();
     let slot = settings.shortcuts.iter().find(|s| s.id == id)?;
     run_slot(app, slot)
+}
+
+/// Saves the replay buffer, or its newest `seconds`, in the background.
+pub fn save_replay(app: &AppHandle, seconds: Option<u32>) {
+    let app = app.clone();
+    async_runtime::spawn_blocking(move || {
+        if let Err(e) = crate::recording::replay_buffer::save_replay(&app, seconds) {
+            crate::notify_error(&app, &e);
+        }
+    });
+}
+
+/// A clip length like "5 min" or "30 s", with the given unit names.
+pub fn clip_length_label(seconds: u32, minutes: &str, secs: &str) -> String {
+    if seconds >= 60 && seconds.is_multiple_of(60) {
+        format!("{} {minutes}", seconds / 60)
+    } else {
+        format!("{seconds} {secs}")
+    }
 }
 
 pub fn stop_recording(app: &AppHandle) {
@@ -116,6 +130,8 @@ struct Locale {
     action_save_replay: String,
     action_open_wheel: String,
     recording_status: String,
+    minutes: String,
+    seconds: String,
 }
 
 fn locale(language: &str) -> &'static Locale {
@@ -129,7 +145,10 @@ fn slot_label(slot: &ShortcutSlot, loc: &Locale) -> String {
         return slot.label.clone();
     }
     if slot.actions.contains(&ShortcutAction::SaveReplay) {
-        return loc.action_save_replay.clone();
+        return match slot.clip_seconds {
+            Some(seconds) => format!("{} ({})", loc.action_save_replay, clip_length_label(seconds, &loc.minutes, &loc.seconds)),
+            None => loc.action_save_replay.clone(),
+        };
     }
     if slot.actions.contains(&ShortcutAction::OpenWheel) {
         return loc.action_open_wheel.clone();
@@ -214,13 +233,9 @@ pub fn wheel_action(app: &AppHandle, action: &str, folder: Option<String>) -> Op
     use crate::recording::{self, replay_buffer};
     let target = || app.state::<Arc<GamesDb>>().current_target();
     match action {
-        "save_replay" => {
-            let app = app.clone();
-            async_runtime::spawn_blocking(move || {
-                if let Err(e) = replay_buffer::save_replay(&app) {
-                    crate::notify_error(&app, &e);
-                }
-            });
+        "save_replay" => save_replay(app, None),
+        _ if action.starts_with("save_replay:") => {
+            save_replay(app, action["save_replay:".len()..].parse().ok());
         }
         "toggle_recording" if is_recording(app) => stop_recording(app),
         "toggle_recording" => spawn_result(app, |app| async move {

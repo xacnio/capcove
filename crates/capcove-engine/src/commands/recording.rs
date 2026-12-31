@@ -218,7 +218,7 @@ pub async fn stop_replay_buffer(app: AppHandle) -> Result<(), String> {
 
 // Blocks on a thread join and the ffmpeg concat, so it runs in `spawn_blocking`.
 pub async fn save_replay(app: AppHandle) -> Result<PathBuf, String> {
-    crate::host::async_runtime::spawn_blocking(move || replay_buffer::save_replay(&app))
+    crate::host::async_runtime::spawn_blocking(move || replay_buffer::save_replay(&app, None))
         .await
         .map_err(|e| e.to_string())?
 }

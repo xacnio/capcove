@@ -58,6 +58,20 @@ const ICONS: [(&str, &str); 19] = [
 
 const MENU_WIDTH: f32 = 288.;
 
+/// Clip lengths a Save Replay shortcut can be limited to, in seconds; `None` saves the whole buffer.
+const CLIP_SECONDS: [Option<u32>; 9] = [None, Some(30), Some(60), Some(120), Some(300), Some(600), Some(900), Some(1800), Some(3600)];
+
+fn clip_seconds(slot: &Map<String, Value>) -> Option<u32> {
+    slot.get("clip_seconds").and_then(Value::as_u64).map(|s| s as u32)
+}
+
+fn clip_label(seconds: Option<u32>) -> String {
+    match seconds {
+        Some(s) => capcove_engine::shortcuts::clip_length_label(s, t("min"), t("s")),
+        None => t("All").to_owned(),
+    }
+}
+
 fn slot_kind(slot: &Map<String, Value>) -> &str {
     let actions = slot.get("actions").and_then(Value::as_array);
     let has = |name: &str| actions.is_some_and(|list| list.iter().any(|a| a.as_str() == Some(name)));
@@ -311,6 +325,42 @@ impl CapcoveApp {
         if kind == "record_window" {
             rows.push(toggle_row(t("Multi-monitor"), "multi_monitor", multi_monitor, cx));
         }
+        if kind == "save_replay" {
+            let current = clip_seconds(slot);
+            let chips: Vec<_> = CLIP_SECONDS.iter().map(|&seconds| {
+                let active = current == seconds;
+                let slot_id = id.to_owned();
+                div()
+                    .id(SharedString::from(format!("clip-{}", seconds.unwrap_or(0))))
+                    .px(px(8.))
+                    .py(px(4.))
+                    .rounded(px(8.))
+                    .border_1()
+                    .text_size(px(12.))
+                    .cursor_pointer()
+                    .when(active, |s| s.border_color(a(ACCENT_500, 0.6)).bg(a(ACCENT_500, 0.2)).text_color(c(ACCENT_300)))
+                    .when(!active, |s| {
+                        s.border_color(a(WHITE, 0.12)).bg(a(WHITE, 0.08)).text_color(c(STONE_300)).hover(|s| s.border_color(c(STONE_500)))
+                    })
+                    .child(clip_label(seconds))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.update_shortcut(&slot_id, |slot| {
+                            slot.insert("clip_seconds".into(), seconds.map_or(Value::Null, Value::from));
+                        });
+                        cx.notify();
+                    }))
+            }).collect();
+            rows.push(
+                div()
+                    .py(px(10.))
+                    .border_t_1()
+                    .border_color(a(WHITE, 0.07))
+                    .child(div().mb(px(2.)).text_size(px(14.)).text_color(c(STONE_200)).child(t("Clip Length")))
+                    .child(div().mb(px(6.)).text_size(px(12.)).text_color(c(STONE_500)).child(t("How much of the buffer to save, counted back from now")))
+                    .child(div().flex().flex_wrap().gap(px(4.)).children(chips))
+                    .into_any_element(),
+            );
+        }
         rows.push(toggle_row(t("Show in tray menu"), "show_in_menu", show_in_menu, cx));
         if show_in_menu {
             let slot_id = id.to_owned();
@@ -450,7 +500,10 @@ impl CapcoveApp {
                     .text_center()
                     .text_size(px(12.))
                     .text_color(c(STONE_500))
-                    .child(t(kind_info(&kind).3)),
+                    .child(match clip_seconds(slot).filter(|_| kind == "save_replay") {
+                        Some(seconds) => t("Saves the last {} from the running replay buffer.").replace("{}", &clip_label(Some(seconds))),
+                        None => t(kind_info(&kind).3).to_owned(),
+                    }),
             )
             .child(menu_button)
             .into_any_element()

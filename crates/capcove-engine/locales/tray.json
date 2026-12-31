@@ -11,7 +11,9 @@
     "capture_record_monitor": "Record Screen",
     "action_save_replay": "Save Replay",
     "action_open_wheel": "Shortcut Wheel",
-    "recording_status": "Recording"
+    "recording_status": "Recording",
+    "minutes": "min",
+    "seconds": "s"
   },
   "tr": {
     "open_gallery": "Galeriyi aç",
@@ -25,6 +27,8 @@
     "capture_record_monitor": "Ekranı Kaydet",
     "action_save_replay": "Replay'i Kaydet",
     "action_open_wheel": "Kısayol Çarkı",
-    "recording_status": "Kayıt"
+    "recording_status": "Kayıt",
+    "minutes": "dk",
+    "seconds": "sn"
   }
 }

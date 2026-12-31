@@ -1223,11 +1223,12 @@ fn list_segment_files(segment_dir: &std::path::Path) -> Result<Vec<PathBuf>, Str
     Ok(entries)
 }
 
-/// Writes the buffered window out as a clip. Disk mode concatenates the
-/// closed segment files (the still-open newest one is excluded). Memory
-/// mode remuxes the in-RAM fMP4 ring from a temp file. Neither re-encodes.
-pub fn save_replay(app: &AppHandle) -> Result<PathBuf, String> {
+/// Writes the buffered window, or its newest `seconds`, out as a clip. Disk mode
+/// concatenates the closed segment files (the still-open newest one is excluded).
+/// Memory mode remuxes the in-RAM fMP4 ring from a temp file. Neither re-encodes.
+pub fn save_replay(app: &AppHandle, seconds: Option<u32>) -> Result<PathBuf, String> {
     let manager = app.state::<Arc<ReplayBufferManager>>();
+    let buffered = manager.status().buffered_seconds;
     let (segment_dir, buffer_minutes, is_av1, engine) = {
         let guard = manager.active.lock().unwrap();
         let active = guard.as_ref().ok_or("Replay buffer is not running")?;
@@ -1239,6 +1240,9 @@ pub fn save_replay(app: &AppHandle) -> Result<PathBuf, String> {
         };
         (active.segment_dir.clone(), active.buffer_minutes, is_av1, engine)
     };
+    let window_secs = seconds.map_or(buffer_minutes.max(1) * 60, |s| s.clamp(1, buffer_minutes.max(1) * 60));
+    // Share of what is buffered the clip takes, for the progress estimate.
+    let share = (window_secs as f64 / buffered.max(1) as f64).min(1.0);
 
     let store = app.state::<Arc<ConfigStore>>();
     let settings = store.get();
@@ -1268,10 +1272,8 @@ pub fn save_replay(app: &AppHandle) -> Result<PathBuf, String> {
             // MP4 and MOV are written once fragmented, then again with the index in front.
             let passes = if matches!(container, VideoContainer::Mp4 | VideoContainer::Mov) { 2 } else { 1 };
             let written = [output_path.clone(), remux_temp(&output_path)];
-            let expected = recorder.replay_bytes() * passes;
-            with_progress(&progress, &written, expected, || {
-                super::builtin::save_buffer(&recorder, &output_path, buffer_minutes.max(1) * 60)
-            })?;
+            let expected = (recorder.replay_bytes() as f64 * share) as u64 * passes;
+            with_progress(&progress, &written, expected, || super::builtin::save_buffer(&recorder, &output_path, window_secs))?;
             drop(recorder);
             announce_clip(app, &settings, &output_path, game, progress);
             return Ok(output_path);
@@ -1298,7 +1300,7 @@ pub fn save_replay(app: &AppHandle) -> Result<PathBuf, String> {
     if let Some(ring) = mem_ring {
         // Memory mode
         let sidecar = crate::integrity::ffmpeg_sidecar(app).map_err(|e| e.to_string())?;
-        let window = Duration::from_secs(buffer_minutes as u64 * 60);
+        let window = Duration::from_secs(window_secs as u64);
         // Cheap clone (see `snapshot_refs`); the lock isn't held for the disk write.
         let groups = {
             let r = ring.lock().unwrap();
@@ -1397,7 +1399,7 @@ pub fn save_replay(app: &AppHandle) -> Result<PathBuf, String> {
             entries.pop();
         }
 
-        let max_segments = ((buffer_minutes as u64 * 60) / SEGMENT_SECONDS as u64).max(1) as usize;
+        let max_segments = (window_secs as u64 / SEGMENT_SECONDS as u64).max(1) as usize;
         let skip = entries.len().saturating_sub(max_segments);
         let chosen: Vec<PathBuf> = entries[skip..].to_vec();
         if chosen.is_empty() {

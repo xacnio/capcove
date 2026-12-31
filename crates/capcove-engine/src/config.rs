@@ -750,6 +750,9 @@ pub struct ShortcutSlot {
     /// Shortcut icon; `None` uses one matching the capture type.
     #[serde(default)]
     pub icon: Option<String>,
+    /// How much of the replay buffer a `SaveReplay` slot saves; `None` saves all of it.
+    #[serde(default)]
+    pub clip_seconds: Option<u32>,
 }
 
 /// One-handed defaults (Ctrl+Alt+digit) that avoid common game, overlay and OS shortcuts.
@@ -764,6 +767,7 @@ pub fn default_shortcuts() -> Vec<ShortcutSlot> {
             label: String::new(),
             multi_monitor: true,
             icon: None,
+            clip_seconds: None,
         },
         ShortcutSlot {
             id: "shortcut_wheel".into(),
@@ -774,6 +778,7 @@ pub fn default_shortcuts() -> Vec<ShortcutSlot> {
             label: String::new(),
             multi_monitor: true,
             icon: None,
+            clip_seconds: None,
         },
     ]
 }

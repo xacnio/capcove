@@ -202,6 +202,8 @@ const CONTAINERS: [(&str, &str); 5] =
     [("mp4", "MP4"), ("mkv", "MKV"), ("mov", "MOV"), ("mp4_fragmented", "MP4 (Fragmented)"), ("mov_fragmented", "MOV (Fragmented)")];
 const MODES: [(&str, &str); 3] = [("clips", "CLIPS"), ("full_session", "FULL"), ("off", "OFF")];
 const BUFFER_MINUTES: [u32; 6] = [1, 2, 3, 5, 10, 15];
+/// Clip lengths offered when saving part of the buffer, in seconds.
+const CLIP_SECONDS: [u32; 8] = [30, 60, 120, 300, 600, 900, 1800, 3600];
 
 fn encoders(vendor: &str) -> &'static [(&'static str, &'static str)] {
     match vendor {
@@ -261,6 +263,7 @@ fn branch_title(branch: &str) -> &'static str {
         "encoder_qsv" => "Intel QSV",
         "encoder_sw" => t("Software"),
         "folder_pick" => t("Recording Folder"),
+        "save_pick" => t("Save the Last"),
         _ => "Capcove",
     }
 }
@@ -392,6 +395,10 @@ impl Wheel {
         match self.branch {
             None => {
                 let mut list = vec![action("save_replay", "wheel-save", t("Save Clip")).disabled(!buffering)];
+                // Only worth a branch when the buffer holds more than the shortest length.
+                if data.buffer.max_seconds.is_some_and(|max| max > u64::from(CLIP_SECONDS[0])) {
+                    list.push(action("branch:save_pick", "hud-history", t("Save the Last…")).disabled(!buffering));
+                }
                 match recording {
                     Some(session) => {
                         list.push(action("toggle_recording", "wheel-stop", t("Stop Recording")).danger());
@@ -448,6 +455,19 @@ impl Wheel {
                     );
                 }
                 list
+            }
+            Some("save_pick") => {
+                let max = data.buffer.max_seconds.unwrap_or(0);
+                let buffered = data.buffer.buffered_seconds;
+                CLIP_SECONDS
+                    .iter()
+                    .filter(|&&s| u64::from(s) < max)
+                    .map(|&s| {
+                        let label = capcove_engine::shortcuts::clip_length_label(s, t("min"), t("s"));
+                        // Longer than what is buffered so far would save the same as all of it.
+                        action(format!("save_replay:{s}"), "wheel-save", label).disabled(!buffering || u64::from(s) > buffered.max(1) + 30)
+                    })
+                    .collect()
             }
             Some("folder_pick") => std::iter::once(action("select_folder:", "wheel-folder", t("Default")).active(self.folder.is_none()))
                 .chain(self.folders().into_iter().map(|(id, name)| {
@@ -640,7 +660,8 @@ impl Wheel {
     }
 }
 
-const BRANCHES: [&str; 13] = [
+const BRANCHES: [&str; 14] = [
+    "save_pick",
     "record",
     "settings",
     "mode_pick",
