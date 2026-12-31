@@ -31,7 +31,8 @@ function buildPlainText(filename) {
 const docs = {
   privacy: buildDoc("PRIVACY.md"),
   terms: buildDoc("TERMS.md"),
-  license: buildPlainText("LICENSE"),
+  // What the program is distributed under, with the MIT license of the source.
+  license: buildPlainText("packaging/legal/LICENSE.txt"),
 };
 
 mkdirSync(OUT_DIR, { recursive: true });

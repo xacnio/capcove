@@ -8,14 +8,17 @@
         "createUpdaterArtifacts": true,
         "targets": ["nsis", "msi"],
         "homepage": "https://github.com/xacnio/capcove",
-        "licenseFile": "LICENSE",
+        "licenseFile": "packaging/legal/LICENSE.txt",
         "externalBin": [
             "packaging/binaries/ffmpeg",
             "packaging/binaries/ffprobe"
         ],
         "resources": {
             "resources/game_covers.pack": "resources/game_covers.pack",
-            "resources/game_icons.pack": "resources/game_icons.pack"
+            "resources/game_icons.pack": "resources/game_icons.pack",
+            "packaging/legal/LICENSE.txt": "licenses/LICENSE.txt",
+            "packaging/legal/GPL-3.0.txt": "licenses/GPL-3.0.txt",
+            "THIRD-PARTY-NOTICES.md": "licenses/THIRD-PARTY-NOTICES.md"
         },
         "icon": [
             "assets/app/32x32.png",

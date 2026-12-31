@@ -110,6 +110,15 @@ foreach ($pack in @("game_icons.pack", "game_covers.pack")) {
     Copy-Item $packSrc (Join-Path $VfsResourcesDir $pack)
 }
 
+# The licenses the program is distributed under, as packaging/bundle.json ships them.
+$VfsLicensesDir = Join-Path $VfsExeDir "licenses"
+New-Item -ItemType Directory -Path $VfsLicensesDir -Force | Out-Null
+foreach ($notice in @("packaging\legal\LICENSE.txt", "packaging\legal\GPL-3.0.txt", "THIRD-PARTY-NOTICES.md")) {
+    $noticeSrc = Join-Path $RepoRoot $notice
+    if (-not (Test-Path $noticeSrc)) { throw "Missing $noticeSrc." }
+    Copy-Item $noticeSrc (Join-Path $VfsLicensesDir (Split-Path $notice -Leaf))
+}
+
 $AssetsSrcDir = Join-Path $MsixDir "Assets"
 Get-ChildItem $AssetsSrcDir -Filter "*.png" | ForEach-Object {
     Copy-Item $_.FullName (Join-Path $StagingDir "Assets\$($_.Name)")

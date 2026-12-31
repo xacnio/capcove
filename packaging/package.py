@@ -26,6 +26,10 @@ for tool in ("ffmpeg", "ffprobe"):
 (release / "resources").mkdir(parents=True, exist_ok=True)
 for pack in (root / "resources").glob("*.pack"):
     shutil.copyfile(pack, release / "resources" / pack.name)
+# The licenses the program is distributed under, as in the installed folder.
+(release / "licenses").mkdir(exist_ok=True)
+for notice in (root / "packaging" / "legal" / "LICENSE.txt", root / "packaging" / "legal" / "GPL-3.0.txt", root / "THIRD-PARTY-NOTICES.md"):
+    shutil.copyfile(notice, release / "licenses" / notice.name)
 
 shutil.copyfile(root / "packaging" / "bundle.json", config)
 try:

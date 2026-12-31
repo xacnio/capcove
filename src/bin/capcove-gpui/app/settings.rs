@@ -59,6 +59,11 @@ const CREDITS: &[(&str, &str, &str)] = &[
     ("Lucide", "ISC", "https://lucide.dev"),
     ("Material Icons", "Apache-2.0", "https://fonts.google.com/icons"),
     ("Simple Icons", "CC0-1.0", "https://simpleicons.org"),
+    ("telecine", "MIT / Apache-2.0", "https://github.com/xacnio/telecine"),
+    ("x264", "GPL-2.0-or-later", "https://www.videolan.org/developers/x264.html"),
+    ("x265", "GPL-2.0-or-later", "https://www.x265.org"),
+    ("SVT-AV1", "BSD-3-Clause-Clear", "https://gitlab.com/AOMediaCodec/SVT-AV1"),
+    ("Opus", "BSD-3-Clause", "https://opus-codec.org"),
     ("FFmpeg", "GPL-3.0", "https://ffmpeg.org"),
 ];
 

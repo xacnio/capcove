@@ -201,6 +201,11 @@ Capcove integrates with third-party services — Google Drive and YouTube for cl
 | Project | Description | License |
 | :--- | :--- | :--- |
 | [GPUI](https://www.gpui.rs) | GPU-accelerated native UI framework | Apache-2.0 |
+| [telecine](https://github.com/xacnio/telecine) | Built-in recording engine: capture, encoding, streaming and export | MIT / Apache-2.0 |
+| [x264](https://www.videolan.org/developers/x264.html) | Software H.264 encoder in the built-in engine (x64 builds) | GPL-2.0-or-later |
+| [x265](https://www.x265.org) | Software HEVC encoder in the built-in engine (x64 builds) | GPL-2.0-or-later |
+| [SVT-AV1](https://gitlab.com/AOMediaCodec/SVT-AV1) | Software AV1 encoder in the built-in engine (x64 builds) | BSD-3-Clause-Clear |
+| [Opus](https://opus-codec.org) | Opus audio codec | BSD-3-Clause |
 | [tray-icon](https://github.com/tauri-apps/tray-icon) | System tray icon and menu | MIT / Apache-2.0 |
 | [global-hotkey](https://github.com/tauri-apps/global-hotkey) | Global keyboard shortcuts | MIT / Apache-2.0 |
 | [Tauri CLI](https://tauri.app) | Installer and update packaging (build time only) | MIT / Apache-2.0 |
@@ -227,7 +232,9 @@ Going forward, maintenance, stability improvements, and new features will be dri
 
 ## License
 
-[MIT](LICENSE)
+Capcove's source code is under the [MIT license](LICENSE).
+
+The x64 builds include x264 and x265, which are under the GNU GPL version 2 or later, so **Capcove for x64 is distributed under the [GNU GPL version 3](packaging/legal/GPL-3.0.txt)**; its complete source code is this repository, at the tag of each release. The ARM64 builds do not include them. The installers show this before installing and put the license texts in the `licenses` folder next to the program; the notices of all third-party code are in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 ### FFmpeg
 
