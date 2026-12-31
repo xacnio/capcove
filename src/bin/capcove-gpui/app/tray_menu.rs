@@ -73,6 +73,7 @@ pub fn toggle(at: (i32, i32), buffering: bool, logo: Arc<Image>, cx: &mut App) {
         }
     }
     let Some(engine) = crate::engine::handle() else { return };
+    close_start_menu();
     let (rows, recording) = rows(engine);
     let status = match recording {
         Some(label) => Status::Recording(label),
@@ -183,6 +184,35 @@ fn rows(engine: &capcove_engine::AppHandle) -> (Vec<Row>, Option<String>) {
         }
     }
     (rows, recording)
+}
+
+/// Closes the Start menu if it is open. It sits above every app window and a
+/// click on the tray leaves it open, so a menu opened from there ends up behind it.
+pub(super) fn close_start_menu() {
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VK_LWIN,
+    };
+    use windows::Win32::UI::Shell::{AppVisibility, IAppVisibility};
+    let open = unsafe {
+        let initialized = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        let open = CoCreateInstance::<_, IAppVisibility>(&AppVisibility, None, CLSCTX_INPROC_SERVER)
+            .and_then(|visibility| visibility.IsLauncherVisible())
+            .is_ok_and(|open| open.as_bool());
+        if initialized {
+            CoUninitialize();
+        }
+        open
+    };
+    if !open {
+        return;
+    }
+    // The Windows key on its own toggles Start.
+    let key = |flags: KEYBD_EVENT_FLAGS| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VK_LWIN, dwFlags: flags, ..Default::default() } },
+    };
+    unsafe { SendInput(&[key(KEYBD_EVENT_FLAGS(0)), key(KEYEVENTF_KEYUP)], std::mem::size_of::<INPUT>() as i32) };
 }
 
 /// Top-left corner in physical pixels, kept inside the work area of the cursor's

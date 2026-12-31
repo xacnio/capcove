@@ -56,6 +56,7 @@ pub fn toggle(rect: (i32, i32, i32, i32), app: WeakEntity<CapcoveApp>, logo: Arc
             return;
         }
     }
+    super::tray_menu::close_start_menu();
     let (x, y, scale) = place(rect);
     let bounds = Bounds::new(point(px(x as f32 / scale), px(y as f32 / scale)), size(px(WIDTH), px(HEIGHT)));
     let options = WindowOptions {
